@@ -25,10 +25,12 @@ import keyring
 from pydantic import BaseModel, Field
 
 from copilot.audit.log import AuditLog
+from copilot.auth.keys import UnlockedKey
 from copilot.auth.secrets import SERVICE
 from copilot.deluge import handoff
 from copilot.orgs.registry import OrgProfile, OrgRegistry
 from copilot.orgs.session import open_read_client
+from copilot.orgs.write_access import Unlock, binding, open_write_client
 from copilot.planner.store import approved_version
 from copilot.projects.requirements import mask_contacts
 from copilot.projects.workspace import Project
@@ -71,7 +73,11 @@ class TestRun(BaseModel):
 
 
 def _url_key(org: str, name: str) -> str:
-    return f"fnurl:{org}:{name}"
+    return f"fnurl-sealed:{org}:{name}"
+
+
+def _legacy_url_key(org: str, name: str) -> str:
+    return f"fnurl:{org}:{name}"  # plain text, written by older versions
 
 
 def validate_api_key_url(url: str, org: OrgProfile, name: str) -> str:
@@ -90,13 +96,25 @@ def validate_api_key_url(url: str, org: OrgProfile, name: str) -> str:
     return url.strip()
 
 
-def save_api_key_url(org: OrgProfile, name: str, url: str) -> None:
-    keyring.set_password(SERVICE, _url_key(org.slug, name), validate_api_key_url(url, org, name))
+def save_api_key_url(org: OrgProfile, name: str, url: str, key: UnlockedKey) -> None:
+    """Encrypted like a write token: whoever holds this URL can run the function."""
+    sealed = key.seal(validate_api_key_url(url, org, name), binding(org, f"function-url:{name}"))
+    keyring.set_password(SERVICE, _url_key(org.slug, name), sealed)
+    _drop_legacy_url(org, name)
 
 
-def load_api_key_url(org: OrgProfile, name: str) -> str | None:
-    url = keyring.get_password(SERVICE, _url_key(org.slug, name))
-    return validate_api_key_url(url, org, name) if url else None
+def _drop_legacy_url(org: OrgProfile, name: str) -> bool:
+    if not keyring.get_password(SERVICE, _legacy_url_key(org.slug, name)):
+        return False
+    keyring.delete_password(SERVICE, _legacy_url_key(org.slug, name))
+    return True
+
+
+def load_api_key_url(org: OrgProfile, name: str, key: UnlockedKey) -> str | None:
+    sealed = keyring.get_password(SERVICE, _url_key(org.slug, name))
+    if not sealed:
+        return None
+    return validate_api_key_url(key.open(sealed, binding(org, f"function-url:{name}")), org, name)
 
 
 # ---------------------------------------------------------------- comparison helpers
@@ -157,7 +175,11 @@ def _context(project: Project, http):
 
 
 def run_tests(
-    project: Project, name: str, http: httpx.Client | None = None, audit: AuditLog | None = None
+    project: Project,
+    name: str,
+    unlock: Unlock,
+    http: httpx.Client | None = None,
+    audit: AuditLog | None = None,
 ) -> TestRun:
     org, reader = _context(project, http)
     code = handoff.load_function_code(project, name)
@@ -167,10 +189,7 @@ def run_tests(
         if tests_path.exists()
         else []
     )
-    url = load_api_key_url(org, name)
-    run = TestRun(
-        function=name, org=org.slug, code_sha=code_sha(code), auth="api_key_url" if url else "oauth"
-    )
+    run = TestRun(function=name, org=org.slug, code_sha=code_sha(code), auth="not run")
 
     if not cases:
         run.setup_problem = "no test cases saved (save_deluge with tests)"
@@ -193,10 +212,18 @@ def run_tests(
         run.setup_problem = f"function {name!r} is not in the org yet: push it (copilot deluge push) or paste it from the .dg file"
         return _finish(project, run)
 
-    writer = ZohoWriteClient(org, reader.tokens, audit or AuditLog(), http=http,
-                             project=project.slug, plan_version=approved_version(project))  # fmt: skip
+    if _drop_legacy_url(org, name):
+        run.setup_problem = ("this function's API-key URL was stored without encryption by an older version and has "
+                             "been removed. Regenerate it in Zoho, then: copilot deluge set-url")  # fmt: skip
+        return _finish(project, run)
+
+    key = unlock()
+    url = load_api_key_url(org, name, key)
+    run.auth = "api_key_url" if url else "oauth"
+    writer = open_write_client(org, key, http, audit, project.slug, approved_version(project))
+    records = ZohoReadClient(org.api_domain, writer.tokens, http=http)
     for case in cases:
-        run.cases.append(_run_case(writer, reader, name, case, url))
+        run.cases.append(_run_case(writer, records, name, case, url))
     run.passed = sum(c.passed for c in run.cases)
     run.failed = len(run.cases) - run.passed
     if run.failed and all(
@@ -208,7 +235,7 @@ def run_tests(
 
 
 def _has_record_scope(org: OrgProfile, module: str) -> bool:
-    s = set(org.scopes)
+    s = set(org.write_scopes)
     return bool({f"ZohoCRM.modules.{module.lower()}.ALL", "ZohoCRM.modules.ALL"} & s)
 
 
@@ -334,17 +361,19 @@ def fix_loop(
     project: Project,
     name: str,
     confirm_push: Callable[[str], bool],
-    push: Callable[[], dict],
+    push: Callable[[str], dict],
     report: Callable[[TestRun], None],
+    unlock: Unlock,
     max_iterations: int = 5,
     wait_seconds: float = 600,
     poll: float = 2.0,
     http: httpx.Client | None = None,
 ) -> TestRun:
     """Run tests; on failure wait for the agent to save a fix (the .dg changes), show the diff,
-    push the update only if the human confirms, run again. Stops on pass, timeout or limit."""
+    push the update only if the human confirms, run again. Stops on pass, timeout or limit.
+    `push` receives the exact code that was shown, so a later edit cannot be pushed instead."""
     tested_code = {code_sha(c): c for c in [handoff.load_function_code(project, name)]}
-    run = run_tests(project, name, http=http)
+    run = run_tests(project, name, unlock, http=http)
     report(run)
     for _ in range(max_iterations - 1):
         if run.all_passed or (run.setup_problem and "not in the org" not in run.setup_problem):
@@ -359,11 +388,11 @@ def fix_loop(
             time.sleep(poll)
         if not confirm_push(_diff(before, after)):
             return run
-        outcome = push()
+        outcome = push(after)
         if not outcome.get("pushed"):
             return run
         tested_code[code_sha(after)] = after
-        run = run_tests(project, name, http=http)
+        run = run_tests(project, name, unlock, http=http)
         report(run)
     return run
 

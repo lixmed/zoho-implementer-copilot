@@ -2,7 +2,7 @@
 
 Gates before anything is sent (same spirit as `deluge push`):
   developer/sandbox/test org only · approved plan unchanged since approval · no build errors ·
-  org has the needed write scopes · the human types the project slug.
+  org has write access · the human types the project slug AND unlocks with the passphrase.
 On the first failure: stop, save state, offer rollback of what was applied.
 Rollback is SOFT by default (hide/deactivate, never delete). --hard deletes created fields
 and workflows after a separate typed confirmation, because deleting a field deletes its data.
@@ -22,7 +22,8 @@ from copilot.changes.build import ChangeSet, Operation, build_changeset, render_
 from copilot.changes.live import LiveOrg
 from copilot.orgs.registry import OrgRegistry
 from copilot.orgs.session import open_read_client
-from copilot.planner.store import approved_version, load_plan
+from copilot.orgs.write_access import Unlock, open_write_client
+from copilot.planner.store import ApprovedPlan, NotApprovedError, require_approved_plan
 from copilot.projects.workspace import Project
 from copilot.zoho.write import ZohoWriteClient, ZohoWriteResult
 
@@ -89,17 +90,18 @@ def _org_and_reader(project: Project, http: httpx.Client | None):
     return org, reader
 
 
+def _approved(project: Project) -> ApprovedPlan:
+    try:
+        return require_approved_plan(project)
+    except NotApprovedError as exc:
+        raise ApplyRefusedError(str(exc)) from None
+
+
 def preview(project: Project, http: httpx.Client | None = None) -> ChangeSet:
     """Read-only: what would change if the latest approved plan were applied now."""
     org, reader = _org_and_reader(project, http)
-    version = approved_version(project)
-    if version is None:
-        raise ApplyRefusedError(
-            "no approved plan (or it was edited after approval): run copilot plan approve"
-        )
-    return build_changeset(
-        load_plan(project, version), LiveOrg(reader), project.slug, org.slug, org.environment
-    )
+    plan = _approved(project).plan
+    return build_changeset(plan, LiveOrg(reader), project.slug, org.slug, org.environment)
 
 
 def _resolve(value: Any, created: dict[str, str]) -> Any:
@@ -165,23 +167,22 @@ def apply(
     project: Project,
     confirm: Callable[[str], bool],
     offer_rollback: Callable[[ChangeSet], bool],
+    unlock: Unlock,
     http: httpx.Client | None = None,
     audit: AuditLog | None = None,
 ) -> ChangeSet:
     org, reader = _org_and_reader(project, http)
-    version = approved_version(project)
-    if version is None:
-        raise ApplyRefusedError(
-            "no approved plan (or it was edited after approval): run copilot plan approve"
-        )
+    approved = _approved(project)
     live = LiveOrg(reader)
-    cs = build_changeset(load_plan(project, version), live, project.slug, org.slug, org.environment)
+    cs = build_changeset(approved.plan, live, project.slug, org.slug, org.environment)
     if cs.errors:
         raise ApplyRefusedError("change set has problems: " + "; ".join(cs.errors))
     if not cs.operations:
         return cs
     missing = sorted(
-        s for s in cs.scopes_needed() if s not in org.scopes and not _covered(s, org.scopes)
+        s
+        for s in cs.scopes_needed()
+        if s not in org.write_scopes and not _covered(s, org.write_scopes)
     )
     if missing:
         raise ApplyRefusedError(
@@ -194,14 +195,12 @@ def apply(
     if not confirm(render_preview(cs) + f"\nType the project slug ({project.slug}) to apply: "):
         return cs
 
-    writer = ZohoWriteClient(
-        org,
-        reader.tokens,
-        audit or AuditLog(),
-        http=http,
-        project=project.slug,
-        plan_version=version,
-    )
+    key = unlock()
+    try:
+        approved.confirm_signed_by(key)
+    except NotApprovedError as exc:
+        raise ApplyRefusedError(str(exc)) from None
+    writer = open_write_client(org, key, http, audit, project.slug, approved.plan.version)
     created: dict[str, str] = {}
     failed = False
     for op in cs.operations:
@@ -226,7 +225,7 @@ def apply(
     after = live.snapshot(touched)
     save(project, cs, before=before, after=after, diff=summarize_diff(before, after))
     if failed and any(o.status == "applied" for o in cs.operations) and offer_rollback(cs):
-        rollback(project, cs.id, hard=False, http=http, audit=audit)
+        rollback(project, lambda: key, cs.id, hard=False, http=http, audit=audit)
         return load(project, cs.id)
     return cs
 
@@ -241,6 +240,7 @@ def _covered(scope: str, granted: list[str]) -> bool:
 
 def rollback(
     project: Project,
+    unlock: Unlock,
     cs_id: str | None = None,
     hard: bool = False,
     confirm_hard: Callable[[str], bool] | None = None,
@@ -258,14 +258,7 @@ def rollback(
         hard = False
     org, reader = _org_and_reader(project, http)
     live = LiveOrg(reader)
-    w = ZohoWriteClient(
-        org,
-        reader.tokens,
-        audit or AuditLog(),
-        http=http,
-        project=project.slug,
-        plan_version=cs.plan_version,
-    )
+    w = open_write_client(org, unlock(), http, audit, project.slug, cs.plan_version)
     for op in reversed(applied):
         try:
             res = _undo(w, live, op, hard)

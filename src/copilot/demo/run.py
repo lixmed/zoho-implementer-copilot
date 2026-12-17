@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import secrets as pysecrets
 import sys
 import tempfile
 from email.message import EmailMessage
@@ -19,7 +20,8 @@ import httpx
 import keyring
 from keyring.backend import KeyringBackend
 
-from copilot.auth import secrets
+from copilot.auth import keys, secrets
+from copilot.auth.oauth import LEVEL1_SCOPES
 from copilot.changes import apply as ap
 from copilot.changes.build import render_preview
 from copilot.deluge import handoff
@@ -27,6 +29,7 @@ from copilot.deluge.checks import check_deluge
 from copilot.demo.fakezoho import ACCOUNTS, API_DOMAIN, FakeOrg
 from copilot.orgs.registry import OrgProfile, OrgRegistry
 from copilot.orgs.session import open_read_client
+from copilot.orgs.write_access import save_write_token
 from copilot.planner import service, store
 from copilot.planner.render import render_change_request, render_signoff
 from copilot.planner.uat import render_uat_script
@@ -204,11 +207,15 @@ def _run(out: Path) -> int:
 
     _say("1. A (fake) client org is connected")
     secrets.save_client(secrets.ClientCredentials("demo-client", {"us": "demo-secret"}))
-    secrets.save_refresh_token("acme-demo", "demo-refresh")
-    OrgRegistry().upsert(OrgProfile(
+    # A throwaway key in the demo's own in-memory keychain, with a passphrase nobody ever sees.
+    human = keys.create(pysecrets.token_urlsafe(24))
+    secrets.save_read_token("acme-demo", "demo-read")
+    org = OrgProfile(
         slug="acme-demo", name="Acme Realty (demo)", environment="test", dc="us", accounts_server=ACCOUNTS,
-        api_domain=API_DOMAIN, scopes=["ZohoCRM.settings.ALL", *FUNCTION_WRITE_SCOPES, *BUILDER_WRITE_SCOPES],
-    ))  # fmt: skip
+        api_domain=API_DOMAIN, scopes=list(LEVEL1_SCOPES), write_scopes=[*FUNCTION_WRITE_SCOPES, *BUILDER_WRITE_SCOPES],
+    )  # fmt: skip
+    save_write_token(org, "demo-write", human)
+    OrgRegistry().upsert(org)
     _, reader = open_read_client("acme-demo", http=http)
     print(
         "[ok] org 'acme-demo' (test org). Real use: copilot connect (OAuth, PKCE, tokens in the OS keychain)"
@@ -236,9 +243,9 @@ def _run(out: Path) -> int:
     print(f"     every item cites the client's sentence; read it: {saved['plan_md']}")
 
     _say("4. You approve the plan")
-    store.approve(p, 1, note="demo")
+    store.approve(p, store.prepare_approval(p, 1, note="demo"), human)
     print(
-        "[ok] approved v1 (real use: copilot plan approve, you type the project slug; the agent can't approve)"
+        "[ok] approved v1 (real use: copilot plan approve, signed with a key only your passphrase unlocks)"
     )
 
     _say("5. Deliverables for the client")
@@ -268,9 +275,15 @@ def _run(out: Path) -> int:
     _say("7. Builder: preview, apply, roll back")
     cs = ap.preview(p, http=http)
     print(render_preview(cs))
-    cs = ap.apply(p, confirm=lambda _prompt: True, offer_rollback=lambda _cs: False, http=http)
+    cs = ap.apply(
+        p,
+        confirm=lambda _prompt: True,
+        offer_rollback=lambda _cs: False,
+        unlock=lambda: human,
+        http=http,
+    )
     print(
-        f"[ok] applied {sum(o.status == 'applied' for o in cs.operations)} operations (real use: you type the slug)"
+        f"[ok] applied {sum(o.status == 'applied' for o in cs.operations)} operations (real use: you type the slug and your passphrase)"
     )
     print(
         f"     Leads.Lead_Temperature -> {fake.layout_field('Leads', 'Lead_Temperature')} (section, required)"
@@ -279,7 +292,7 @@ def _run(out: Path) -> int:
     print(
         f"     workflow rules active  -> {[w['name'] for w in fake.workflows.values() if w['status']['active']]}"
     )
-    ap.rollback(p, http=http)
+    ap.rollback(p, lambda: human, http=http)
     print(
         "[ok] soft rollback: field hidden (data kept), layout restored, rule deactivated, nothing deleted"
     )

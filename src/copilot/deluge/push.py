@@ -5,7 +5,7 @@ Gates, in order (any failure = nothing is sent):
   2. the project has an APPROVED plan (unchanged since approval) containing the function
   3. the org was connected with function write scopes (--allow-writes)
   4. local static checks pass against live metadata (no errors)
-  5. the human types the function name to confirm
+  5. the human types the function name, then unlocks write access with the passphrase
 The function is saved in Zoho but NOT attached to any workflow.
 """
 
@@ -20,10 +20,11 @@ from copilot.deluge import handoff
 from copilot.deluge.checks import check_deluge
 from copilot.orgs.registry import OrgRegistry
 from copilot.orgs.session import open_read_client
+from copilot.orgs.write_access import Unlock, open_write_client
 from copilot.planner.service import org_metadata
-from copilot.planner.store import approved_version, load_plan
+from copilot.planner.store import NotApprovedError, require_approved_plan
 from copilot.projects.workspace import Project
-from copilot.zoho.write import FUNCTION_WRITE_SCOPES, WriteRefusedError, ZohoWriteClient
+from copilot.zoho.write import FUNCTION_WRITE_SCOPES, WriteRefusedError
 
 
 class PushRefusedError(PermissionError):
@@ -42,9 +43,13 @@ def push_function(
     project: Project,
     name: str,
     confirm: Callable[[str], bool],
+    unlock: Unlock,
     http: httpx.Client | None = None,
     audit: AuditLog | None = None,
+    expected_code: str | None = None,
 ) -> dict:
+    """`expected_code`: the code the human already reviewed (the loop shows a diff first). The push
+    is refused if the saved file no longer holds exactly that."""
     if not project.info.org:
         raise PushRefusedError("project has no linked org (copilot project new ... --org <slug>)")
     org = OrgRegistry().get(project.info.org)
@@ -53,22 +58,23 @@ def push_function(
             f"org {org.slug} is {org.environment}; pushes go to developer/sandbox only"
         )
 
-    version = approved_version(project)
-    if version is None:
-        raise PushRefusedError(
-            "no approved plan (or it was edited after approval): run copilot plan approve"
-        )
-    plan = load_plan(project, version)
+    try:
+        approved = require_approved_plan(project)
+    except NotApprovedError as exc:
+        raise PushRefusedError(str(exc)) from None
+    plan, version = approved.plan, approved.plan.version
     fn = handoff.find_function(plan, name)
 
-    missing = [s for s in FUNCTION_WRITE_SCOPES if not _has_scope(org.scopes, s)]
+    missing = [s for s in FUNCTION_WRITE_SCOPES if not _has_scope(org.write_scopes, s)]
     if missing:
         raise PushRefusedError(
-            f"org {org.slug} was connected read-only (missing {', '.join(missing)}). Reconnect with: "
+            f"org {org.slug} has no write access for functions (missing {', '.join(missing)}). Reconnect with: "
             f"copilot connect --name '{org.name}' --slug {org.slug} --env {org.environment} --allow-writes"
         )
 
     code = handoff.load_function_code(project, name)
+    if expected_code is not None and code != expected_code:
+        raise PushRefusedError("the saved code changed after you reviewed it; nothing was pushed")
     _, reader = open_read_client(org.slug, http=http)
     catalog = handoff.field_catalog(plan, org_metadata(reader))
     issues = check_deluge(code, fn, catalog)
@@ -91,11 +97,10 @@ def push_function(
         return {"pushed": False, "reason": "not confirmed"}
 
     try:
-        writer = ZohoWriteClient(
-            org, reader.tokens, audit or AuditLog(), http=http,
-            project=project.slug, plan_version=version,
-        )  # fmt: skip
-    except WriteRefusedError as exc:
+        key = unlock()
+        approved.confirm_signed_by(key)
+        writer = open_write_client(org, key, http, audit, project.slug, version)
+    except (WriteRefusedError, NotApprovedError) as exc:
         raise PushRefusedError(str(exc)) from None
 
     if existing:

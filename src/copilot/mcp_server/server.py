@@ -1,7 +1,8 @@
 """Local MCP server exposing Zoho CRM metadata as READ-ONLY tools.
 
 Tier: read. Every tool here is annotated read_only_hint=True and goes through
-ZohoReadClient, which has no write methods. Write and danger tiers arrive in Phase 4.
+ZohoReadClient: no write methods, and a token with READ scopes only. Writing to Zoho is CLI-only
+and needs the human's passphrase, so this server can neither write nor approve.
 
 Run:  copilot serve   (stdio transport; never print to stdout here)
 """

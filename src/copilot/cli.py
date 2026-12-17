@@ -11,7 +11,7 @@ from pathlib import Path
 
 import httpx
 
-from copilot.auth import oauth, secrets
+from copilot.auth import console, keys, oauth, secrets
 from copilot.auth.dc import DATA_CENTRES, dc_for_accounts_server, get_dc
 from copilot.orgs.registry import OrgProfile, OrgRegistry, environment_from_api_domain, slugify
 from copilot.orgs.session import open_read_client
@@ -43,144 +43,319 @@ def cmd_client_set(args: argparse.Namespace) -> int:
     return 0
 
 
+class _Unlock:
+    """Asks for the passphrase at the console the first time a write needs it, once per command."""
+
+    def __init__(self, reason: str):
+        self.reason, self._key = reason, None
+
+    def __call__(self) -> keys.UnlockedKey:
+        if self._key is None:
+            self._key = keys.unlock(
+                console.read_secret(f"{self.reason}\nPassphrase (input hidden): ")
+            )
+        return self._key
+
+
+def _require_human() -> None:
+    """Before any work: there is a key, and a person at a real console who can unlock it."""
+    if not keys.exists():
+        raise keys.NoKeyError()
+    console.require()
+
+
+def _typed(expected: str):
+    return lambda prompt: console.read_line(prompt) == expected
+
+
+def cmd_keys_init(args: argparse.Namespace) -> int:
+    console.require()
+    if keys.exists():
+        if not args.replace:
+            print(
+                "An approval key already exists (copilot keys status). To start over, e.g. after "
+                "forgetting the passphrase: copilot keys init --replace",
+                file=sys.stderr,
+            )
+            return 2
+        if not _typed("REPLACE")(
+            "Replacing the key cancels every approval and makes stored write access unusable. "
+            "Each org must be reconnected with --allow-writes, and its old write token revoked in "
+            "your Zoho account's list of connected apps. Type REPLACE to continue: "
+        ):
+            print("Nothing changed.", file=sys.stderr)
+            return 2
+    print(
+        "Choose a passphrase only you know. It cannot be recovered. Never give it to an AI agent."
+    )
+    first = console.read_secret(
+        f"New passphrase (at least {keys.MIN_PASSPHRASE} characters, hidden): "
+    )
+    keys.check_passphrase(first)
+    if console.read_secret("Repeat it: ") != first:
+        print("The two entries differ. Nothing was saved.", file=sys.stderr)
+        return 2
+    key = keys.create(first, replace=args.replace)
+    print(f"Approval key created. Fingerprint: {keys.fingerprint(key.public_key)}")
+    return 0
+
+
+def cmd_keys_status(args: argparse.Namespace) -> int:
+    public = keys.public_key()
+    if public is None:
+        print("No approval key. Create one with: copilot keys init")
+        return 1
+    print(f"Approval key fingerprint: {keys.fingerprint(public)}")
+    return 0
+
+
+class _StaticToken:
+    def __init__(self, token: str):
+        self._token = token
+
+    def get(self, force_refresh: bool = False) -> str:
+        return self._token
+
+
+class _Grant:
+    """One completed consent: the tokens, and how to take them back."""
+
+    def __init__(self, http, creds, callback, dc, tok):
+        self.http, self.creds, self.callback, self.dc, self.tok = http, creds, callback, dc, tok
+        self.reader = ZohoReadClient(tok.api_domain, _StaticToken(tok.access_token), http=http)
+
+    def scopes(self, requested: tuple[str, ...]) -> list[str]:
+        return self.tok.scope.replace(",", " ").split() if self.tok.scope else list(requested)
+
+    def revoke(self) -> None:
+        oauth.revoke_refresh_token(
+            self.http,
+            self.callback.accounts_server,
+            self.creds.client_id,
+            self.creds.secret_for(self.dc.key),
+            self.tok.refresh_token,
+        )
+
+
+def _consent(http, creds, scopes: tuple[str, ...], port: int) -> _Grant | None:
+    redirect, state = oauth.redirect_uri(port), oauth.new_state()
+    verifier, challenge = oauth.new_pkce_pair()
+    url = oauth.build_authorize_url(creds.client_id, redirect, scopes, state, challenge)
+    print(f"Redirect URI (must be registered in api-console.zoho.com): {redirect}")
+    print("Opening Zoho consent page. If it doesn't open, paste this URL into a browser:\n")
+    print(url, "\n")
+    webbrowser.open(url)
+    callback = oauth.wait_for_callback(port, state)
+    dc = dc_for_accounts_server(callback.accounts_server)
+    tok = oauth.exchange_code(
+        http,
+        callback.accounts_server,
+        creds.client_id,
+        creds.secret_for(dc.key),
+        callback.code,
+        redirect,
+        verifier,
+    )
+    print(f"Token exchange OK (request format: {oauth.last_transport}).")
+    if not tok.refresh_token:
+        print(
+            "Zoho did not return a refresh token; cannot keep the org connected.", file=sys.stderr
+        )
+        return None
+    return _Grant(http, creds, callback, dc, tok)
+
+
+def _requested_write_scopes(args: argparse.Namespace) -> tuple[str, ...]:
+    from copilot.zoho.write import (
+        BUILDER_WRITE_SCOPES,
+        FUNCTION_EXECUTE_SCOPES,
+        FUNCTION_WRITE_SCOPES,
+        test_record_scopes,
+    )
+
+    scopes: tuple[str, ...] = ()
+    if args.allow_writes:
+        scopes += FUNCTION_WRITE_SCOPES + BUILDER_WRITE_SCOPES
+        print(
+            "Write access will cover: Deluge functions, modules, fields, layouts, "
+            "workflow rules and their actions (no record access)."
+        )
+    if args.allow_test_records:
+        modules = [m.strip() for m in (args.test_modules or "").split(",") if m.strip()]
+        if not modules:
+            raise ValueError(
+                "--allow-test-records needs --test-modules, e.g. --test-modules Leads,Deals"
+            )
+        scopes += test_record_scopes(modules)
+        if not args.no_execute_scope:
+            scopes += FUNCTION_EXECUTE_SCOPES
+        print(
+            f"Test-record access will cover {modules} (fake test records only; sandbox/test orgs)."
+        )
+    # org.READ is only used to check that the second consent was given for the same org
+    return (*scopes, "ZohoCRM.org.READ") if scopes else ()
+
+
+def _drop_legacy_token(http, creds, slug: str) -> None:
+    """Older versions kept one token that could also write. Take it back before reconnecting."""
+    token = secrets.load_legacy_token(slug)
+    if not token:
+        return
+    try:
+        org = OrgRegistry().get(slug)
+        oauth.revoke_refresh_token(
+            http, org.accounts_server, creds.client_id, creds.secret_for(org.dc), token
+        )
+        print("Revoked the old combined read/write token of this org.")
+    except (oauth.OAuthError, LookupError, httpx.HTTPError) as exc:
+        print(
+            f"Could not revoke the old token at Zoho ({exc}). It is deleted from this machine; "
+            "also remove this app from your Zoho account's connected apps.",
+            file=sys.stderr,
+        )
+    secrets.delete_legacy_token(slug)
+
+
 def cmd_connect(args: argparse.Namespace) -> int:
     if args.env == "production":
         print(
-            "Production orgs are blocked until Phase 7 (production safeguards). "
-            "Use a developer or sandbox org.",
+            "Production orgs are not supported yet. Use a developer, sandbox or test org.",
             file=sys.stderr,
         )
         return 2
     slug = slugify(args.slug or args.name)
     creds = secrets.load_client()
-    redirect = oauth.redirect_uri(args.port)
-    state = oauth.new_state()
-    verifier, challenge = oauth.new_pkce_pair()
-    scopes = oauth.LEVEL1_SCOPES
-    if args.allow_writes:
-        from copilot.zoho.write import BUILDER_WRITE_SCOPES, FUNCTION_WRITE_SCOPES
+    write_scopes = _requested_write_scopes(args)
+    key = None
+    if write_scopes:
+        _require_human()
+        key = _Unlock(f"Write access for '{slug}' will be stored encrypted with your key.")()
+    elif args.env == "test":
+        console.require()  # the org id has to be typed below
 
-        scopes = scopes + FUNCTION_WRITE_SCOPES + BUILDER_WRITE_SCOPES
-        print(
-            "Requesting write scopes: Deluge functions, modules, fields, layouts, "
-            "workflow rules and their actions (no record access)."
-        )
-    if args.allow_test_records:
-        from copilot.zoho.write import FUNCTION_EXECUTE_SCOPES, test_record_scopes
-
-        modules = [m.strip() for m in (args.test_modules or "").split(",") if m.strip()]
-        if not modules:
-            print(
-                "--allow-test-records needs --test-modules, e.g. --test-modules Leads,Deals",
-                file=sys.stderr,
-            )
-            return 2
-        scopes = scopes + test_record_scopes(modules)
-        if not args.no_execute_scope:
-            scopes = scopes + FUNCTION_EXECUTE_SCOPES
-        print(
-            f"Requesting test-record access for {modules} (fake test records only; sandbox/test orgs)."
-        )
-    url = oauth.build_authorize_url(creds.client_id, redirect, scopes, state, challenge)
-
-    print(f"Redirect URI (must be registered in api-console.zoho.com): {redirect}")
-    print("Opening Zoho consent page. If it doesn't open, paste this URL into a browser:\n")
-    print(url, "\n")
-    webbrowser.open(url)
-    callback = oauth.wait_for_callback(args.port, state)
-
-    dc = dc_for_accounts_server(callback.accounts_server)
     with httpx.Client(timeout=30.0) as http:
-        tok = oauth.exchange_code(
-            http,
-            callback.accounts_server,
-            creds.client_id,
-            creds.secret_for(dc.key),
-            callback.code,
-            redirect,
-            verifier,
-        )
-        print(f"Token exchange OK (request format: {oauth.last_transport}).")
-        if not tok.refresh_token:
-            print(
-                "Zoho did not return a refresh token; cannot keep the org connected.",
-                file=sys.stderr,
-            )
-            return 1
+        _drop_legacy_token(http, creds, slug)
+        if write_scopes:
+            print("\nZoho will ask twice: first for read-only access, then for write access.")
+        profile = _connect_read(args, slug, http, creds)
+        if isinstance(profile, int):
+            return profile
+        if write_scopes:
+            return _connect_write(args, profile, http, creds, write_scopes, key)
+    return 0
 
-        class _Static:
-            def get(self, force_refresh: bool = False) -> str:
-                return tok.access_token
 
-        reader = ZohoReadClient(tok.api_domain, _Static(), http=http)
-        detected = environment_from_api_domain(tok.api_domain)
+def _connect_read(args: argparse.Namespace, slug: str, http, creds) -> OrgProfile | int:
+    """First consent: READ scopes only. Saves the token the MCP server uses."""
+    grant = _consent(http, creds, oauth.LEVEL1_SCOPES, args.port)
+    if grant is None:
+        return 1
+    tok, reader = grant.tok, grant.reader
+    detected = environment_from_api_domain(tok.api_domain)
 
-        def refuse(message: str, show_edition: bool = True) -> int:
-            print(f"Refusing: {message} Nothing was saved.", file=sys.stderr)
-            if show_edition:
-                try:  # evidence for the user: how does Zoho describe this org's edition?
-                    print("Org edition info (no names/emails):", file=sys.stderr)
-                    print(json.dumps(metadata.org_edition_info(reader), indent=2), file=sys.stderr)
-                except Exception as exc:  # noqa: BLE001 (diagnostic only, must not block revoke)
-                    print(f"(could not read org edition info: {exc})", file=sys.stderr)
-            oauth.revoke_refresh_token(
-                http,
-                callback.accounts_server,
-                creds.client_id,
-                creds.secret_for(dc.key),
-                tok.refresh_token,
-            )
-            return 2
+    def refuse(message: str, show_edition: bool = True) -> int:
+        print(f"Refusing: {message} Nothing was saved.", file=sys.stderr)
+        if show_edition:
+            try:  # evidence for the user: how does Zoho describe this org's edition?
+                print("Org edition info (no names/emails):", file=sys.stderr)
+                print(json.dumps(metadata.org_edition_info(reader), indent=2), file=sys.stderr)
+            except Exception as exc:  # noqa: BLE001 (diagnostic only, must not block revoke)
+                print(f"(could not read org edition info: {exc})", file=sys.stderr)
+        grant.revoke()
+        return 2
 
-        environment = detected
-        if args.env == "test":
-            # Your own free/trial org: Zoho reports it as "production". Accept it only if it's
-            # unpaid AND the user confirms its id. A real client's live org is almost always paid.
-            if detected != "production":
-                return refuse(
-                    f"--env test is for a production-type org you own, but Zoho says this is {detected}; use --env {detected}."
-                )
-            lic = metadata.org_edition_info(reader).get("license_details", {})
-            if lic.get("paid") is not False:
-                return refuse(
-                    "this org has a PAID license, so it looks like a real (client) org. --env test only accepts unpaid orgs."
-                )
-            org_info = metadata.get_org(reader)
-            org_id = str(org_info.get("id", ""))
-            print(
-                f"\nOrg: {org_info.get('company_name', '?')} (id {org_id}): "
-                f"{lic.get('paid_type')}, {lic.get('trial_type')} trial until {lic.get('trial_expiry')}"
-            )
-            typed = input(
-                "Type the org id to confirm this is YOUR OWN test org with fake data only: "
-            )
-            if not org_id or typed.strip().lstrip("\ufeff") != org_id:
-                return refuse("org id not confirmed.", show_edition=False)
-            environment = "test"
-            edition = f"{lic.get('paid_type')} ({lic.get('trial_type')} trial)"
-        elif detected != args.env:
+    granted = grant.scopes(oauth.LEVEL1_SCOPES)
+    beyond_read = sorted(x for x in granted if not x.endswith(".READ"))
+    if beyond_read:
+        return refuse(f"Zoho granted more than read access ({', '.join(beyond_read)}).", False)
+
+    environment = detected
+    if args.env == "test":
+        # Your own free/trial org: Zoho reports it as "production". Accept it only if it's
+        # unpaid AND the user confirms its id. A real client's live org is almost always paid.
+        if detected != "production":
             return refuse(
-                f"you said --env {args.env} but Zoho issued a token for a {detected} "
-                f"environment ({tok.api_domain}). If this is your own unpaid test org, use --env test."
+                f"--env test is for a production-type org you own, but Zoho says this is {detected}; use --env {detected}."
             )
-        else:
-            org_info = metadata.get_org(reader)
-            edition = org_info.get("type")
+        lic = metadata.org_edition_info(reader).get("license_details", {})
+        if lic.get("paid") is not False:
+            return refuse(
+                "this org has a PAID license, so it looks like a real (client) org. --env test only accepts unpaid orgs."
+            )
+        org_info = metadata.get_org(reader)
+        org_id = str(org_info.get("id", ""))
+        about = (
+            f"\nOrg: {org_info.get('company_name', '?')} (id {org_id}): "
+            f"{lic.get('paid_type')}, {lic.get('trial_type')} trial until {lic.get('trial_expiry')}"
+        )
+        if not org_id or not _typed(org_id)(
+            f"{about}\nType the org id to confirm this is YOUR OWN test org with fake data only: "
+        ):
+            return refuse("org id not confirmed.", show_edition=False)
+        environment = "test"
+        edition = f"{lic.get('paid_type')} ({lic.get('trial_type')} trial)"
+    elif detected != args.env:
+        return refuse(
+            f"you said --env {args.env} but Zoho issued a token for a {detected} "
+            f"environment ({tok.api_domain}). If this is your own unpaid test org, use --env test."
+        )
+    else:
+        org_info = metadata.get_org(reader)
+        edition = org_info.get("type")
 
-    secrets.save_refresh_token(slug, tok.refresh_token)
     profile = OrgProfile(
         slug=slug,
         name=args.name,
         environment=environment,
-        dc=dc.key,
-        accounts_server=callback.accounts_server,
+        dc=grant.dc.key,
+        accounts_server=grant.callback.accounts_server,
         api_domain=tok.api_domain,
-        scopes=(tok.scope.replace(",", " ").split() if tok.scope else list(scopes)),
+        scopes=granted,
         zoho_org_id=str(org_info.get("id")) if org_info.get("id") else None,
         edition=edition,
     )
+    registry = OrgRegistry()
+    existing = next((o for o in registry.list() if o.slug == slug), None)
+    if existing and existing.write_scopes:
+        same = ("zoho_org_id", "environment", "dc", "api_domain")
+        if any(getattr(existing, f) != getattr(profile, f) for f in same):
+            return refuse(
+                f"'{slug}' already has write access to a different org. Use another --slug, or "
+                f"first run: copilot orgs remove {slug} --revoke.",
+                show_edition=False,
+            )
+        profile.write_scopes = existing.write_scopes  # a read-only reconnect keeps write access
+    secrets.save_read_token(slug, tok.refresh_token)
+    registry.upsert(profile)
+    print(
+        f"Connected '{args.name}' as '{slug}' ({environment}, DC {profile.dc}, {tok.api_domain}), read-only token."
+    )
+    return profile
+
+
+def _connect_write(args, profile: OrgProfile, http, creds, scopes, key: keys.UnlockedKey) -> int:
+    """Second consent: a separate token, stored encrypted, that only this CLI can unlock."""
+    from copilot.orgs.write_access import save_write_token
+
+    print("\nSecond consent: write access.")
+    grant = _consent(http, creds, scopes, args.port)
+    if grant is None:
+        return 1
+    org_id = str(metadata.get_org(grant.reader).get("id") or "") or None
+    if (grant.tok.api_domain, grant.callback.accounts_server, org_id) != (
+        profile.api_domain, profile.accounts_server, profile.zoho_org_id,
+    ):  # fmt: skip
+        grant.revoke()
+        print(
+            "Refusing write access: the second consent was given for a different org or "
+            "environment. That token was revoked; the org stays connected read-only.",
+            file=sys.stderr,
+        )
+        return 2
+    profile.write_scopes = grant.scopes(scopes)
+    save_write_token(profile, grant.tok.refresh_token, key)
     OrgRegistry().upsert(profile)
-    print(f"Connected '{args.name}' as '{slug}' ({environment}, DC {dc.key}, {tok.api_domain}).")
+    print(f"Write access for '{profile.slug}' stored, encrypted with your key.")
     return 0
 
 
@@ -194,20 +369,25 @@ def cmd_orgs_list(args: argparse.Namespace) -> int:
 
 
 def cmd_orgs_remove(args: argparse.Namespace) -> int:
+    from copilot.orgs.write_access import load_write_token
+
     registry = OrgRegistry()
     org = registry.get(args.slug)
     if args.revoke:
+        tokens = []
+        if secrets.load_sealed_write_token(org.slug):
+            _require_human()
+            key = _Unlock(f"Revoking the write access of '{org.slug}'.")()
+            tokens.append(load_write_token(org, key))
+        tokens.append(secrets.load_legacy_token(org.slug) or secrets.load_read_token(org.slug))
         creds = secrets.load_client()
         with httpx.Client(timeout=30.0) as http:
-            oauth.revoke_refresh_token(
-                http,
-                org.accounts_server,
-                creds.client_id,
-                creds.secret_for(org.dc),
-                secrets.load_refresh_token(org.slug),
-            )
-        print("Refresh token revoked at Zoho.")
-    secrets.delete_refresh_token(org.slug)
+            for token in tokens:
+                oauth.revoke_refresh_token(
+                    http, org.accounts_server, creds.client_id, creds.secret_for(org.dc), token
+                )
+        print(f"{len(tokens)} refresh token(s) revoked at Zoho.")
+    secrets.delete_org_tokens(org.slug)
     registry.remove(org.slug)
     print(f"Removed {org.slug} from this machine.")
     return 0
@@ -274,47 +454,67 @@ def cmd_project_ingest(args: argparse.Namespace) -> int:
 
 
 def cmd_plan_show(args: argparse.Namespace) -> int:
-    from copilot.planner.store import approved_version, load_plan
+    from copilot.planner.store import NotApprovedError, load_plan, require_approved_plan
     from copilot.projects.workspace import open_project
 
     p = open_project(args.project)
     plan = load_plan(p, args.version)
-    approved = approved_version(p)
+    approved, reason = None, ""
+    try:
+        approved = require_approved_plan(p).plan.version
+    except NotApprovedError as exc:
+        reason = str(exc)
     path = p.plans_dir / f"plan.v{plan.version}.md"
     state = "APPROVED" if approved == plan.version else "not approved"
     print(f"{p.slug} plan v{plan.version} ({state}). Read it: {path}")
+    if reason:
+        print(f"  {reason}")
     print(f"items={len(plan.items)} questions={len(plan.questions)} tickets={len(plan.tickets)}")
     for i in plan.issues:
         print(f"  {i.level}: {i.ref or ''} {i.message}")
     return 0
 
 
-def cmd_plan_approve(args: argparse.Namespace) -> int:
-    from copilot.planner.store import approve, load_plan
+def cmd_plan_render(args: argparse.Namespace) -> int:
+    from copilot.planner.store import load_plan, render_plan
     from copilot.projects.workspace import open_project
 
     p = open_project(args.project)
+    path = render_plan(p, load_plan(p, args.version).version)
+    print(f"Rebuilt {path} from the plan's JSON. Read it again before approving.")
+    return 0
+
+
+def cmd_plan_approve(args: argparse.Namespace) -> int:
+    from copilot.planner.render import short_hash
+    from copilot.planner.store import approve, load_plan, prepare_approval
+    from copilot.projects.workspace import open_project
+
+    _require_human()
+    p = open_project(args.project)
     plan = load_plan(p, args.version)
-    print(f"About to approve {p.slug} plan v{plan.version}: {len(plan.items)} items.")
-    print(f"Review first: {p.plans_dir / f'plan.v{plan.version}.md'}")
-    # strip a BOM too: PowerShell pipes one in front of redirected input
-    typed = input(f"Type the project slug ({p.slug}) to approve: ").strip().lstrip("\ufeff")
-    if typed != p.slug:
+    prepared = prepare_approval(p, plan.version, note=args.note)
+    what = f"{p.slug} plan v{plan.version}, plan hash {short_hash(prepared.sha256)}"
+    print(f"Read it first: {p.plans_dir / f'plan.v{plan.version}.md'}")
+    if not _typed(p.slug)(
+        f"About to approve {what} ({len(plan.items)} items). The same hash must be at the top of "
+        f"the plan you read.\nType the project slug ({p.slug}) to approve: "
+    ):
         print("Not approved.", file=sys.stderr)
         return 2
-    a = approve(p, plan.version, note=args.note)
-    print(f"Approved v{a.version} by {a.approver} at {a.approved_at:%Y-%m-%d %H:%M} UTC")
+    a = approve(p, prepared, _Unlock(f"Signing the approval of {what}.")())
+    print(f"Approved v{a.version} by {a.approver} at {a.approved_at:%Y-%m-%d %H:%M} UTC (signed)")
     return 0
 
 
 def cmd_plan_diff(args: argparse.Namespace) -> int:
     from copilot.planner.render import render_change_request
-    from copilot.planner.store import approved_version, diff_plans, load_plan
+    from copilot.planner.store import diff_plans, last_signed_version, load_plan
     from copilot.projects.workspace import open_project
 
     p = open_project(args.project)
     new = load_plan(p, args.new)
-    old_v = args.old or approved_version(p) or new.based_on_version
+    old_v = args.old or last_signed_version(p) or new.based_on_version
     if not old_v:
         print("Nothing to compare against (no approved or earlier version).", file=sys.stderr)
         return 1
@@ -368,11 +568,10 @@ def cmd_deluge_push(args: argparse.Namespace) -> int:
     from copilot.deluge.push import PushRefusedError, push_function
     from copilot.projects.workspace import open_project
 
-    def confirm(prompt: str) -> bool:
-        return input(prompt).strip().lstrip("\ufeff") == args.name
-
+    _require_human()
+    unlock = _Unlock(f"Pushing function '{args.name}' to Zoho.")
     try:
-        out = push_function(open_project(args.project), args.name, confirm)
+        out = push_function(open_project(args.project), args.name, _typed(args.name), unlock)
     except PushRefusedError as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
@@ -386,13 +585,6 @@ def cmd_deluge_push(args: argparse.Namespace) -> int:
     print(f"{out['action'].title()}d '{args.name}' in {out['org']} (plan v{out['plan_version']}).")
     print("Not attached to any workflow: attach it after approval, using the handoff checklist.")
     return 0
-
-
-def _typed(expected: str):
-    def ask(prompt: str) -> bool:
-        return input(prompt).strip().lstrip("﻿") == expected
-
-    return ask
 
 
 def cmd_changes_preview(args: argparse.Namespace) -> int:
@@ -426,6 +618,7 @@ def cmd_apply(args: argparse.Namespace) -> int:
     from copilot.changes.build import render_preview
     from copilot.projects.workspace import open_project
 
+    _require_human()
     p = open_project(args.project)
 
     def offer_rollback(cs) -> bool:
@@ -437,7 +630,7 @@ def cmd_apply(args: argparse.Namespace) -> int:
         )
 
     try:
-        cs = apply(p, _typed(p.slug), offer_rollback)
+        cs = apply(p, _typed(p.slug), offer_rollback, _Unlock(f"Applying {p.slug} to Zoho."))
     except ApplyRefusedError as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
@@ -459,9 +652,12 @@ def cmd_rollback(args: argparse.Namespace) -> int:
     from copilot.changes.build import render_preview
     from copilot.projects.workspace import open_project
 
+    _require_human()
+    kind = "HARD rollback (deletes fields and their data)" if args.hard else "Soft rollback"
     try:
         cs = rollback(
             open_project(args.project),
+            _Unlock(f"{kind} of {args.changeset or 'the latest change set'} of {args.project}."),
             args.changeset,
             hard=args.hard,
             confirm_hard=_typed("DELETE"),
@@ -489,8 +685,10 @@ def cmd_deluge_test(args: argparse.Namespace) -> int:
     from copilot.deluge.testloop import TestLoopRefusedError, run_tests
     from copilot.projects.workspace import open_project
 
+    _require_human()
+    unlock = _Unlock(f"Running '{args.name}' in Zoho, with fake test records.")
     try:
-        run = run_tests(open_project(args.project), args.name)
+        run = run_tests(open_project(args.project), args.name, unlock)
     except TestLoopRefusedError as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
@@ -499,18 +697,23 @@ def cmd_deluge_test(args: argparse.Namespace) -> int:
 
 
 def cmd_deluge_loop(args: argparse.Namespace) -> int:
-    from copilot.deluge.push import push_function
+    from copilot.deluge.push import PushRefusedError, push_function
     from copilot.deluge.testloop import TestLoopRefusedError, fix_loop
     from copilot.projects.workspace import open_project
 
+    _require_human()
     p = open_project(args.project)
+    unlock = _Unlock(f"Running '{args.name}' in Zoho, and pushing the fixes you confirm.")
 
     def confirm_push(diff: str) -> bool:
-        print("\nThe agent saved a fix:\n" + diff)
-        return _typed(args.name)(f"Type {args.name} to push this update and re-run the tests: ")
+        return _typed(args.name)(
+            f"\nThe agent saved a fix:\n{diff}\n"
+            f"Type {args.name} to push this update and re-run the tests: "
+        )
 
-    def push() -> dict:
-        out = push_function(p, args.name, lambda _prompt: True)  # already confirmed above
+    def push(code: str) -> dict:
+        # already confirmed above, for exactly this code
+        out = push_function(p, args.name, lambda _prompt: True, unlock, expected_code=code)
         print(
             "pushed"
             if out.get("pushed")
@@ -521,8 +724,8 @@ def cmd_deluge_loop(args: argparse.Namespace) -> int:
     print(f"Running tests for {args.name}. On failure, ask the agent to fix it (get_test_results + save_deluge); "
           f"this loop waits up to {args.wait} s for the saved fix. Ctrl+C to stop.")  # fmt: skip
     try:
-        run = fix_loop(p, args.name, confirm_push, push, _print_run, args.max, args.wait)
-    except TestLoopRefusedError as exc:
+        run = fix_loop(p, args.name, confirm_push, push, _print_run, unlock, args.max, args.wait)
+    except (TestLoopRefusedError, PushRefusedError) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
     return 0 if run.all_passed else 1
@@ -532,11 +735,13 @@ def cmd_deluge_set_url(args: argparse.Namespace) -> int:
     from copilot.deluge.testloop import save_api_key_url
     from copilot.projects.workspace import open_project
 
+    _require_human()
     p = open_project(args.project)
     org = OrgRegistry().get(p.info.org)
-    url = getpass.getpass(f"Paste the API-key URL of {args.name} (input hidden): ")
-    save_api_key_url(org, args.name, url)
-    print("Stored in the OS keychain.")
+    url = console.read_secret(f"Paste the API-key URL of {args.name} (input hidden): ")
+    key = _Unlock("The URL can run this function, so it is stored encrypted with your key.")()
+    save_api_key_url(org, args.name, url, key)
+    print("Stored in the OS keychain, encrypted.")
     return 0
 
 
@@ -604,6 +809,12 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         )
     except secrets.MissingSecretError:
         line(False, "zoho api client", "not configured", "copilot client set --dc us")
+    try:
+        public = keys.public_key()
+        line(public is not None, "approval key", f"fingerprint {keys.fingerprint(public)}" if public else "none",
+             "copilot keys init (in your own terminal)")  # fmt: skip
+    except keys.KeysError as exc:
+        line(False, "approval key", str(exc), "copilot keys init --replace")
     orgs = OrgRegistry().list()
     line(bool(orgs), "connected orgs", ", ".join(f"{o.slug} ({o.environment})" for o in orgs) or "none",
          "copilot connect --name 'My Dev Org' --env developer")  # fmt: skip
@@ -634,6 +845,17 @@ def build_parser() -> argparse.ArgumentParser:
     dm.add_argument("--out", help="folder for the demo's output files (default: a temp folder)")
     dm.set_defaults(func=cmd_demo)
 
+    ks = sub.add_parser("keys", help="your approval key (signs approvals, unlocks write access)")
+    ks_sub = ks.add_subparsers(dest="keys_cmd", required=True)
+    ki = ks_sub.add_parser("init", help="create the key and choose its passphrase")
+    ki.add_argument(
+        "--replace", action="store_true", help="start over: cancels approvals and write access"
+    )
+    ki.set_defaults(func=cmd_keys_init)
+    ks_sub.add_parser("status", help="show the public key fingerprint").set_defaults(
+        func=cmd_keys_status
+    )
+
     client = sub.add_parser("client", help="manage the Zoho API client credentials")
     client_sub = client.add_subparsers(dest="client_cmd", required=True)
     cs = client_sub.add_parser("set", help="store client id/secret in the OS keychain")
@@ -648,7 +870,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument(
         "--allow-writes",
         action="store_true",
-        help="also request scopes to create/update Deluge functions (developer/sandbox only)",
+        help="add write access as a second, encrypted token (developer/sandbox/test only)",
     )
     c.add_argument(
         "--allow-test-records",
@@ -702,11 +924,15 @@ def build_parser() -> argparse.ArgumentParser:
     ps.add_argument("project")
     ps.add_argument("--version", type=int)
     ps.set_defaults(func=cmd_plan_show)
-    pa = pl_sub.add_parser("approve", help="human approval (typed confirmation)")
+    pa = pl_sub.add_parser("approve", help="human approval (signed with your passphrase)")
     pa.add_argument("project")
     pa.add_argument("--version", type=int)
     pa.add_argument("--note")
     pa.set_defaults(func=cmd_plan_approve)
+    pre = pl_sub.add_parser("render", help="rebuild plan.vN.md from plan.vN.json")
+    pre.add_argument("project")
+    pre.add_argument("--version", type=int)
+    pre.set_defaults(func=cmd_plan_render)
     pd = pl_sub.add_parser("diff", help="change request between versions")
     pd.add_argument("project")
     pd.add_argument("--old", type=int, help="default: latest approved version")
@@ -786,6 +1012,9 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return args.func(args)
+    except (console.NoConsoleError, keys.KeysError) as exc:
+        print(f"refused: {exc}", file=sys.stderr)
+        return 2
     except (
         secrets.MissingSecretError,
         oauth.OAuthError,

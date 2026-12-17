@@ -1,8 +1,9 @@
 """Plan versions, approvals and change-request diffs.
 
-Approval is deliberately NOT exposed as an MCP tool: the agent can draft and save
-plans, but only a human at the CLI can approve one. Approvals store a SHA-256 of
-the plan file, so a plan edited after approval no longer counts as approved.
+Approval is deliberately NOT exposed as an MCP tool. An approval is an Ed25519 signature over the
+project, the plan file's hash, the requirements' hash, the approver and the time, made with a key
+that only the human's passphrase unlocks (copilot.auth.keys). An approval that was written by
+hand, or whose plan or requirements changed since, does not count.
 """
 
 from __future__ import annotations
@@ -10,14 +11,17 @@ from __future__ import annotations
 import getpass
 import hashlib
 import json
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from copilot.auth import keys
+from copilot.auth.keys import UnlockedKey
 from copilot.planner.schema import Plan, PlanDraft
 from copilot.planner.validate import OrgMetadata, validate
-from copilot.projects.requirements import Unit
+from copilot.projects.requirements import Unit, read_units, requirements_hash
 from copilot.projects.workspace import Project
 
 
@@ -73,35 +77,63 @@ def save_plan(project: Project, draft: PlanDraft, units: list[Unit], org: OrgMet
         issues=issues,
     )
     _plan_path(project, plan.version).write_text(plan.model_dump_json(indent=2), encoding="utf-8")
-    from copilot.planner.render import render_plan_md  # local import avoids a cycle
-
-    (project.plans_dir / f"plan.v{plan.version}.md").write_text(
-        render_plan_md(plan, units), encoding="utf-8"
-    )
+    render_plan(project, plan.version)
     return plan
 
 
 # ---------------- approvals ----------------
 
 
+class NotApprovedError(ValueError):
+    pass
+
+
 class Approval(BaseModel):
     version: int
     approved_at: datetime
     approver: str
-    sha256: str
+    sha256: str  # of plan.vN.json
+    requirements_sha256: str | None = None
     note: str | None = None
+    signature: str | None = None  # Ed25519, base64; None on approvals made before signing existed
+
+    def payload(self, project_slug: str) -> bytes:
+        """The exact bytes that are signed."""
+        return json.dumps({
+            "purpose": "zoho-implementer-copilot/plan-approval/v1", "project": project_slug,
+            "version": self.version, "plan_sha256": self.sha256,
+            "requirements_sha256": self.requirements_sha256, "approver": self.approver,
+            "approved_at": self.approved_at.isoformat(), "note": self.note,
+        }, sort_keys=True).encode("utf-8")  # fmt: skip
 
 
 class ApprovalLog(BaseModel):
     approvals: list[Approval] = Field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class ApprovedPlan:
+    """An approved plan, parsed from the same bytes whose hash was signed."""
+
+    plan: Plan
+    approval: Approval
+    public_key: bytes
+
+    def confirm_signed_by(self, key: UnlockedKey) -> None:
+        """Before a write: the approval must verify against the key the human just unlocked, not
+        only against the stored public key, which other software on this machine could replace."""
+        if key.public_key != self.public_key:
+            raise NotApprovedError(
+                "the approval was not signed with your key; approve the plan again"
+            )
+
+
 def _approvals_path(project: Project) -> Path:
     return project.plans_dir / "approvals.json"
 
 
-def _hash(project: Project, version: int) -> str:
-    return hashlib.sha256(_plan_path(project, version).read_bytes()).hexdigest()
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
 
 
 def load_approvals(project: Project) -> ApprovalLog:
@@ -109,30 +141,132 @@ def load_approvals(project: Project) -> ApprovalLog:
     return ApprovalLog.model_validate_json(p.read_text("utf-8")) if p.exists() else ApprovalLog()
 
 
-def approve(project: Project, version: int, note: str | None = None) -> Approval:
-    plan = load_plan(project, version)
-    blocking = [i for i in plan.issues if i.level == "error"]
-    if blocking:
-        raise PlanRejectedError(blocking)
-    record = Approval(
-        version=version,
-        approved_at=datetime.now(UTC),
-        approver=getpass.getuser(),
-        sha256=_hash(project, version),
-        note=note,
-    )
-    log = load_approvals(project)
-    log.approvals.append(record)
-    _approvals_path(project).write_text(log.model_dump_json(indent=2), encoding="utf-8")
-    return record
+def _how_to_approve(project: Project, version: int) -> str:
+    return f"Review it, then run in your own terminal: copilot plan approve {project.slug} --version {version}"
+
+
+def _check(
+    project: Project, a: Approval, public_key: bytes, check_requirements: bool
+) -> ApprovedPlan | str:
+    """The approved plan, or why this approval does not count."""
+    v = a.version
+    if not a.signature:
+        return (f"plan v{v} was approved before approvals were signed, so it no longer counts. "
+                + _how_to_approve(project, v))  # fmt: skip
+    if not keys.verify(public_key, a.payload(project.slug), a.signature):
+        return f"the approval of plan v{v} has no valid signature from your key. {_how_to_approve(project, v)}"
+    path = _plan_path(project, v)
+    data = path.read_bytes() if path.exists() else b""
+    if _sha(data) != a.sha256:
+        return f"plan v{v} changed after it was approved. {_how_to_approve(project, v)}"
+    plan = Plan.model_validate_json(data)
+    if plan.org != project.info.org:
+        return (f"plan v{v} was approved for org {plan.org!r}, but the project is now linked to "
+                f"{project.info.org!r}. Save a new plan version for that org")  # fmt: skip
+    if check_requirements:
+        current = requirements_hash(read_units(project.requirements_dir))
+        if current != a.requirements_sha256:
+            return (f"the client's requirements changed after plan v{v} was approved. Update the "
+                    f"plan if needed. {_how_to_approve(project, v)}")  # fmt: skip
+    return ApprovedPlan(plan=plan, approval=a, public_key=public_key)
+
+
+def _latest(project: Project, check_requirements: bool) -> ApprovedPlan | str:
+    existing = versions(project)
+    if not existing:
+        return "there is no plan yet"
+    try:
+        approvals = load_approvals(project).approvals
+    except ValueError:
+        return f"approvals.json is damaged. {_how_to_approve(project, existing[-1])}"
+    if not approvals:
+        return f"no plan is approved. {_how_to_approve(project, existing[-1])}"
+    public_key = keys.public_key()
+    if public_key is None:
+        return f"there is no approval key yet (copilot keys init). {_how_to_approve(project, existing[-1])}"
+    reason = ""
+    for a in reversed(approvals):
+        result = _check(project, a, public_key, check_requirements)
+        if isinstance(result, ApprovedPlan):
+            return result
+        reason = reason or result  # explain the newest one
+    return reason
+
+
+def require_approved_plan(project: Project) -> ApprovedPlan:
+    result = _latest(project, check_requirements=True)
+    if isinstance(result, str):
+        raise NotApprovedError(result)
+    return result
 
 
 def approved_version(project: Project) -> int | None:
-    """Latest approved version whose file is unchanged since approval."""
-    for a in reversed(load_approvals(project).approvals):
-        if _plan_path(project, a.version).exists() and _hash(project, a.version) == a.sha256:
-            return a.version
-    return None
+    """Latest version with a valid signature, unchanged plan and unchanged requirements."""
+    result = _latest(project, check_requirements=True)
+    return None if isinstance(result, str) else result.plan.version
+
+
+def last_signed_version(project: Project) -> int | None:
+    """Like approved_version, but a new client email does not count against it. Only for choosing
+    what a change request is compared with; never for deciding whether something may be applied."""
+    result = _latest(project, check_requirements=False)
+    return None if isinstance(result, str) else result.plan.version
+
+
+def render_plan(project: Project, version: int) -> Path:
+    """(Re)write plan.vN.md from plan.vN.json."""
+    path = project.plans_dir / f"plan.v{version}.md"
+    path.write_text(_rendered(project, version)[0], encoding="utf-8")
+    return path
+
+
+def _rendered(project: Project, version: int) -> tuple[str, Plan, str, list[Unit]]:
+    from copilot.planner.render import render_plan_md  # local import avoids a cycle
+
+    data = _plan_path(project, version).read_bytes()
+    plan, units = Plan.model_validate_json(data), read_units(project.requirements_dir)
+    return render_plan_md(plan, units, _sha(data)), plan, _sha(data), units
+
+
+def prepare_approval(project: Project, version: int, note: str | None = None) -> Approval:
+    """Everything that can be checked before asking for the passphrase. Returns the unsigned
+    approval; `approve` signs exactly this, so later file changes cannot slip in."""
+    load_plan(project, version)  # friendly error if it does not exist
+    expected_md, plan, plan_sha, units = _rendered(project, version)
+    blocking = [i for i in plan.issues if i.level == "error"]
+    if blocking:
+        raise PlanRejectedError(blocking)
+    if {c.unit_id for c in plan.coverage} != {u.id for u in units}:
+        raise NotApprovedError(
+            f"the requirements changed since plan v{version} was saved, so it does not cover "
+            "exactly what the client asked for. Save a new plan version first"
+        )
+    md = project.plans_dir / f"plan.v{version}.md"
+    if not md.exists() or md.read_text(encoding="utf-8") != expected_md:
+        raise NotApprovedError(
+            f"{md.name} does not match {_plan_path(project, version).name}, so what you read may "
+            "not be what would be applied (one of the files, or the requirements text, changed). "
+            f"Rebuild it and read it again: copilot plan render {project.slug} --version {version}"
+        )
+    return Approval(
+        version=version,
+        approved_at=datetime.now(UTC),
+        approver=getpass.getuser(),
+        sha256=plan_sha,
+        requirements_sha256=requirements_hash(units),
+        note=note,
+    )
+
+
+def approve(project: Project, prepared: Approval, key: UnlockedKey) -> Approval:
+    record = prepared.model_copy(update={"signature": key.sign(prepared.payload(project.slug))})
+    try:
+        log = load_approvals(project)
+    except ValueError:
+        log = ApprovalLog()  # a damaged log holds nothing we could trust
+    log.approvals.append(record)
+    _approvals_path(project).write_text(log.model_dump_json(indent=2), encoding="utf-8")
+    return record
 
 
 # ---------------- change-request diff ----------------

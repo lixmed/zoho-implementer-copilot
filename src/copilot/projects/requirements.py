@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import email
 import email.policy
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -169,8 +170,8 @@ def blocks_to_units(doc_id: str, blocks: list[Block]) -> list[Unit]:
     return units
 
 
-def ingest_dir(requirements_dir: Path) -> list[Unit]:
-    """Read every supported file (sorted, so ids are stable) and write .units.json."""
+def read_units(requirements_dir: Path) -> list[Unit]:
+    """Extract units from the source files themselves (sorted, so ids are stable). No cache."""
     units: list[Unit] = []
     seen: set[str] = set()
     for path in sorted(requirements_dir.iterdir()):
@@ -181,6 +182,19 @@ def ingest_dir(requirements_dir: Path) -> list[Unit]:
             doc_id = slugify(f"{path.stem}-{path.suffix[1:]}")
         seen.add(doc_id)
         units.extend(blocks_to_units(doc_id, read_blocks(path)))
+    return units
+
+
+def requirements_hash(units: list[Unit]) -> str:
+    """Hash of what the client asked for, as the planner sees it. Pass units from read_units():
+    the .units.json cache is an ordinary file and must not decide what was approved."""
+    canonical = json.dumps([u.model_dump() for u in units], sort_keys=True)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def ingest_dir(requirements_dir: Path) -> list[Unit]:
+    """Read every supported file and write the .units.json cache."""
+    units = read_units(requirements_dir)
     (requirements_dir / ".units.json").write_text(
         json.dumps([u.model_dump() for u in units], indent=2), encoding="utf-8"
     )

@@ -89,6 +89,11 @@ class ZohoWriteClient:
         self._project, self._plan_version = project, plan_version
         self.base = f"{org.api_domain.rstrip('/')}/crm/{API_VERSION}"
 
+    @property
+    def tokens(self) -> TokenSource:
+        """For reading back test records, which the read-only token has no permission for."""
+        return self._tokens
+
     def _send(
         self, method: str, path: str, metadata: dict, code_file: tuple[str, str] | None = None
     ) -> tuple[int, dict]:

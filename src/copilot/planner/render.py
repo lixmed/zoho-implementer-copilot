@@ -33,6 +33,10 @@ def _cell(text: str, limit: int = 110) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+def short_hash(sha256: str) -> str:
+    return sha256[:16]
+
+
 def _hours(minutes: int) -> str:
     return f"{minutes / 60:.1f} h"
 
@@ -52,7 +56,9 @@ def _item_detail(item) -> str:
     return item.kind
 
 
-def render_plan_md(plan: Plan, units: list[Unit]) -> str:
+def render_plan_md(plan: Plan, units: list[Unit], plan_sha256: str) -> str:
+    """`plan_sha256` is the hash of plan.vN.json. `plan approve` shows the same short hash, so
+    the reader can tell that what they approve is what they read."""
     unit_text = {u.id: u.text for u in units}
     counts = Counter(c.status for c in plan.coverage)
     total_min = sum(i.estimate_minutes for i in plan.items)
@@ -63,6 +69,8 @@ def render_plan_md(plan: Plan, units: list[Unit]) -> str:
         "",
         f"_Org: {plan.org or 'not linked'} · created {plan.created_at:%Y-%m-%d %H:%M} UTC"
         + (f" · revises v{plan.based_on_version}_" if plan.based_on_version else "_"),
+        "",
+        f"**Plan hash:** `{short_hash(plan_sha256)}` (`copilot plan approve` must show the same)",
         "",
         plan.summary,
         "",

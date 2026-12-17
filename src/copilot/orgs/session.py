@@ -1,4 +1,8 @@
-"""Builds a ready-to-use read client for a connected org."""
+"""Builds a read client for a connected org, using its READ-ONLY token.
+
+This is the only way the MCP server reaches Zoho. Write access lives in copilot.orgs.write_access
+and needs the human's passphrase.
+"""
 
 from __future__ import annotations
 
@@ -22,6 +26,6 @@ def open_read_client(
         accounts_server=org.accounts_server,
         client_id=creds.client_id,
         client_secret=creds.secret_for(org.dc),
-        refresh_token=secrets.load_refresh_token(slug),
+        refresh_token=secrets.load_read_token(slug),
     )
     return org, ZohoReadClient(org.api_domain, tokens, http=http)

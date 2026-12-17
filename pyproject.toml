@@ -19,6 +19,7 @@ dependencies = [
     "pydantic>=2.7",
     "keyring>=25",
     "platformdirs>=4",
+    "cryptography>=43",
     "python-docx>=1.2.0",
     "pypdf>=7.1.1",
 ]

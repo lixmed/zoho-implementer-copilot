@@ -1,8 +1,8 @@
 """Read-only Zoho CRM API client.
 
 This class deliberately exposes only GET. The read tier is enforced structurally:
-there is no code path that can write to Zoho from Phase 1. Write methods will live in a
-separate class (Phase 4) that requires an approved change set.
+it has no write methods, and the token it gets has READ scopes only. Writing lives in
+copilot.zoho.write and needs the human's passphrase (copilot.orgs.write_access).
 """
 
 from __future__ import annotations

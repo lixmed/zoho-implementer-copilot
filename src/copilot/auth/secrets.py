@@ -4,7 +4,11 @@ Nothing in this module ever writes a secret to disk or logs it.
 
 Keychain layout (service = SERVICE):
     "client"              -> JSON {"client_id": str, "secrets": {dc_key: client_secret}}
-    "org:<slug>:refresh"  -> refresh token for one connected org
+    "org:<slug>:read"     -> refresh token limited to READ scopes. All the MCP server can load.
+    "org:<slug>:write"    -> refresh token with write scopes, encrypted with the human's key
+                             (copilot.auth.keys). Useless without the passphrase.
+    "approval-key"        -> the human's key record (copilot.auth.keys)
+    "org:<slug>:refresh"  -> LEGACY: one token for everything. Never loaded, only cleaned up.
 
 Zoho issues one client id, but a different client secret per data centre
 (once multi-DC is enabled in the API console), hence the per-DC map.
@@ -58,23 +62,45 @@ def load_client() -> ClientCredentials:
     return ClientCredentials(client_id=data["client_id"], secrets=dict(data.get("secrets", {})))
 
 
-def _refresh_key(slug: str) -> str:
-    return f"org:{slug}:refresh"
-
-
-def save_refresh_token(slug: str, token: str) -> None:
-    keyring.set_password(SERVICE, _refresh_key(slug), token)
-
-
-def load_refresh_token(slug: str) -> str:
-    token = keyring.get_password(SERVICE, _refresh_key(slug))
-    if not token:
-        raise MissingSecretError(
-            f"no refresh token for org {slug!r}. Reconnect with: copilot connect"
-        )
-    return token
-
-
-def delete_refresh_token(slug: str) -> None:
+def _delete(name: str) -> None:
     with contextlib.suppress(keyring.errors.PasswordDeleteError):
-        keyring.delete_password(SERVICE, _refresh_key(slug))
+        keyring.delete_password(SERVICE, name)
+
+
+def save_read_token(slug: str, token: str) -> None:
+    keyring.set_password(SERVICE, f"org:{slug}:read", token)
+
+
+def load_read_token(slug: str) -> str:
+    token = keyring.get_password(SERVICE, f"org:{slug}:read")
+    if token:
+        return token
+    if load_legacy_token(slug):
+        raise MissingSecretError(
+            f"org {slug!r} was connected by an older version that kept one token for reading and "
+            "writing. Reconnect it, so reading uses a read-only token: "
+            f"copilot connect --name ... --slug {slug} --env ..."
+        )
+    raise MissingSecretError(f"no read token for org {slug!r}. Reconnect with: copilot connect")
+
+
+def save_sealed_write_token(slug: str, sealed: str) -> None:
+    keyring.set_password(SERVICE, f"org:{slug}:write", sealed)
+
+
+def load_sealed_write_token(slug: str) -> str | None:
+    """The ENCRYPTED write token. Only copilot.orgs.write_access can make use of it."""
+    return keyring.get_password(SERVICE, f"org:{slug}:write")
+
+
+def load_legacy_token(slug: str) -> str | None:
+    return keyring.get_password(SERVICE, f"org:{slug}:refresh")
+
+
+def delete_legacy_token(slug: str) -> None:
+    _delete(f"org:{slug}:refresh")
+
+
+def delete_org_tokens(slug: str) -> None:
+    for kind in ("read", "write", "refresh"):
+        _delete(f"org:{slug}:{kind}")
