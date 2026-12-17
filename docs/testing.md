@@ -11,7 +11,7 @@ uv run pytest
   1. Connect the dev org (real PKCE and callback server), snapshot it, check users are masked.
   2. Create a project. The client sends a .docx (with a table) and an email.
   3. The agent drafts a plan over MCP. `check_plan` catches a field that doesn't exist, the agent fixes it, and saves v1.
-  4. A wrong-slug approval is refused, then the human approves at the CLI.
+  4. A wrong-slug approval is refused, then the human approves at the CLI with the passphrase.
   5. The sign-off doc and UAT script are exported.
   6. Deluge: the agent gets the function brief. Bad code (hard-coded token, no connection) is refused, and good code is saved with tests. A wrong typed name means nothing is sent. Zoho's compiler rejects the first push, the error is read back, and the second push succeeds. Only the functions endpoint is written to (no workflow calls), and the audit log has both attempts.
   6b. Test loop: the agent saves `post_hot_lead_core` with a record test. You push it, `deluge test` creates a fake Lead, executes the core, compares, and deletes the record. `get_test_results` shows 1 passed, and the metrics show it passed on first placement.
@@ -47,4 +47,5 @@ Then:
 ## Level C: Zoho sandbox (later, Phase 4)
 Sandboxes come with Enterprise and Ultimate (paid), or possibly with the developer edition (unverified). Until we know, the developer org itself is our "sandbox" target for writes.
 
+- **The human gate** (`tests/test_human_approval.py`): the real CLI in a subprocess with the *correct* answers and passphrase piped into stdin (nothing is approved or sent, for every command), wrong passphrases, forged and edited approvals, changed plans and requirements, a replaced key, an edited `orgs.json`, every MCP tool without the write token ever being loaded, and a simulated person typing at a real console. Tests and the demo use throwaway keys in their own keychain.
 - **Builder** (`tests/test_builder.py`, stateful fake in `tests/fake_builder.py`): preview order, apply, soft and hard rollback, stop on failure plus rollback, idempotent re-run, typed confirm, gates (scopes, production, edited plan, missing section).

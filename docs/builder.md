@@ -1,12 +1,12 @@
 # Builder (Phase 4)
 
-Applies an **approved** plan to a developer, sandbox or test org through the Zoho API, with a preview, typed confirmation, before/after snapshots, an audit trail, and rollback.
+Applies an **approved** plan to a developer, sandbox or test org through the Zoho API, with a preview, a confirmation that needs your passphrase, before/after snapshots, an audit trail, and rollback.
 
 ## Flow
 ```powershell
 uv run copilot changes preview acme-realty/phase-1   # read-only: what would change, credits, what's skipped
-uv run copilot apply acme-realty/phase-1             # shows the preview, you type the project slug
-uv run copilot rollback acme-realty/phase-1          # soft by default
+uv run copilot apply acme-realty/phase-1             # shows the preview, you type the project slug and passphrase
+uv run copilot rollback acme-realty/phase-1          # soft by default, needs the passphrase
 uv run copilot changes list acme-realty/phase-1
 ```
 The agent can call `preview_changes` over MCP. **Applying and rolling back are CLI-only.**

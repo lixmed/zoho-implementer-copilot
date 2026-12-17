@@ -36,10 +36,10 @@ Both are saved with `save_deluge` and pushed with `copilot deluge push`. The cor
 ```powershell
 uv run copilot deluge test  <project> <function>     # one run
 uv run copilot deluge loop  <project> <function>     # run -> agent fixes -> you confirm push -> re-run
-uv run copilot deluge set-url <project> <function>   # API-key URL fallback (hidden input, keychain)
+uv run copilot deluge set-url <project> <function>   # API-key URL fallback (hidden input, encrypted in the keychain)
 uv run copilot deluge metrics <project>              # runs per function, first-placement pass rate
 ```
-The **loop** is started by you. When a run fails it waits (default 10 minutes) for the agent to save a fix (`get_test_results` → fix → `save_deluge`). It notices a fix by **comparing code content, not file timestamps**. Then it shows you the diff, pushes the update only after you type the function name, and runs again (default up to 5 runs).
+`test`, `loop` and `set-url` ask for your passphrase. The **loop** is started by you, and one passphrase covers the whole run. When a run fails it waits (default 10 minutes) for the agent to save a fix (`get_test_results` → fix → `save_deluge`). It notices a fix by **comparing code content, not file timestamps**. Then it shows you the diff, pushes exactly that code only after you type the function name, and runs again (default up to 5 runs).
 
 ## Results and metrics
 - `handoff/functions/<name>.testrun.json`: the latest run (the agent reads it via `get_test_results`)

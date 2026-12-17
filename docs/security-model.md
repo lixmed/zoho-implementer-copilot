@@ -1,6 +1,113 @@
 # Security model
 
-_Living document, updated each phase. Current: Phase 1 (read-only)._
+_Living document. It covers reading, planning, approving, and writing to developer, sandbox and test orgs. Production orgs can't be connected yet. Everything that writes to Zoho has been tested only against a fake Zoho; see the README for what was checked on a real org._
+
+## The human gate
+An AI agent using this tool usually has a shell, so "there is no MCP tool for it" is not enough. Approving a plan and writing to Zoho both need a **passphrase that only the human knows** ([ADR 0008](decisions/0008-signed-human-approval.md)).
+
+| An agent with a shell tries to... | What stops it |
+|---|---|
+| Pipe the answers into `plan approve`, `apply`, `rollback`, `deluge push/test/loop` | Questions are read from the console device, never from stdin. Without an interactive console the command stops before doing anything. |
+| Open a pseudo-terminal and type the answers | It doesn't know the passphrase. |
+| Write an entry into `approvals.json` | Approvals are Ed25519 signatures, and the signing key is encrypted with the passphrase. |
+| Edit the plan, the requirements, or the requirements cache after approval | Their hashes are part of the signature. Requirements are re-read from the source files. |
+| Show the human one plan and have another one approved | `plan.vN.md` is re-rendered from the JSON at approval and must match. The same short hash appears in the Markdown and in the prompt. |
+| Take the write token from the keychain | It is encrypted with the passphrase. The MCP server only ever loads the separate read-only token, and a test checks that. |
+| Edit `orgs.json` so a production org looks like a test org, or the token goes to another host | The write token is bound to the org's id, host, environment and scopes. After such an edit it can't be decrypted. |
+| Save different code after the human confirmed the diff in `deluge loop` | The push is refused unless the file still holds exactly the code that was shown. |
+
+### Residual risk
+The gate stops an agent that uses the tool, a shell, and ordinary files. It does **not** stop hostile software that runs as your own OS user and sets out to defeat it. Such software could:
+
+- **change the installed code**, so that the next time you type the passphrase it is captured, or something other than what you see is signed;
+- **read your keystrokes or the process's memory** while the key is unlocked;
+- **replace the stored key with its own.** `plan show` would then say APPROVED for a forged approval. Writing still fails: your passphrase no longer unlocks the record, and the old write token can't be opened with the new key. If your passphrase suddenly stops working, or `copilot keys status` shows a different fingerprint, treat the machine as compromised;
+- **copy the encrypted key and guess the passphrase offline.** Each guess costs 128 MB of memory and a noticeable fraction of a second. A long passphrase is what protects you;
+- **use the read-only token**, which is in the keychain unencrypted because the MCP server needs it. It exposes org metadata and user names, not customer records;
+- **use your signed-in browser** to grant itself new access at Zoho.
+
+Closing these needs a separate OS user, or a hardware key for part of them. ADR 0008 compares the options.
+
+### Known gaps, not fixed yet
+- `rollback` trusts `changeset.json`, an ordinary file, and the project's current org. Check what it lists before you enter the passphrase.
+- Cancelling the `DELETE` question of `rollback --hard` continues as a soft rollback instead of stopping.
+- `deluge push` doesn't show the code. Read the `.dg` file first.
+- `deluge test` runs the function for real. Its own web calls and emails are not suppressed.
+- Client documents and org metadata are passed to the model without being marked as untrusted.
+
+### Extra protection: Claude Code deny rules
+You can also tell Claude Code not to run the human-only commands. Put this in your user settings (`~/.claude/settings.json`, on Windows `%USERPROFILE%\.claude\settings.json`), so that a project file can't lift it: deny rules win over allow rules, and lists from several files are merged.
+
+```json
+{
+  "permissions": {
+    "deny": [
+      "Bash(copilot plan approve *)",
+      "Bash(copilot apply *)",
+      "Bash(copilot rollback *)",
+      "Bash(copilot deluge push *)",
+      "Bash(copilot deluge test *)",
+      "Bash(copilot deluge loop *)",
+      "Bash(copilot deluge set-url *)",
+      "Bash(copilot keys init *)",
+      "Bash(copilot connect *)",
+      "Bash(copilot orgs remove *)",
+      "Bash(uv run copilot plan approve *)",
+      "Bash(uv run copilot apply *)",
+      "Bash(uv run copilot rollback *)",
+      "Bash(uv run copilot deluge push *)",
+      "Bash(uv run copilot deluge test *)",
+      "Bash(uv run copilot deluge loop *)",
+      "Bash(uv run copilot deluge set-url *)",
+      "Bash(uv run copilot keys init *)",
+      "Bash(uv run copilot connect *)",
+      "Bash(uv run copilot orgs remove *)",
+      "Bash(python -m uv run copilot plan approve *)",
+      "Bash(python -m uv run copilot apply *)",
+      "Bash(python -m uv run copilot rollback *)",
+      "Bash(python -m uv run copilot deluge push *)",
+      "Bash(python -m uv run copilot deluge test *)",
+      "Bash(python -m uv run copilot deluge loop *)",
+      "Bash(python -m uv run copilot deluge set-url *)",
+      "Bash(python -m uv run copilot keys init *)",
+      "Bash(python -m uv run copilot connect *)",
+      "Bash(python -m uv run copilot orgs remove *)",
+      "PowerShell(copilot plan approve *)",
+      "PowerShell(copilot apply *)",
+      "PowerShell(copilot rollback *)",
+      "PowerShell(copilot deluge push *)",
+      "PowerShell(copilot deluge test *)",
+      "PowerShell(copilot deluge loop *)",
+      "PowerShell(copilot deluge set-url *)",
+      "PowerShell(copilot keys init *)",
+      "PowerShell(copilot connect *)",
+      "PowerShell(copilot orgs remove *)",
+      "PowerShell(uv run copilot plan approve *)",
+      "PowerShell(uv run copilot apply *)",
+      "PowerShell(uv run copilot rollback *)",
+      "PowerShell(uv run copilot deluge push *)",
+      "PowerShell(uv run copilot deluge test *)",
+      "PowerShell(uv run copilot deluge loop *)",
+      "PowerShell(uv run copilot deluge set-url *)",
+      "PowerShell(uv run copilot keys init *)",
+      "PowerShell(uv run copilot connect *)",
+      "PowerShell(uv run copilot orgs remove *)",
+      "PowerShell(python -m uv run copilot plan approve *)",
+      "PowerShell(python -m uv run copilot apply *)",
+      "PowerShell(python -m uv run copilot rollback *)",
+      "PowerShell(python -m uv run copilot deluge push *)",
+      "PowerShell(python -m uv run copilot deluge test *)",
+      "PowerShell(python -m uv run copilot deluge loop *)",
+      "PowerShell(python -m uv run copilot deluge set-url *)",
+      "PowerShell(python -m uv run copilot keys init *)",
+      "PowerShell(python -m uv run copilot connect *)",
+      "PowerShell(python -m uv run copilot orgs remove *)"
+    ]
+  }
+}
+```
+
+This is a seat belt, not a lock. The [official docs](https://code.claude.com/docs/en/permissions) say such a rule "isn't a security boundary around the program": the same command written differently (a full path, a script, `python -c`) doesn't match. They don't state whether deny rules apply in every permission mode, so check with `/permissions` in the mode you use. The passphrase is the real protection.
 
 ## Assets
 Client refresh tokens, the Zoho client secret, client org metadata, and (never in scope) customer records.
@@ -8,32 +115,32 @@ Client refresh tokens, the Zoho client secret, client org metadata, and (never i
 ## Controls in place
 | Threat | Control |
 |---|---|
-| Token theft from disk | Refresh tokens and client secrets live only in the OS keychain. `orgs.json` holds no secrets. Access tokens stay in memory. |
+| Token theft from disk | Refresh tokens and client secrets live only in the OS keychain, and the write token is encrypted with your passphrase on top of that. `orgs.json` holds no secrets. Access tokens stay in memory. |
 | Secrets in logs or repr | Credential objects override `__repr__`. The callback server suppresses request logging, so the auth code never reaches the console. |
 | Auth code / secret sent to a fake server | The `accounts-server` from the callback must be on the Zoho DC allowlist (https, exact host, no path or userinfo). Every token request checks it again. |
 | CSRF on the OAuth callback | A random `state` compared in constant time, plus PKCE S256. |
 | Other machines hitting the callback | It binds to `127.0.0.1` only, serves a single request, and times out after 3 minutes. |
 | Customer PII reaching the LLM | Level 1 requests **no `ZohoCRM.modules.*` scopes**, so records are unreadable. Users are masked with an allowlist. Metadata views are allowlisted too. |
-| Accidental writes | `ZohoReadClient` has no write methods. Every MCP tool is annotated `read_only_hint=True`, and a test asserts that no write tools exist. |
-| Wrong environment | The environment is detected from `api_domain`. If it doesn't match what the user declared, the token is revoked and nothing is saved. Production connections are blocked until Phase 7. |
-| Client wants out | `copilot orgs remove <slug> --revoke` revokes the token at Zoho. The client admin can also revoke it from their Zoho account at any time. |
+| Accidental writes | `ZohoReadClient` has no write methods and uses a token with READ scopes only. No MCP tool writes to Zoho, and a test asserts it. |
+| Wrong environment | The environment is detected from `api_domain`. If it doesn't match what the user declared, the token is revoked and nothing is saved. Production connections are blocked. |
+| Client wants out | `copilot orgs remove <slug> --revoke` revokes the org's tokens at Zoho (the write token needs your passphrase). The client admin can also revoke it from their Zoho account at any time. |
 
 ## Phase 2 additions
 | Threat | Control |
 |---|---|
 | Client documents leaking via git | Project workspaces live in a user-chosen folder outside the repo. `snapshots/` and `handoff/` are gitignored. |
 | Contact details in requirements reaching the LLM | Emails and phone numbers are masked when units are extracted. Email signatures and quoted replies are dropped. |
-| Agent approving its own plan | There is no approve tool over MCP. Approval is a CLI action with a typed confirmation, logged with approver, time and SHA-256. |
-| Approved plan edited afterwards | The hash no longer matches, so the plan counts as not approved. |
+| Agent approving its own plan | There is no approve tool over MCP. Approval is a signature that needs the human's passphrase. |
+| Approved plan edited afterwards | The signed hash no longer matches, so the plan counts as not approved. |
 | Planner writing to Zoho | The planner tier writes only local files (`open_world_hint=False`). Zoho access stays read-only. |
 
 ## Phase 3 additions (first writes to Zoho)
 | Threat | Control |
 |---|---|
-| Agent writing to Zoho on its own | No push or attach tool over MCP. `copilot deluge push` is a CLI action with a typed function name. |
-| Writing unapproved code | Push requires an approved plan, unchanged since approval (SHA-256), containing that function. |
+| Agent writing to Zoho on its own | No push or attach tool over MCP. `copilot deluge push` needs the typed function name and the passphrase. |
+| Writing unapproved code | Push requires an approved plan, unchanged since approval, containing that function. |
 | Writing to production | The write client refuses production orgs. Push only targets developer or sandbox. |
-| Broad write permissions | Write scopes are opt-in (`--allow-writes`) and limited to `ZohoCRM.settings.functions.CREATE/UPDATE`. |
+| Broad write permissions | Write scopes are opt-in (`--allow-writes`), granted in a second consent, and stored as a separate encrypted token. They cover settings only, never records. |
 | Dangerous code shipped | Static checks block hard-coded secrets, manual auth headers, undeclared connections and unknown modules or fields. |
 | Code running on records unexpectedly | Functions are saved but never attached to workflows. Attaching is a separate approved handoff step. |
 | No trace of changes | Append-only SQLite audit log (UPDATE and DELETE blocked by triggers): actor, time, org, environment, plan version, before/after, result. |
@@ -42,7 +149,7 @@ Client refresh tokens, the Zoho client secret, client org metadata, and (never i
 ## Phase 4 additions (Builder)
 | Threat | Control |
 |---|---|
-| Applying unreviewed changes | Preview first (operations and credits). Typed project slug. Approved, unchanged plan only. No apply or rollback tool over MCP. |
+| Applying unreviewed changes | Preview first (operations and credits). Typed project slug and passphrase. Approved, unchanged plan only. No apply or rollback tool over MCP. |
 | Data loss on rollback | Soft rollback by default (hide, deactivate, restore from snapshot). Hard delete needs a typed `DELETE` that names the data loss. |
 | Half-applied change sets | Stop at the first failure, save state, offer rollback. Every operation's status is recorded. |
 | Drift between plan and org | The change set is built against live metadata. Existing items are skipped, and missing layouts or sections block the apply. |
@@ -55,10 +162,10 @@ Client refresh tokens, the Zoho client secret, client org metadata, and (never i
 | Record access creeping in | Record scopes only with `--allow-test-records`, per listed module, on developer/sandbox/test orgs only. |
 | Test data leaking or lingering | Fake values from tests.json. Automation suppressed on insert. Records always deleted (failed cleanup is reported with the id). Only the compared fields are read back. |
 | Customer data reaching the LLM via outputs | Output truncated to 2 KB with contact details masked. Test orgs only. |
-| Re-pushing code without consent | The loop shows a diff, and the human types the function name before every push. |
-| A pasted API-key URL sending data elsewhere | Accepted only if it's this function's execute URL on this org's own Zoho API host. Stored in the keychain. |
+| Re-pushing code without consent | The loop shows a diff, and the human types the function name before every push. Only the code that was shown can be pushed. |
+| A pasted API-key URL sending data elsewhere | Accepted only if it's this function's execute URL on this org's own Zoho API host. Stored in the keychain, encrypted with the passphrase. |
 | Untraceable executions | Every create, delete and execute is audited (argument keys only). |
 
 ## Planned
-- Phase 4: generalize the write tier (fields, layouts, workflows) with snapshots, diff and rollback, reusing the Phase 3 audit log and approval gates.
-- Phase 7: production profile with a typed confirmation, and API credit budgets.
+- Fix the known gaps listed above.
+- Read-only connections to production orgs, for change-impact analysis. Writing to production stays blocked.

@@ -19,12 +19,14 @@ uv run copilot plan approve acme-realty/phase-1
 uv run copilot plan export acme-realty/phase-1 signoff uat
 ```
 
+You type the project slug and your passphrase (`copilot keys init` creates the key). The prompt shows the plan's hash, and the same hash is at the top of the plan you read. If `plan.vN.md` doesn't match the JSON, approval is refused: run `copilot plan render`, then read it again. Changing the plan, or adding or editing a requirements file, cancels the approval.
+
 ## Change requests
 Add the client's new email or doc to `requirements/` (don't edit old files; that would shift unit ids). Ask Claude to revise the plan, then:
 ```powershell
 uv run copilot plan diff acme-realty/phase-1
 ```
-This compares the latest version against the last **approved** version and writes `exports/change-request-vA-to-vB.md` with the items added, removed and changed, and the effort delta.
+This compares the latest version against the last version you signed and writes `exports/change-request-vA-to-vB.md` with the items added, removed and changed, and the effort delta.
 
 ## How traceability works
 - Every sentence or bullet of every requirement file becomes a **unit** with an id like `kickoff:4`.
@@ -40,4 +42,4 @@ This compares the latest version against the last **approved** version and write
 - Warnings: custom modules need Enterprise+, email notifications need an existing template, `.ALL` scopes, connections the plan doesn't create.
 
 ## Files
-`plans/plan.vN.json` (machine) · `plans/plan.vN.md` (you) · `plans/approvals.json` (who, when, SHA-256) · `exports/` (sign-off, UAT, change requests).
+`plans/plan.vN.json` (machine) · `plans/plan.vN.md` (you) · `plans/approvals.json` (who, when, and a signature over the plan and the requirements) · `exports/` (sign-off, UAT, change requests).

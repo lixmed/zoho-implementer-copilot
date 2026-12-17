@@ -29,31 +29,47 @@ copilot client set --dc us
 ```
 Use your data centre: `us`, `eu`, `in`, `au`, `jp`, `ca`, `sa`, `uk`, `ae`, `sg` or `cn`.
 
-## 4. Connect an org
+## 4. Create your approval key (once)
+Do this yourself, in PowerShell or Windows Terminal (not Git Bash, and not through an AI agent):
+```powershell
+copilot keys init
+```
+You choose a passphrase. It signs your approvals and unlocks write access, and it can't be recovered. Use several random words, and don't share it with an agent. `copilot keys status` shows the key's fingerprint.
+
+You can skip this if you only want to read an org and draft plans.
+
+## 5. Connect an org
 | Org | Command |
 |---|---|
 | Your own free/trial org | `copilot connect --name "My Test Org" --env test` (you'll type the org id to confirm it's yours) |
 | A sandbox | `copilot connect --name "Company Sandbox" --env sandbox` |
 | A developer org | `copilot connect --name "Dev Org" --env developer` |
 
-Add `--allow-writes` for Deluge push and the Builder. Add `--allow-test-records --test-modules Leads,Deals` for the test loop. Production is blocked until the production safeguards phase.
+Zoho asks for read-only access. That token is all the MCP server ever uses.
 
-## 5. Use it from Claude Code
+Add `--allow-writes` for Deluge push and the Builder. Zoho then asks **a second time**, and that token is stored encrypted with your passphrase. Add `--allow-test-records --test-modules Leads,Deals` for the test loop. Production orgs can't be connected yet.
+
+Orgs connected before signed approvals existed must be connected again. The old token, which could both read and write, is revoked when you do.
+
+## 6. Use it from Claude Code
 ```powershell
 claude mcp add zoho-copilot -- copilot serve
 ```
 Then, for example: *"List my Zoho orgs and show the custom fields on Leads."* or use the `plan_project` and `write_deluge` prompts.
 
+For extra protection, add the [deny rules](security-model.md#extra-protection-claude-code-deny-rules) to your Claude Code settings.
+
 ## Everyday commands
+The ones marked * ask for your passphrase, so you run them yourself.
 ```powershell
 copilot workspace set C:/Users/you/ZohoProjects
 copilot project new "Client" "Project" --org my-org
 copilot project ingest client/project
-copilot plan approve client/project
+copilot plan approve client/project          # *
 copilot changes preview client/project
-copilot apply client/project
-copilot rollback client/project
-copilot deluge loop client/project my_function
+copilot apply client/project                 # *
+copilot rollback client/project              # *
+copilot deluge loop client/project my_function  # *
 copilot audit
 ```
 

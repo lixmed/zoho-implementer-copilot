@@ -22,7 +22,7 @@ copilot demo
 flowchart LR
     R["Requirements<br/>.md .eml .docx .pdf"] --> P["Plan<br/>every item cites the<br/>client's sentence"]
     O[("Client org<br/>metadata only")] --> P
-    P --> A{"You approve<br/>(typed, hashed)"}
+    P --> A{"You approve<br/>(signed with your passphrase)"}
     A --> D["Deluge<br/>live docs + static checks"]
     A --> B["Builder<br/>fields, layouts, workflows"]
     D --> T["Test loop<br/>in the sandbox"]
@@ -35,7 +35,7 @@ flowchart LR
 1. **Plan with traceability.** Requirements are split into addressable sentences, and every plan item must cite the ones it comes from. The server *computes* coverage, and a plan that silently drops a requirement can't be saved. → [planner](docs/planner.md)
 2. **Validate against the real org.** Field and module names are checked against live metadata, so a workflow on a made-up field is an error, not a surprise in production.
 3. **Write Deluge with live docs.** The agent looks up the exact syntax in Zoho's official docs for each app, ranked locally so queries never leave the machine. Static checks block hard-coded secrets, missing connections and unknown fields. → [deluge](docs/deluge.md)
-4. **Apply as a change set.** It previews every API call and its credits, applies after a typed confirmation, stops at the first failure, and rolls back softly (hide or deactivate, never delete data). → [builder](docs/builder.md)
+4. **Apply as a change set.** It previews every API call and its credits, applies after you confirm and enter your passphrase, stops at the first failure, and rolls back softly (hide or deactivate, never delete data). → [builder](docs/builder.md)
 5. **Test in the sandbox.** Automation logic is written as a testable core function. Fake test records are created, checked and always cleaned up. The agent fixes failures, and you confirm each re-push. → [test loop](docs/test-loop.md)
 6. **Hand off the rest.** Anything Zoho has no API for (connections, validation rules, blueprints…) becomes a ready-to-place package: code with a placement header, scopes with reasons, a sign-off doc and a UAT script.
 
@@ -44,11 +44,11 @@ flowchart LR
 | Risk | What stops it |
 |---|---|
 | The AI reads customer data | Planning requests **no record permissions at all**: metadata only. Users are masked with an allowlist. Contact details in requirements are masked. |
-| The AI changes the org on its own | There are **no write, approve, push or apply tools over MCP.** Every write is a CLI command where you type a confirmation. |
-| Approved plan edited afterwards | Approvals store a SHA-256 hash, and an edited plan counts as unapproved. |
+| The AI changes the org on its own | There are **no write, approve, push or apply tools over MCP**, and the MCP server only has a read-only token. Approving and writing are CLI commands that need **a passphrase only you know**, typed at a real console. An agent with a shell can't pipe its way through. [What this doesn't protect against](docs/security-model.md#residual-risk). |
+| Forged approval, or a plan edited afterwards | An approval is a digital signature over the plan and the client's requirements. If either changes, it no longer counts. |
 | Writing to production | Writes are refused outside developer, sandbox or test orgs. The environment is detected from Zoho's own response, and a mismatch revokes the token. |
 | Losing data on undo | Soft rollback by default. Hard delete needs a second typed confirmation that names the data loss. |
-| Stolen tokens | Refresh tokens live only in the OS keychain. PKCE plus a state check, and the Zoho data-centre host is checked against an allowlist before any secret is sent. |
+| Stolen tokens | Refresh tokens live only in the OS keychain. The one that can write is separate, and encrypted with your passphrase. PKCE plus a state check, and the Zoho data-centre host is checked against an allowlist before any secret is sent. |
 | No paper trail | Append-only SQLite audit log (UPDATE and DELETE blocked by triggers) with before/after for every write. |
 
 Full write-up: [docs/security-model.md](docs/security-model.md)
@@ -89,7 +89,8 @@ Each one is an ADR with the options considered:
 [planner](docs/decisions/0004-planner-design.md) ·
 [Deluge generation](docs/decisions/0005-deluge-generation.md) ·
 [builder](docs/decisions/0006-builder.md) ·
-[test loop](docs/decisions/0007-test-loop.md)
+[test loop](docs/decisions/0007-test-loop.md) ·
+[signed human approval](docs/decisions/0008-signed-human-approval.md)
 
 The API research that shaped all of it: [docs/zoho-api-coverage.md](docs/zoho-api-coverage.md).
 
@@ -101,6 +102,7 @@ The API research that shaped all of it: [docs/zoho-api-coverage.md](docs/zoho-ap
 | Free/trial org detection (reports itself as "production") | ✅ real org. Accepted as `test` only if unpaid and you type its id. |
 | All 11 metadata read tools | ✅ real org |
 | Deluge function create via API | ⏳ the free tier has no custom functions; waiting for a paid sandbox |
+| Separate read and write consents, signed approvals | ⏳ tested against a fake; the two-consent connect has not been run on a real org |
 | Builder writes, test loop execution | ⏳ tested against a stateful fake built from Zoho's doc samples; inferred details listed in the docs |
 
 ## Quick start (real org)
@@ -129,7 +131,7 @@ Step-by-step guide: [docs/setup.md](docs/setup.md). Testing for free: [docs/test
 | 6 | Evaluation suite against gold plans | next |
 | 7 | Multi-org, production safeguards, credit budgets | planned |
 
-**Tests:** 130+ tests including a full end-to-end "story" (connect → plan → approve → Deluge → test loop → apply → rollback → change request → revoke). They run on Windows and Linux in CI.
+**Tests:** 180+ tests including a full end-to-end "story" (connect → plan → approve → Deluge → test loop → apply → rollback → change request → revoke). They run on Windows and Linux in CI.
 
 **Stack:** Python 3.12 · MCP Python SDK 2.x · httpx · pydantic · keyring · SQLite · pytest + respx · ruff · uv · GitHub Actions.
 

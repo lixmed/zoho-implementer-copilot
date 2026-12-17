@@ -12,7 +12,7 @@ Zoho's hosted MCP servers give an AI raw write access to one org. A partner need
 First at the OAuth level: the planner requests only `ZohoCRM.settings.*.READ` and `ZohoCRM.users.READ`, never `ZohoCRM.modules.*`, so it *cannot* read records. Second, user names and emails from `/users` are masked before they reach the model. Record scopes are requested only on the sandbox org, for behavior tests that use fake data.
 
 **Q: What stops the agent from deleting a field in production?**
-Delete endpoints are in a separate "danger" tier. Sandbox and production are separate org profiles with separate tokens, because Zoho tokens are environment-specific. Production writes need a production flag and a typed confirmation. Before any rollback that deletes a field, the tool checks the record count, because deleting a field destroys its data.
+Production orgs can't be connected yet, and the write client refuses them anyway. On a sandbox, only `rollback --hard` deletes fields, and it needs a typed `DELETE` plus my passphrase. The tool can't check whether a field holds data, because it deliberately has no permission to read records, so the prompt warns that all data in the field is lost.
 
 **Q: What does your tool do that Zoho's own MCP can't?**
 Zoho's MCP executes changes. My tool delivers projects. The headline feature is traceability: every plan item links back to the exact sentence in the client's requirements, so there's a coverage matrix showing nothing was missed and nothing was invented. When the client changes their mind, the tool diffs the new plan against the approved version and estimates each change, so scope creep is visible and billable. It also generates the client sign-off doc and the UAT script from the same plan. And because the eval suite scores "requirements not addressed" and "items with no source", traceability doubles as a hallucination check.
@@ -40,7 +40,7 @@ I changed how the code is shaped. The agent writes all logic in a standalone `<n
 It automates everything except the decision to write. Tests run, and failures go to the agent as structured problems ("record.Lead_Source = None, expected 'Referral'"). The agent saves a fix, the loop notices the code changed, shows me the diff, and re-pushes only when I type the function name. Then it re-runs. I detect the fix by comparing code hashes, not file timestamps. My first version used timestamps and missed a fix saved while tests were still running; a test caught that race.
 
 **Q: The execute API's scope isn't documented. What did you do?**
-I didn't pretend it was. The tool requests the likely scope behind a flag, and if Zoho refuses it, it falls back to the function's API-key URL. You paste that once, and it's stored in the keychain and only accepted if it's that function's execute URL on that org's own API host. The unverified parts are listed in the docs, waiting for the sandbox run.
+I didn't pretend it was. The tool requests the likely scope behind a flag, and if Zoho refuses it, it falls back to the function's API-key URL. You paste that once, and it's stored encrypted in the keychain and only accepted if it's that function's execute URL on that org's own API host. The unverified parts are listed in the docs, waiting for the sandbox run.
 
 **Q: What metric comes out of this?**
 Per function: how many test runs and code versions it took, and whether the first placement passed. Rolled up, that's the "functions passing on first placement" rate, which goes straight into the evaluation suite.
@@ -48,7 +48,7 @@ Per function: how many test runs and code versions it took, and whether the firs
 ## Phase 4: Builder
 
 **Q: How do you apply a plan to Zoho safely?**
-The approved plan and the live org metadata are turned into a *change set*: an ordered list of operations, each with its exact API request and what it takes to undo it. You see that list, with API credits, before anything happens, and you type the project slug to apply. Operations run in dependency order: fields before the layouts that place them, actions before the workflow rules that reference them. Ids that don't exist yet are placeholders, resolved as each step returns.
+The approved plan and the live org metadata are turned into a *change set*: an ordered list of operations, each with its exact API request and what it takes to undo it. You see that list, with API credits, before anything happens, and you type the project slug and your passphrase to apply. Operations run in dependency order: fields before the layouts that place them, actions before the workflow rules that reference them. Ids that don't exist yet are placeholders, resolved as each step returns.
 
 **Q: What happens if step 4 of 7 fails?**
 It stops. Steps 5 to 7 are marked not-run, the state is saved, and I'm offered a rollback of steps 1 to 3. I chose stop-and-ask over auto-rollback because a rollback can fail too, and a human should see the situation first.
@@ -82,7 +82,7 @@ The user's call, and it fits: Deluge docs change and differ per app, and a stale
 Wrong declaration or return type for the category, unbalanced brackets, hard-coded tokens and keys, `invokeurl` without a connection or with an undeclared one, modules and fields that don't exist, hard-coded record ids (they break when you move from sandbox to production), missing null checks, and missing logging. Errors block saving and pushing. Zoho's compiler is still the final judge, and its line and position come back to the agent.
 
 **Q: The tool writes to Zoho now. What stops it doing damage?**
-Six gates: there's no push tool in MCP, so a human runs the CLI. The plan must be approved and unchanged since approval (hash check). The org must be developer or sandbox. Write scopes are opt-in and limited to creating and updating functions. Static checks must be clean. And the human types the function name. The write client is a separate class that refuses production, and every call lands in an append-only SQLite audit log with before and after. The function is saved but never attached to a workflow, so it can't run on records until someone approves that separately.
+Six gates: there's no push tool in MCP, so a human runs the CLI. The plan must carry my signature and be unchanged since. The org must be developer or sandbox. Write scopes are opt-in and limited to creating and updating functions. Static checks must be clean. And I type the function name and my passphrase, which unlocks the write token. The write client is a separate class that refuses production, and every call lands in an append-only SQLite audit log with before and after. The function is saved but never attached to a workflow, so it can't run on records until someone approves that separately.
 
 **Q: Why not store the code in the audit log?**
 The code is already versioned in the project's handoff folder. The audit log records what happened (who, when, which org, plan version, code length, Zoho's response). Keeping it small and free of payloads makes it easy to share with a client's admin.
@@ -99,7 +99,10 @@ Validation checks every `Module.Field` reference against the org's live metadata
 Not the LLM. Each item's delivery mode (API / handoff / decision) is derived from the Phase 0 API research table in code. If Zoho has no API for validation rules, the plan can't claim one will be created automatically.
 
 **Q: Why can't the agent approve its own plan?**
-There's no approve tool in the MCP server. Approval is a CLI command where a human types the project slug. It records who, when and a SHA-256 of the plan file, so editing an approved plan silently voids the approval. That's a classic separation of duties.
+My first answer was "there's no approve tool in the MCP server", and it was wrong. Claude Code has a shell, so it could run `echo "client/project" | copilot plan approve client/project` and approve its own plan. I wrote that as a failing test, and the same trick worked on every command that writes. Now an approval is an Ed25519 signature over the plan and the requirements, and the signing key is encrypted with a passphrase only I know. The same passphrase encrypts the token that can write, and the MCP server only has a separate read-only token.
+
+**Q: Is it unbreakable now?**
+No. Malware running as my own user could change the installed code or read my keystrokes. I list that as residual risk, with the options that would close it: Windows Hello, a hardware key, or a separate OS user. I also don't claim the console check is a security control, because a program can fake a terminal. What it can't fake is the passphrase.
 
 **Q: How do change requests work?**
 Plans are versioned, and the agent keeps item ids stable when revising. A diff against the last *approved* version shows exactly what was added, removed and changed, and the effort delta, which becomes a client-facing change request. Scope creep becomes visible and billable.
@@ -113,7 +116,7 @@ Cost and time to value: it works today with no API key. The important part, the 
 MCP is a standard way to expose tools to any AI client. I write the Zoho access layer once, and Claude Code, Claude Desktop, or my own agent loop later can all use it. More importantly, the safety rules live in the server, not in a prompt. A prompt can be ignored; a server that has no write method cannot write.
 
 **Q: How do you keep client tokens safe?**
-Refresh tokens never expire in Zoho until revoked, so they're effectively passwords. They go only into the OS keychain (Windows Credential Manager / macOS Keychain), never into a file, an env var or a log. Access tokens live in memory for an hour. The org registry on disk has names and data centres only. Credential objects even override `__repr__`, so a stray print or traceback doesn't leak them.
+Refresh tokens never expire in Zoho until revoked, so they're effectively passwords. They go only into the OS keychain (Windows Credential Manager / macOS Keychain), never into a file, an env var or a log. There are two per org: a read-only one, and one that can write, which is also encrypted with my passphrase. Access tokens live in memory for an hour. The org registry on disk has names and data centres only. Credential objects even override `__repr__`, so a stray print or traceback doesn't leak them.
 
 **Q: What stops someone stealing the OAuth code?**
 Three things. PKCE: the code is useless without the verifier, which never leaves the process. `state`: a random value compared in constant time, which blocks CSRF. And an allowlist: the callback tells us which Zoho accounts server to use, and I check it's a real Zoho data centre before sending the client secret there. Otherwise a tampered redirect could send my secret to an attacker's host.
