@@ -122,6 +122,24 @@ def render_plan_md(plan: Plan, units: list[Unit], plan_sha256: str) -> str:
                 out.append(f"Options: {' / '.join(q.options)}")
             out.append("")
 
+    if plan.impact:
+        handled: dict[str, list[str]] = {}
+        for obj in (*plan.items, *plan.questions, *plan.tickets):
+            for fid in obj.addresses:
+                handled.setdefault(fid, []).append(obj.id)
+        out += ["## Impact on what is already in the org", ""]
+        for r in plan.impact:
+            state = "" if r.complete else " **INCOMPLETE**"
+            out.append(
+                f"- {_cell(r.change)}: {r.headline}{state} (details: impact.v{r.version}.md)"
+            )
+        out += [f"- {fid}: handled by {', '.join(ids)}" for fid, ids in sorted(handled.items())]
+        out += [
+            f"- {a.finding_id}: **accepted risk**: {_cell(a.reason, 300)}"
+            for a in plan.accepted_risks
+        ]
+        out.append("")
+
     if plan.tickets:
         out += ["## Developer tickets", ""]
         for t in plan.tickets:

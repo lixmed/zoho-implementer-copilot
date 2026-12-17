@@ -19,7 +19,8 @@ API = f"{API_DOMAIN}/crm/v8"
 
 
 class FakeOrg:
-    def __init__(self):
+    def __init__(self, api_domain: str = API_DOMAIN):
+        self.api_domain = api_domain
         self.ids = itertools.count(9000)
         self.modules = {"Leads": {"api_name": "Leads", "id": "m1", "api_supported": True},
                         "Deals": {"api_name": "Deals", "id": "m2", "api_supported": True}}  # fmt: skip
@@ -51,6 +52,10 @@ class FakeOrg:
         self.profiles = [{"id": "pr1", "name": "Administrator"}]
         self.org_functions: dict[str, str] = {}  # api_name -> id (functions already in the org)
         self.function_code: dict[str, str] = {}  # api_name -> Deluge source
+        self.function_language: dict[str, str] = {}  # api_name -> e.g. "python"
+        self.blueprints: dict[str, dict] = {}
+        self.usage: dict[str, dict] = {}  # rule id -> usage report
+        self.broken: dict[str, str] = {}  # path prefix -> error code, for reads that fail
         self.fail_on: str | None = None  # e.g. "POST workflow_rules" to inject a failure
         self.writes: list[str] = []
 
@@ -107,6 +112,14 @@ class FakeOrg:
                     json={"code": "INVALID_DATA", "message": "injected failure", "status": "error"},
                 )
 
+        else:
+            for prefix, code in self.broken.items():
+                if path.startswith(prefix):
+                    status = {"OAUTH_SCOPE_MISMATCH": 401, "TOO_MANY_REQUESTS": 429}.get(code, 500)
+                    return httpx.Response(status, json={"code": code, "message": "injected"})
+            if found := self.automation(request, path):
+                return found
+
         if method == "GET" and path == "/settings/modules":
             return httpx.Response(200, json={"modules": list(self.modules.values())})
         if method == "GET" and path == "/settings/fields":
@@ -121,13 +134,16 @@ class FakeOrg:
             return httpx.Response(
                 200, json={"layouts": copy.deepcopy(self.layouts.get(module, []))}
             )
-        if method == "GET" and path == "/settings/automation/workflow_rules":
-            return self.page(request, "workflow_rules", list(self.workflows.values()))
         if method == "GET" and path == "/settings/profiles":
             return httpx.Response(200, json={"profiles": self.profiles})
         if method == "GET" and path == "/settings/functions":
             fns = [
-                {"api_name": n, "id": i, "category": "automation"}
+                {
+                    "api_name": n,
+                    "id": i,
+                    "category": "automation",
+                    "language": self.function_language.get(n, "deluge"),
+                }
                 for n, i in self.org_functions.items()
             ]
             return self.page(request, "functions", fns)
@@ -257,6 +273,57 @@ class FakeOrg:
             404, json={"code": "INVALID_URL_PATTERN", "message": f"fake: {method} {path}"}
         )
 
+    def automation(self, request: httpx.Request, path: str) -> httpx.Response | None:
+        """Reading workflow rules, field updates and blueprints, the way the v8 docs describe it."""
+        q = request.url.params
+
+        def one(key: str, row: dict | None) -> httpx.Response:
+            return (
+                httpx.Response(200, json={key: [copy.deepcopy(row)]})
+                if row
+                else httpx.Response(204)
+            )
+
+        base = "/settings/automation/workflow_rules"
+        if path == base:
+            rows, inner = list(self.workflows.values()), q.get("include_inner_details")
+            if inner and not q.get("module"):
+                return httpx.Response(
+                    400, json={"code": "REQUIRED_PARAM_MISSING", "message": "module"}
+                )
+            if q.get("module"):
+                rows = [r for r in rows if r["module"]["api_name"] == q["module"]]
+            if not inner:
+                rows = [{k: v for k, v in r.items() if k != "conditions"} for r in rows]
+            return self.page(request, "workflow_rules", rows)
+        if m := re.fullmatch(base + r"/(\w+)/actions/usage", path):
+            if not q.get("executed_from") or not q.get("executed_till"):
+                return httpx.Response(
+                    400, json={"code": "REQUIRED_PARAM_MISSING", "message": "dates"}
+                )
+            return httpx.Response(200, json=self.usage.get(
+                m.group(1), {"workflow_rules": [{"id": m.group(1), "trigger_count": 0, "conditions": []}]}))  # fmt: skip
+        if m := re.fullmatch(base + r"/(\w+)", path):
+            return one("workflow_rules", self.workflows.get(m.group(1)))
+        updates = {i: a for i, a in self.actions.items() if a["kind"] == "field_updates"}
+        if path == "/settings/automation/field_updates":
+            return self.page(request, "field_updates", [{"id": i, **a} for i, a in updates.items() if not a.get("_unlisted")])  # fmt: skip
+        if m := re.fullmatch(r"/settings/automation/field_updates/(\w+)", path):
+            row = updates.get(m.group(1))
+            return one("field_updates", {"id": m.group(1), **row} if row else None)
+        if path == "/settings/blueprints":
+            summary = ("id", "name", "module", "field", "layout", "status", "continuous")
+            rows = [{k: b[k] for k in summary if k in b} for b in self.blueprints.values()]
+            return self.page(request, "blueprints", rows)
+        if m := re.fullmatch(r"/settings/blueprints/(\w+)", path):
+            bp = dict(self.blueprints.get(m.group(1), {}))
+            if q.get("include") != "state":
+                bp.pop("states", None)
+            if q.get("include") != "transition":
+                bp.pop("transitions", None)
+            return one("blueprints", bp)
+        return None
+
     @staticmethod
     def ok(key, rid):
         return httpx.Response(
@@ -280,9 +347,9 @@ class FakeOrg:
         def route(request: httpx.Request) -> httpx.Response:
             url = str(request.url)
             if url.startswith(f"{ACCOUNTS}/oauth/v2/token"):
-                return httpx.Response(200, json={"access_token": "demo-access", "api_domain": API_DOMAIN,
+                return httpx.Response(200, json={"access_token": "demo-access", "api_domain": self.api_domain,
                                                  "expires_in": 3600, "token_type": "Bearer"})  # fmt: skip
-            if url.startswith(API):
+            if url.startswith(f"{self.api_domain}/crm/v8"):
                 return self.handle(request)
             return httpx.Response(
                 404, json={"code": "DEMO_OFFLINE", "message": f"no network in demo: {url}"}

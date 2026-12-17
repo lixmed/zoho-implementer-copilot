@@ -38,6 +38,9 @@ class _Item(BaseModel):
     acceptance_test: str | None = Field(
         default=None, description="how the client verifies it in UAT, one or two steps"
     )
+    addresses: list[str] = Field(
+        default_factory=list, description="ids of impact findings (F-...) this takes care of"
+    )
 
 
 class LayoutPlacement(BaseModel):  # for FieldItem.placement
@@ -224,6 +227,9 @@ class ClientQuestion(BaseModel):
     options: list[str] = Field(default_factory=list, description="suggested answers, if any")
     blocks: list[str] = Field(default_factory=list, description="plan item ids waiting on this")
     sources: SourceIds
+    addresses: list[str] = Field(
+        default_factory=list, description="ids of impact findings (F-...) this takes care of"
+    )
 
 
 class DevTicket(BaseModel):
@@ -235,12 +241,23 @@ class DevTicket(BaseModel):
     related_items: list[str] = Field(default_factory=list)
     estimate_hours: float = Field(ge=0)
     sources: SourceIds
+    addresses: list[str] = Field(
+        default_factory=list, description="ids of impact findings (F-...) this takes care of"
+    )
 
 
 class OutOfScope(BaseModel):
     model_config = ConfigDict(extra="forbid")
     unit_id: str
     reason: str = Field(description="e.g. 'greeting', 'already exists in org', 'not a CRM need'")
+
+
+class AcceptedRisk(BaseModel):
+    """An impact finding that is deliberately left as it is."""
+
+    model_config = ConfigDict(extra="forbid")
+    finding_id: str
+    reason: str = Field(min_length=10, description="why it is fine to leave it, for the client")
 
 
 class PlanDraft(BaseModel):
@@ -252,6 +269,7 @@ class PlanDraft(BaseModel):
     questions: list[ClientQuestion] = Field(default_factory=list)
     tickets: list[DevTicket] = Field(default_factory=list)
     out_of_scope: list[OutOfScope] = Field(default_factory=list)
+    accepted_risks: list[AcceptedRisk] = Field(default_factory=list)
 
 
 Delivery = Literal["api", "handoff", "decision"]
@@ -271,6 +289,15 @@ class Issue(BaseModel):
     message: str
 
 
+class ImpactRef(BaseModel):
+    """Which impact analysis the plan was checked against."""
+
+    version: int
+    change: str
+    headline: str
+    complete: bool
+
+
 class Plan(PlanDraft):
     """A saved plan version: the draft plus everything the server computed."""
 
@@ -284,3 +311,4 @@ class Plan(PlanDraft):
     delivery: dict[str, Delivery] = Field(default_factory=dict)
     coverage: list[CoverageEntry] = Field(default_factory=list)
     issues: list[Issue] = Field(default_factory=list)
+    impact: list[ImpactRef] = Field(default_factory=list)

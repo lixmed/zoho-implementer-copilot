@@ -692,6 +692,45 @@ def cmd_deluge_push(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_impact(args: argparse.Namespace) -> int:
+    """Read-only. Without options it repeats the last analysis against the org as it is now."""
+    import contextlib
+
+    from copilot.impact import service
+    from copilot.impact.render import render_impact_md
+    from copilot.impact.schema import ChangeIntent, Unresolved
+    from copilot.orgs.session import open_read_client
+    from copilot.projects.workspace import open_project
+
+    p = open_project(args.project)
+    given = {k: getattr(args, k) for k in ("kind", "module", "field", "value", "workflow", "new_name",
+                                           "new_type", "sources") if getattr(args, k)}  # fmt: skip
+    if given:
+        intents = [ChangeIntent.model_validate(given)]
+    else:
+        intents = [r.intent for r in service.latest_reports(p)]
+        if not intents:
+            raise ValueError("no analysis to repeat yet. Say what should change, for example: "
+                             f"copilot impact {p.slug} --kind remove_picklist_value --module Deals "
+                             "--field Stage --value Negotiation --sources <unit id>")  # fmt: skip
+    with contextlib.suppress(AttributeError, ValueError):  # names can be in any script
+        sys.stdout.reconfigure(errors="replace")
+    org, reader = open_read_client(service.org_for(p))
+    code = 0
+    for intent in intents:
+        result = service.run(p, intent, org, reader)
+        if isinstance(result, Unresolved):
+            print(f"{result.why}. Candidates:", file=sys.stderr)
+            for c in result.candidates:
+                print("  " + ", ".join(f"{k}: {v}" for k, v in c.items()), file=sys.stderr)
+            print(f"Question for the client: {result.question_for_client}", file=sys.stderr)
+            code = 1
+            continue
+        print(render_impact_md(result))
+        print(f"Saved: {service.impact_dir(p) / f'impact.v{result.version}.md'}")
+    return code
+
+
 def cmd_changes_preview(args: argparse.Namespace) -> int:
     from copilot.changes.apply import ApplyRefusedError, preview
     from copilot.changes.build import render_preview
@@ -1137,6 +1176,14 @@ def build_parser() -> argparse.ArgumentParser:
     dm = dl_sub.add_parser("metrics", help="test runs per function and first-placement pass rate")
     dm.add_argument("project")
     dm.set_defaults(func=cmd_deluge_metrics)
+
+    im = sub.add_parser("impact", help="what in the org depends on something you want to change")
+    im.add_argument("project")
+    im.add_argument("--kind", help="e.g. remove_picklist_value, delete_field, deactivate_workflow")
+    for option in ("module", "field", "value", "workflow", "new-name", "new-type"):
+        im.add_argument(f"--{option}")
+    im.add_argument("--sources", nargs="+", help="requirement unit ids that ask for the change")
+    im.set_defaults(func=cmd_impact)
 
     au = sub.add_parser("audit", help="show the audit log of changes made in Zoho")
     au.add_argument("--org")

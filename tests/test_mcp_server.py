@@ -3,7 +3,7 @@ import asyncio
 from copilot.mcp_server.server import server
 
 # Tools that may write, and only to the LOCAL workspace (never to Zoho)
-LOCAL_WRITE_TOOLS = {"save_plan", "save_deluge"}
+LOCAL_WRITE_TOOLS = {"save_plan", "save_deluge", "analyze_impact"}
 
 
 def _tools():

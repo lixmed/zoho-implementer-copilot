@@ -64,7 +64,7 @@ def check(project: Project, raw: dict, client_factory: Callable[[], ZohoReadClie
     if draft is None:
         return {"ok": False, **_summary(issues, [])}
     units = load_units(project.requirements_dir)
-    issues, _, coverage = store.check_draft(draft, units, org_metadata(client_factory()))
+    issues, _, coverage = store.check_draft(project, draft, units, org_metadata(client_factory()))
     return {"ok": not any(i.level == "error" for i in issues), **_summary(issues, coverage)}
 
 

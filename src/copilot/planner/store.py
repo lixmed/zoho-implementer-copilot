@@ -19,8 +19,10 @@ from pydantic import BaseModel, Field
 
 from copilot.auth import keys
 from copilot.auth.keys import UnlockedKey
-from copilot.planner.schema import Plan, PlanDraft
-from copilot.planner.validate import OrgMetadata, validate
+from copilot.impact.render import describe
+from copilot.impact.service import latest_reports
+from copilot.planner.schema import ImpactRef, Plan, PlanDraft
+from copilot.planner.validate import OrgMetadata, impact_issues, reports_in_scope, validate
 from copilot.projects.requirements import Unit, load_units, requirements_hash
 from copilot.projects.workspace import Project
 
@@ -57,12 +59,13 @@ def load_plan(project: Project, version: int | None = None) -> Plan:
     return Plan.model_validate_json(path.read_text(encoding="utf-8"))
 
 
-def check_draft(draft: PlanDraft, units: list[Unit], org: OrgMetadata):
-    return validate(draft, units, org)
+def check_draft(project: Project, draft: PlanDraft, units: list[Unit], org: OrgMetadata):
+    return validate(draft, units, org, latest_reports(project))
 
 
 def save_plan(project: Project, draft: PlanDraft, units: list[Unit], org: OrgMetadata) -> Plan:
-    issues, delivery, coverage = validate(draft, units, org)
+    reports = latest_reports(project)
+    issues, delivery, coverage = validate(draft, units, org, reports)
     if any(i.level == "error" for i in issues):
         raise PlanRejectedError(issues)
     existing = versions(project)
@@ -76,6 +79,12 @@ def save_plan(project: Project, draft: PlanDraft, units: list[Unit], org: OrgMet
         delivery=delivery,
         coverage=coverage,
         issues=issues,
+        impact=[
+            ImpactRef(
+                version=r.version, change=describe(r), headline=r.headline, complete=r.complete
+            )
+            for r in reports_in_scope(draft, units, reports)
+        ],
     )
     _plan_path(project, plan.version).write_text(plan.model_dump_json(indent=2), encoding="utf-8")
     render_plan(project, plan.version)
@@ -242,6 +251,10 @@ def prepare_approval(project: Project, version: int, note: str | None = None) ->
             f"the requirements changed since plan v{version} was saved, so it may not "
             "match what the client asks for now. Save a new plan version first"
         )
+    # an impact analysis may have been made after the plan was saved
+    late = [i for i in impact_issues(plan, units, latest_reports(project)) if i.level == "error"]
+    if late:
+        raise PlanRejectedError(late)
     md = project.plans_dir / f"plan.v{version}.md"
     if not md.exists() or md.read_text(encoding="utf-8") != expected_md:
         raise NotApprovedError(

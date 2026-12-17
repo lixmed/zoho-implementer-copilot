@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from copilot.planner.schema import (
     ConnectionItem,
@@ -25,6 +26,9 @@ from copilot.planner.schema import (
 )
 from copilot.privacy.untrusted import suspicious
 from copilot.projects.requirements import Unit
+
+if TYPE_CHECKING:
+    from copilot.impact.schema import ImpactReport
 
 
 @dataclass
@@ -92,8 +96,85 @@ def _split_ref(ref: str) -> tuple[str, str] | None:
     return (parts[0], parts[1]) if len(parts) == 2 and all(parts) else None
 
 
+def reports_in_scope(
+    draft: PlanDraft, units: list[Unit], reports: Iterable[ImpactReport]
+) -> list[ImpactReport]:
+    """Leave out changes the client no longer wants (every sentence asking for them is out of
+    scope or gone)."""
+    wanted = {u.id for u in units} - {o.unit_id for o in draft.out_of_scope}
+    return [r for r in reports if wanted & set(r.intent.sources)]
+
+
+def impact_issues(draft: PlanDraft, units: list[Unit], reports: list[ImpactReport]) -> list[Issue]:
+    """Every high-severity finding needs an answer in the plan. Checked by code, not by the model."""
+    issues = []
+
+    def add(level: str, ref: str | None, message: str) -> None:
+        issues.append(Issue(level=level, ref=ref, message=message))
+
+    known = {f.id for r in reports for f in r.findings}
+    answered = {a.finding_id for a in draft.accepted_risks}
+    for obj in (*draft.items, *draft.questions, *draft.tickets):
+        answered |= set(obj.addresses)
+        for fid in obj.addresses:
+            if fid not in known:
+                add(
+                    "error",
+                    obj.id,
+                    f"addresses {fid!r}, which is not in the latest impact analysis",
+                )
+    for a in draft.accepted_risks:
+        if a.finding_id not in known:
+            add(
+                "error",
+                a.finding_id,
+                "accepted risk for a finding that is not in the latest impact analysis",
+            )
+        if not a.reason.strip():
+            add("error", a.finding_id, "accepted risk without a reason")
+    for r in reports_in_scope(draft, units, reports):
+        for f in r.high():
+            if f.id not in answered:
+                add(
+                    "error",
+                    f.id,
+                    f"high-severity impact not handled: {f.what}: {f.where}. List it in "
+                    "`addresses` of an item, question or ticket, or in accepted_risks with a reason",
+                )
+        if not r.complete:
+            add(
+                "warning",
+                None,
+                f"impact analysis v{r.version} ({r.target.label}) is INCOMPLETE: "
+                "some areas could not be read, so there may be more references",
+            )
+    analyzed = {
+        (r.intent.kind, r.target.module, r.target.field, name.casefold())
+        for r in reports
+        for name in r.target.value_names
+    }
+    for i in draft.items:
+        if isinstance(i, PicklistChangeItem):
+            for kind, values in (
+                ("remove_picklist_value", i.retire_values),
+                ("rename_picklist_value", i.rename_values),
+            ):
+                for v in values:
+                    if (kind, i.module, i.field_api_name, v.casefold()) not in analyzed:
+                        add(
+                            "warning",
+                            i.id,
+                            f"no impact analysis for {i.module}.{i.field_api_name} = {v}. "
+                            "Run analyze_impact first",
+                        )
+    return issues
+
+
 def validate(
-    draft: PlanDraft, units: list[Unit], org: OrgMetadata
+    draft: PlanDraft,
+    units: list[Unit],
+    org: OrgMetadata,
+    reports: Iterable[ImpactReport] = (),
 ) -> tuple[list[Issue], dict[str, Delivery], list[CoverageEntry]]:
     issues: list[Issue] = []
 
@@ -244,6 +325,8 @@ def validate(
                     err(i.id, f"scope {s.scope} has no reason")
             if any(s.scope.endswith(".ALL") for s in i.scopes):
                 warn(i.id, "uses an .ALL scope; is a narrower scope enough?")
+
+    issues += impact_issues(draft, units, list(reports))
 
     # --- delivery and coverage ---
     delivery = {i.id: delivery_for(i) for i in draft.items}

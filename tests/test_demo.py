@@ -12,10 +12,12 @@ def test_demo_runs_offline_and_restores_environment(tmp_path, capsys, isolated):
     assert "validation catches a made-up field" in out and "Leads.Lead_Score" in out
     assert "applied 6 operations" in out and "soft rollback" in out
     assert "Change request: plan v1" in out
+    assert "calculate_commission" in out and "Writes to the live org: 0" in out
+    assert "plan v3 refused: 4 high-severity" in out and "saved plan v3" in out
     project = tmp_path / "demo" / "projects" / "acme-realty" / "onboarding"
     for rel in ["plans/plan.v1.md", "plans/plan.v2.md", "exports/signoff-v1.md", "exports/uat-v1.md",
                 "exports/change-request-v1-to-v2.md", "handoff/functions/post_hot_lead.dg",
-                "handoff/connections.md"]:  # fmt: skip
+                "handoff/connections.md", "impact/impact.v1.md", "plans/plan.v3.md"]:  # fmt: skip
         assert (project / rel).exists(), rel
     assert any((project / "changesets").iterdir())
     # the demo used its own in-memory keychain and folders, then put everything back
