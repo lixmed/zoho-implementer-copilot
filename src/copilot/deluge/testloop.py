@@ -29,7 +29,7 @@ from copilot.audit.log import AuditLog
 from copilot.auth.keys import UnlockedKey
 from copilot.auth.secrets import SERVICE
 from copilot.deluge import handoff, orgcode
-from copilot.orgs.registry import OrgProfile, OrgRegistry
+from copilot.orgs.registry import WRITABLE_ENVS, OrgProfile, OrgRegistry
 from copilot.orgs.session import open_read_client
 from copilot.orgs.write_access import Unlock, binding, open_write_client
 from copilot.planner.store import approved_version
@@ -38,7 +38,6 @@ from copilot.projects.workspace import Project
 from copilot.zoho.client import ZohoAPIError, ZohoReadClient
 from copilot.zoho.write import ZohoWriteClient
 
-TEST_ENVS = ("developer", "sandbox", "test")
 MAX_OUTPUT = 2000
 
 
@@ -176,9 +175,9 @@ def _context(project: Project, http):
     if not project.info.org:
         raise TestLoopRefusedError("project has no linked org")
     org = OrgRegistry().get(project.info.org)
-    if org.environment not in TEST_ENVS:
+    if org.environment not in WRITABLE_ENVS:
         raise TestLoopRefusedError(
-            f"org {org.slug} is {org.environment}; tests run only on {', '.join(TEST_ENVS)} orgs"
+            f"org {org.slug} is {org.environment}; tests run only on {', '.join(WRITABLE_ENVS)} orgs"
         )
     _, reader = open_read_client(org.slug, http=http)
     return org, reader

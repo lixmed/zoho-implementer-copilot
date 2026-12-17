@@ -24,15 +24,13 @@ from copilot.auth import keys
 from copilot.auth.keys import UnlockedKey
 from copilot.changes.build import ChangeSet, Operation, build_changeset, render_preview
 from copilot.changes.live import LiveOrg
-from copilot.orgs.registry import OrgRegistry
+from copilot.orgs.registry import WRITABLE_ENVS, OrgRegistry
 from copilot.orgs.session import open_read_client
 from copilot.orgs.write_access import Unlock, open_write_client
 from copilot.planner.store import ApprovedPlan, NotApprovedError, require_approved_plan
 from copilot.projects.workspace import Project
 from copilot.zoho.client import ZohoAPIError
 from copilot.zoho.write import ZohoWriteClient, ZohoWriteResult
-
-WRITABLE_ENVS = ("developer", "sandbox", "test")
 
 
 class ApplyRefusedError(PermissionError):

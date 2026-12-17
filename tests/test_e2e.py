@@ -278,6 +278,17 @@ def test_second_consent_for_another_org_is_revoked(setup, monkeypatch, capsys):
 
 
 @respx.mock
+def test_write_consent_is_refused_if_zoho_grants_more_than_asked(setup, monkeypatch, capsys):
+    fake_zoho.mount(respx.mock)
+    wide = WRITE_TOKEN | {"scope": "ZohoCRM.settings.fields.CREATE ZohoCRM.modules.ALL"}
+    code, _, revoke = _connect_with_writes(monkeypatch, "--allow-writes", tokens=[READ_TOKEN, wide])
+    assert code == 2 and "token=the-write-token" in revoke.calls[0].request.content.decode()
+    assert "ZohoCRM.modules.ALL" in capsys.readouterr().err
+    assert OrgRegistry().get("demo-dev-org").write_scopes == []
+    assert secrets.load_sealed_write_token("demo-dev-org") is None
+
+
+@respx.mock
 def test_reconnecting_a_legacy_org_revokes_its_old_token(setup, monkeypatch):
     fake_zoho.mount(respx.mock)
     keyring.set_password(secrets.SERVICE, "org:demo-dev-org:refresh", "old-read-write-token")

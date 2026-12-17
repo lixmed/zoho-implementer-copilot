@@ -238,9 +238,18 @@ def _drop_legacy_token(http, creds, slug: str) -> None:
 
 
 def cmd_connect(args: argparse.Namespace) -> int:
-    if args.env == "production":
+    wants_writes = args.allow_writes or args.allow_test_records
+    if wants_writes and (args.read_only or args.env == "production"):
         print(
-            "Production orgs are not supported yet. Use a developer, sandbox or test org.",
+            "refused: a production org can only be connected with --read-only, and --read-only "
+            "cannot be combined with --allow-writes or --allow-test-records",
+            file=sys.stderr,
+        )
+        return 2
+    if args.env == "production" and not args.read_only:
+        print(
+            "refused: this is a live org. To read its setup (never records, never writing), add "
+            "--read-only",
             file=sys.stderr,
         )
         return 2
@@ -251,7 +260,7 @@ def cmd_connect(args: argparse.Namespace) -> int:
     if write_scopes:
         _require_human()
         key = _Unlock(f"Write access for '{slug}' will be stored encrypted with your key.")()
-    elif args.env == "test":
+    elif args.env in ("test", "production"):
         console.require()  # the org id has to be typed below
 
     with httpx.Client(timeout=30.0) as http:
@@ -286,9 +295,10 @@ def _connect_read(args: argparse.Namespace, slug: str, http, creds) -> OrgProfil
         return 2
 
     granted = grant.scopes(oauth.LEVEL1_SCOPES)
-    beyond_read = sorted(x for x in granted if not x.endswith(".READ"))
-    if beyond_read:
-        return refuse(f"Zoho granted more than read access ({', '.join(beyond_read)}).", False)
+    # Not "ends with .READ": ZohoCRM.modules.READ does too, and it reads customer records.
+    extra = sorted(set(granted) - set(oauth.LEVEL1_SCOPES))
+    if extra:
+        return refuse(f"Zoho granted more than was asked for ({', '.join(extra)}).", False)
 
     environment = detected
     if args.env == "test":
@@ -324,6 +334,21 @@ def _connect_read(args: argparse.Namespace, slug: str, http, creds) -> OrgProfil
         org_info = metadata.get_org(reader)
         edition = org_info.get("type")
 
+    registry = OrgRegistry()
+    existing = next((o for o in registry.list() if o.slug == slug), None)
+    if existing and "production" in (existing.environment, environment) and (
+        existing.environment != environment
+    ):  # fmt: skip
+        return refuse(
+            f"'{slug}' is already the name of a {existing.environment} org. Keep the live org and "
+            "the sandbox apart: use another --slug.",
+            show_edition=False,
+        )
+    if environment == "production":
+        problem = _confirm_production(org_info, granted, grant)
+        if problem:
+            return refuse(problem, show_edition=False)
+
     profile = OrgProfile(
         slug=slug,
         name=args.name,
@@ -335,8 +360,6 @@ def _connect_read(args: argparse.Namespace, slug: str, http, creds) -> OrgProfil
         zoho_org_id=str(org_info.get("id")) if org_info.get("id") else None,
         edition=edition,
     )
-    registry = OrgRegistry()
-    existing = next((o for o in registry.list() if o.slug == slug), None)
     if existing and existing.write_scopes:
         same = ("zoho_org_id", "environment", "dc", "api_domain")
         if any(getattr(existing, f) != getattr(profile, f) for f in same):
@@ -352,6 +375,37 @@ def _connect_read(args: argparse.Namespace, slug: str, http, creds) -> OrgProfil
         f"Connected '{args.name}' as '{slug}' ({environment}, DC {profile.dc}, {tok.api_domain}), read-only token."
     )
     return profile
+
+
+def _confirm_production(org_info: dict, granted: list[str], grant: _Grant) -> str | None:
+    """Show which live org this is and what the token may do. Returns why to refuse, or None."""
+    if grant.tok.scope:
+        evidence = "Zoho reports exactly these permissions:"
+    else:
+        # Zoho's documented token response has no scope field. So ask for something that needs
+        # record access and must be refused. Record 1 does not exist, so no data can come back.
+        try:
+            grant.reader.get("/Leads/1", use_cache=False)
+            return "this token can read customer records, although that was not asked for."
+        except ZohoAPIError as exc:
+            result = (
+                "record access was refused, as it should be"
+                if exc.code == "OAUTH_SCOPE_MISMATCH"
+                else f"that record access is blocked could not be confirmed ({exc.code})"
+            )
+        evidence = (
+            f"Zoho did not say which permissions it granted. Checked with a request: {result}.\n"
+            "Permissions that were asked for:"
+        )
+    org_id = str(org_info.get("id") or "")
+    listed = "\n".join(f"  - {s}" for s in granted)
+    prompt = (
+        f"\nPRODUCTION org: {org_info.get('company_name', '?')} (id {org_id})\n{evidence}\n{listed}\n"
+        "They cover the org's setup and its user list (names are hidden from the AI), not customer "
+        "records. Nothing can be changed with them. Connect only with the client's permission.\n"
+        "Type the org id to connect it read-only: "
+    )
+    return None if org_id and _typed(org_id)(prompt) else "org id not confirmed."
 
 
 def _connect_write(args, profile: OrgProfile, http, creds, scopes, key: keys.UnlockedKey) -> int:
@@ -370,6 +424,15 @@ def _connect_write(args, profile: OrgProfile, http, creds, scopes, key: keys.Unl
         print(
             "Refusing write access: the second consent was given for a different org or "
             "environment. That token was revoked; the org stays connected read-only.",
+            file=sys.stderr,
+        )
+        return 2
+    extra = sorted(set(grant.scopes(scopes)) - set(scopes))
+    if extra:
+        grant.revoke()
+        print(
+            f"Refusing write access: Zoho granted more than was asked for ({', '.join(extra)}). "
+            "That token was revoked; the org stays connected read-only.",
             file=sys.stderr,
         )
         return 2
@@ -441,13 +504,28 @@ def cmd_workspace_set(args: argparse.Namespace) -> int:
 
 
 def cmd_project_new(args: argparse.Namespace) -> int:
-    from copilot.projects.workspace import create_project
+    from copilot.projects.workspace import check_org_roles, create_project
 
-    if args.org:
-        OrgRegistry().get(args.org)  # fail early on a typo
-    p = create_project(args.client, args.project, org=args.org)
+    check_org_roles(args.org, args.production_org)
+    p = create_project(args.client, args.project, args.org, args.production_org)
     print(f"Created {p.slug} at {p.path}")
     print(f"Drop the client's files (.md .txt .eml .docx .pdf) into {p.requirements_dir}")
+    return 0
+
+
+def cmd_project_link(args: argparse.Namespace) -> int:
+    from copilot.projects.workspace import link_orgs, open_project
+
+    if not args.org and not args.production_org:
+        raise ValueError("say what to link: --org <sandbox> and/or --production-org <live org>")
+    p = open_project(args.project)
+    before = p.info.org
+    link_orgs(p, args.org, args.production_org)
+    print(f"{p.slug}: org={p.info.org or '-'} production={p.info.production_org or '-'}")
+    if before and before != p.info.org:
+        print(
+            "Plans approved for the previous org no longer count. Save and approve a new version."
+        )
     return 0
 
 
@@ -458,7 +536,7 @@ def cmd_project_list(args: argparse.Namespace) -> int:
     if not projects:
         print("No projects. Run: copilot project new 'Client' 'Project' --org <slug>")
     for p in projects:
-        print(f"{p.slug:40} org={p.info.org or '-'}")
+        print(f"{p.slug:40} org={p.info.org or '-'} production={p.info.production_org or '-'}")
     return 0
 
 
@@ -781,10 +859,14 @@ def cmd_deluge_loop(args: argparse.Namespace) -> int:
 def cmd_deluge_set_url(args: argparse.Namespace) -> int:
     from copilot.deluge.testloop import save_api_key_url
     from copilot.projects.workspace import open_project
+    from copilot.zoho.write import require_writable
 
     _require_human()
     p = open_project(args.project)
+    if not p.info.org:
+        raise ValueError("project has no linked org")
     org = OrgRegistry().get(p.info.org)
+    require_writable(org)
     url = console.read_secret(f"Paste the API-key URL of {args.name} (input hidden): ")
     key = _Unlock("The URL can run this function, so it is stored encrypted with your key.")()
     save_api_key_url(org, args.name, url, key)
@@ -915,6 +997,11 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--env", required=True, choices=["developer", "sandbox", "test", "production"])
     c.add_argument("--port", type=int, default=oauth.DEFAULT_PORT)
     c.add_argument(
+        "--read-only",
+        action="store_true",
+        help="required for --env production: read the org's setup, never records, never write",
+    )
+    c.add_argument(
         "--allow-writes",
         action="store_true",
         help="add write access as a second, encrypted token (developer/sandbox/test only)",
@@ -958,7 +1045,12 @@ def build_parser() -> argparse.ArgumentParser:
     pn = pr_sub.add_parser("new")
     pn.add_argument("client")
     pn.add_argument("project")
-    pn.add_argument("--org", help="connected org slug used for validation")
+    pl_new = pr_sub.add_parser("link", help="set the project's sandbox and/or production org")
+    pl_new.add_argument("project")
+    pl_new.set_defaults(func=cmd_project_link)
+    for cmd in (pn, pl_new):
+        cmd.add_argument("--org", help="sandbox/test org: plans are checked and applied here")
+        cmd.add_argument("--production-org", help="the client's live org: read-only")
     pn.set_defaults(func=cmd_project_new)
     pr_sub.add_parser("list").set_defaults(func=cmd_project_list)
     pi = pr_sub.add_parser("ingest", help="extract requirement units from the files")
@@ -1059,7 +1151,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return args.func(args)
-    except (console.NoConsoleError, keys.KeysError) as exc:
+    except (console.NoConsoleError, keys.KeysError, PermissionError) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
     except (

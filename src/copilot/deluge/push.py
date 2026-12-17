@@ -19,7 +19,7 @@ import httpx
 from copilot.audit.log import AuditLog
 from copilot.deluge import handoff, orgcode
 from copilot.deluge.checks import check_deluge
-from copilot.orgs.registry import OrgRegistry
+from copilot.orgs.registry import WRITABLE_ENVS, OrgRegistry
 from copilot.orgs.session import open_read_client
 from copilot.orgs.write_access import Unlock, open_write_client
 from copilot.planner.service import org_metadata
@@ -68,9 +68,9 @@ def push_function(
     if not project.info.org:
         raise PushRefusedError("project has no linked org (copilot project new ... --org <slug>)")
     org = OrgRegistry().get(project.info.org)
-    if org.environment not in ("developer", "sandbox", "test"):
+    if org.environment not in WRITABLE_ENVS:
         raise PushRefusedError(
-            f"org {org.slug} is {org.environment}; pushes go to developer/sandbox only"
+            f"org {org.slug} is {org.environment}; pushes go to {', '.join(WRITABLE_ENVS)} orgs only"
         )
 
     try:

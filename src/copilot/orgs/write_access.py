@@ -16,7 +16,7 @@ from copilot.auth import secrets
 from copilot.auth.keys import UnlockedKey
 from copilot.auth.oauth import TokenManager
 from copilot.orgs.registry import OrgProfile
-from copilot.zoho.write import ZohoWriteClient
+from copilot.zoho.write import ZohoWriteClient, require_writable
 
 Unlock = Callable[[], UnlockedKey]  # asks the human when, and only when, a write is about to happen
 
@@ -36,6 +36,7 @@ def _token_binding(org: OrgProfile) -> bytes:
 
 
 def save_write_token(org: OrgProfile, token: str, key: UnlockedKey) -> None:
+    require_writable(org)
     secrets.save_sealed_write_token(org.slug, key.seal(token, _token_binding(org)))
 
 
@@ -57,6 +58,7 @@ def open_write_client(
     project: str | None = None,
     plan_version: int | None = None,
 ) -> ZohoWriteClient:
+    require_writable(org)
     creds = secrets.load_client()
     tokens = TokenManager(
         http=http or httpx.Client(timeout=30.0),

@@ -16,6 +16,8 @@ import platformdirs
 from pydantic import BaseModel, Field
 
 Environment = Literal["production", "sandbox", "developer", "test"]
+# The only environments anything may write to. An allowlist: whatever is not here is refused.
+WRITABLE_ENVS = ("developer", "sandbox", "test")
 
 
 class OrgProfile(BaseModel):

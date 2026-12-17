@@ -1,6 +1,6 @@
 """The ONLY code that writes to Zoho. Kept separate from the read client on purpose.
 
-- Refuses production orgs outright (production safeguards arrive in Phase 7).
+- Refuses production orgs, and any environment it does not know. There is no override.
 - Every call, success or failure, is written to the audit log with before/after.
 - Phase 3: create/update a Deluge function. Attaching a function to a workflow is NOT
   implemented (no verified API, needs approval).
@@ -16,7 +16,7 @@ from typing import Any
 import httpx
 
 from copilot.audit.log import AuditLog
-from copilot.orgs.registry import OrgProfile
+from copilot.orgs.registry import WRITABLE_ENVS, OrgProfile
 from copilot.zoho.client import API_VERSION, TokenSource
 
 FUNCTION_WRITE_SCOPES = ("ZohoCRM.settings.functions.CREATE", "ZohoCRM.settings.functions.UPDATE")
@@ -52,6 +52,14 @@ class WriteRefusedError(PermissionError):
     pass
 
 
+def require_writable(org: OrgProfile) -> None:
+    if org.environment not in WRITABLE_ENVS:
+        raise WriteRefusedError(
+            f"org '{org.slug}' is {org.environment}. This tool only writes to "
+            f"{', '.join(WRITABLE_ENVS)} orgs"
+        )
+
+
 class ZohoWriteResult(dict):
     @property
     def ok(self) -> bool:
@@ -82,8 +90,7 @@ class ZohoWriteClient:
         project: str | None = None,
         plan_version: int | None = None,
     ):
-        if org.environment == "production":
-            raise WriteRefusedError("writes to production orgs are blocked until Phase 7")
+        require_writable(org)
         self.org, self._tokens, self._audit = org, tokens, audit
         self._http = http or httpx.Client(timeout=60.0)
         self._project, self._plan_version = project, plan_version

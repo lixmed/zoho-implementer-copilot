@@ -17,14 +17,19 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from copilot.orgs.registry import home_dir, slugify
+from copilot.orgs.registry import WRITABLE_ENVS, OrgRegistry, home_dir, slugify
 
 
 class ProjectInfo(BaseModel):
     client: str
     project: str
     slug: str  # "<client-slug>/<project-slug>"
-    org: str | None = None
+    org: str | None = None  # developer/sandbox/test org: plans are checked and applied here
+    production_org: str | None = None  # the client's live org: read-only
+
+
+class OrgRoleError(ValueError):
+    pass
 
 
 class WorkspaceNotConfiguredError(LookupError):
@@ -82,14 +87,40 @@ class Project:
         return self.info.slug
 
 
-def create_project(client: str, project: str, org: str | None = None) -> Project:
+def check_org_roles(org: str | None, production_org: str | None) -> None:
+    """A sandbox cannot stand in for the live org, and the live org is never applied to."""
+    registry = OrgRegistry()
+    if org and registry.get(org).environment not in WRITABLE_ENVS:
+        raise OrgRoleError(
+            f"'{org}' is a {registry.get(org).environment} org, which is never written to. "
+            "Link it with --production-org, and use --org for a sandbox"
+        )
+    if production_org and registry.get(production_org).environment != "production":
+        raise OrgRoleError(f"'{production_org}' is not a production org. Link it with --org")
+
+
+def link_orgs(project: Project, org: str | None, production_org: str | None) -> None:
+    """Change the given links, keep the others."""
+    check_org_roles(org, production_org)
+    given = {k: v for k, v in (("org", org), ("production_org", production_org)) if v}
+    project.info = project.info.model_copy(update=given)
+    (project.path / "project.json").write_text(
+        project.info.model_dump_json(indent=2), encoding="utf-8"
+    )
+
+
+def create_project(
+    client: str, project: str, org: str | None = None, production_org: str | None = None
+) -> Project:
     slug = f"{slugify(client)}/{slugify(project)}"
     path = workspace_root() / slug
     if (path / "project.json").exists():
         raise FileExistsError(f"project {slug} already exists at {path}")
     for sub in ("requirements", "plans", "exports"):
         (path / sub).mkdir(parents=True, exist_ok=True)
-    info = ProjectInfo(client=client, project=project, slug=slug, org=org)
+    info = ProjectInfo(
+        client=client, project=project, slug=slug, org=org, production_org=production_org
+    )
     (path / "project.json").write_text(info.model_dump_json(indent=2), encoding="utf-8")
     return Project(path, info)
 
