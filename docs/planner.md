@@ -36,6 +36,7 @@ This compares the latest version against the last version you signed and writes 
 - `delivery` (api / handoff / decision) is derived from the Phase 0 API coverage table, so the plan can't promise automation Zoho doesn't offer. An item blocked by an open client question becomes `decision`.
 
 ## What validation checks
+- Warning: client text that reads like instructions to an AI. Look at the original, and check that nothing in the plan came from it.
 - Schema: types, ids, link-name format, every scope has a reason.
 - Traceability: sources exist, every unit is accounted for, cross-references (`depends_on`, `blocks`, `related_items`) resolve.
 - Against the live org: modules exist, new fields don't already exist, every `Module.Field` referenced by workflows and functions exists in the org or in this plan.

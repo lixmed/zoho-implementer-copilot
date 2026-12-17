@@ -29,7 +29,7 @@ Items already present in the org are **skipped**, so running `apply` twice is sa
 
 ## Change sets
 Each apply creates `changesets/cs-<timestamp>/` in the project folder:
-- `changeset.json`: every operation with its request, status, created id and undo info
+- `changeset.json`: every operation with its request, status, created id and undo info. Signed with your key and updated after every step, so a crash doesn't lose track and an edited file is refused
 - `changes.md`: the human-readable table (the same one shown before you confirm)
 - `before.json` / `after.json`: metadata snapshots of the touched modules, plus workflow rules
 - `diff.json`: fields and workflows added or removed
@@ -40,6 +40,8 @@ Every call, success or failure, is also in the append-only audit log (`copilot a
 Apply stops at the **first failure**. Remaining operations are marked `not_run`, and you're offered a rollback of what was already applied (type `ROLLBACK`).
 
 ## Rollback
+You see every step before you enter your passphrase. With `--hard` you also type `DELETE`, and anything else cancels without changing anything. Rollback is refused if the change set was edited, or if it was applied to a different org than the one the project is linked to now.
+
 | Created by the change set | Soft (default) | `--hard` (type `DELETE`) |
 |---|---|---|
 | Field | moved to *Unused Items* in every layout (data kept) | **deleted, including its data** |

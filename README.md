@@ -47,7 +47,8 @@ flowchart LR
 | The AI changes the org on its own | There are **no write, approve, push or apply tools over MCP**, and the MCP server only has a read-only token. Approving and writing are CLI commands that need **a passphrase only you know**, typed at a real console. An agent with a shell can't pipe its way through. [What this doesn't protect against](docs/security-model.md#residual-risk). |
 | Forged approval, or a plan edited afterwards | An approval is a digital signature over the plan and the client's requirements. If either changes, it no longer counts. |
 | Writing to production | Writes are refused outside developer, sandbox or test orgs. The environment is detected from Zoho's own response, and a mismatch revokes the token. |
-| Losing data on undo | Soft rollback by default. Hard delete needs a second typed confirmation that names the data loss. |
+| Losing data on undo | Soft rollback by default. You see every step first. A hard delete names each deletion and needs a typed `DELETE`, and cancelling changes nothing. |
+| Text in a client's document that is aimed at the AI | It is passed on as labelled data, and you are shown text that reads like instructions. That is a hint, not a guarantee. The real protection is that the AI has nothing to approve or write with. |
 | Stolen tokens | Refresh tokens live only in the OS keychain. The one that can write is separate, and encrypted with your passphrase. PKCE plus a state check, and the Zoho data-centre host is checked against an allowlist before any secret is sent. |
 | No paper trail | Append-only SQLite audit log (UPDATE and DELETE blocked by triggers) with before/after for every write. |
 
@@ -131,7 +132,7 @@ Step-by-step guide: [docs/setup.md](docs/setup.md). Testing for free: [docs/test
 | 6 | Evaluation suite against gold plans | next |
 | 7 | Multi-org, production safeguards, credit budgets | planned |
 
-**Tests:** 180+ tests including a full end-to-end "story" (connect → plan → approve → Deluge → test loop → apply → rollback → change request → revoke). They run on Windows and Linux in CI.
+**Tests:** 220+ tests including a full end-to-end "story" (connect → plan → approve → Deluge → test loop → apply → rollback → change request → revoke). They run on Windows and Linux in CI.
 
 **Stack:** Python 3.12 · MCP Python SDK 2.x · httpx · pydantic · keyring · SQLite · pytest + respx · ruff · uv · GitHub Actions.
 

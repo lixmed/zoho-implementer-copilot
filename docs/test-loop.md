@@ -47,6 +47,7 @@ uv run copilot deluge metrics <project>              # runs per function, first-
 - `copilot deluge metrics`: `passed_first_placement` per function and the overall **first-placement pass rate**, used by the eval suite in Phase 6
 
 ## Safety
+- **The function really runs.** Before a run you see which fake records are created and every call in the function that reaches outside: emails, web calls, connections, changes to CRM data, other functions. If there are any, you type the function's name to go ahead. What is checked is the code in the org, because that is what runs. If it can't be read, you are asked as well.
 - Test orgs only (developer, sandbox, test). Production is refused.
 - Every record create and delete and every execute goes to the audit log (argument keys only, not values).
 - Function output shown to the agent is truncated and has contact details masked. Only the compared fields of test records are returned.

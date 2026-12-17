@@ -101,6 +101,12 @@ Not the LLM. Each item's delivery mode (API / handoff / decision) is derived fro
 **Q: Why can't the agent approve its own plan?**
 My first answer was "there's no approve tool in the MCP server", and it was wrong. Claude Code has a shell, so it could run `echo "client/project" | copilot plan approve client/project` and approve its own plan. I wrote that as a failing test, and the same trick worked on every command that writes. Now an approval is an Ed25519 signature over the plan and the requirements, and the signing key is encrypted with a passphrase only I know. The same passphrase encrypts the token that can write, and the MCP server only has a separate read-only token.
 
+**Q: What did you find when you reviewed your own safety features?**
+That several did less than they said. Cancelling a hard rollback ran a soft one. Rollback trusted a plain JSON file, so editing one id in it made it delete a different field. Lists stopped at 200 entries, so in a big org an existing function looked missing and would have been created again. And "test records don't trigger workflows" was true, but a function under test could still send a real email. Each one started as a failing test.
+
+**Q: How do you handle prompt injection from client documents?**
+I label outside text as data and show the human anything that reads like an instruction, but I don't rely on either, because both can be bypassed. The design assumes the model can be fooled: through the MCP server it can only write drafts to my disk, and nothing reaches Zoho without my signature.
+
 **Q: Is it unbreakable now?**
 No. Malware running as my own user could change the installed code or read my keystrokes. I list that as residual risk, with the options that would close it: Windows Hello, a hardware key, or a separate OS user. I also don't claim the console check is a security control, because a program can fake a terminal. What it can't fake is the passphrase.
 

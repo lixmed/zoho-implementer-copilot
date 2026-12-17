@@ -12,7 +12,7 @@ The README said the agent can't approve or write. That was true of the MCP tools
 
 ## Decision
 1. **One passphrase, known only to the human, unlocks one key record.** scrypt (N=2^17, r=8, p=1) turns the passphrase into a key that decrypts (AES-256-GCM) an Ed25519 signing key and a vault key. The public key and the scrypt settings are authenticated with it.
-2. **An approval is an Ed25519 signature** over the project, plan version, plan JSON hash, requirements hash, approver, time and note. The requirements are re-read from the source files, not from the `.units.json` cache. Unsigned approvals from older versions don't count.
+2. **An approval is an Ed25519 signature** over the project, plan version, plan JSON hash, requirements hash, approver, time and note. The requirements are re-read from the source files. Unsigned approvals from older versions don't count.
 3. **Two tokens per org, from two separate consents.** The read token has READ scopes only, and a connection is refused if Zoho grants more. The write token is encrypted with the vault key and bound to the org's id, host, environment and scopes, so editing `orgs.json` can't redirect it. Function API-key URLs can run code, so they are encrypted the same way.
 4. **The passphrase is asked for on every command that writes:** `apply`, `rollback`, `deluge push`, `deluge test`, `deluge loop`, and also `deluge set-url` and revoking write access. One unlock lasts for one command. The loop still confirms every push, and pushes exactly the code it showed.
 5. **Questions are asked at the console device,** never through stdin, and fail closed without one.
@@ -33,5 +33,6 @@ The passphrase is what carries the security. The console check is not: a program
 ## Consequences
 - Existing orgs must be reconnected, and existing approvals given again. The messages say how.
 - A forgotten passphrase can't be recovered. `copilot keys init --replace` starts over, cancelling approvals and write access.
+- Change sets are signed too (added in the next phase), because a rollback does what `changeset.json` says.
 - A new requirements file (for example a change request) cancels the current approval until a plan is approved again. `plan diff` still compares with the last signed version.
 - What this does not protect against is listed in [security-model.md](../security-model.md#residual-risk).

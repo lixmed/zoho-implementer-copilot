@@ -23,7 +23,8 @@ _Base URL pattern: `{api_domain}/crm/v8/...`. Scope strings are copied from the 
 | Workflow rules | ✅ | `GET /settings/automation/workflow_rules` | `ZohoCRM.settings.workflow_rules.READ` | Max 200 per page |
 | Workflow capabilities | ✅ | `GET /workflow_configurations?module=X` (no `/settings` prefix) | `ZohoCRM.settings.workflow_rules.READ` | Lists the triggers, action types and per-action limits available in this org |
 | Blueprints (config) | ✅ | `GET /settings/blueprints` | `ZohoCRM.settings.blueprint.READ` | States and transitions |
-| Custom functions | ✅ | `GET /settings/functions` | `ZohoCRM.settings.functions.READ` | Shows `category` and `rest_api_mode` (Oauth / ZAPI / None). Returns `FEATURE_NOT_SUPPORTED` if the edition lacks Functions. |
+| Custom functions | ✅ | `GET /settings/functions` | `ZohoCRM.settings.functions.READ` | Shows `category` and `rest_api_mode` (Oauth / ZAPI / None). Returns `FEATURE_NOT_SUPPORTED` if the edition lacks Functions. Max 200 per page; `page` reaches the first 2,000, after that `page_token`. |
+| Function source code | ❓ | `GET /settings/functions/{id_or_api_name}/code` | `ZohoCRM.settings.functions.READ` | Deluge: a `.ds` file (max 2 MB). Java, Node.js, Python: a ZIP. The docs show the response only as a picture, so the exact body is unverified. |
 | Connections | ❌ | — | — | No list endpoint. We find link names by parsing function code, or the user enters them. |
 | Roles | ✅ | `GET /settings/roles` | `ZohoCRM.settings.roles.READ` | 1 credit |
 | Profiles | ✅ | `GET /settings/profiles[/{id}]` | `ZohoCRM.settings.profiles.READ` | Permission details only on single-profile GET |
