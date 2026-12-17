@@ -135,6 +135,7 @@ class Snapshot(BaseModel):
 
 class Finding(BaseModel):
     id: str
+    node: str = ""  # the thing in the org, as in the graph
     severity: Severity
     confidence: Confidence
     what: str

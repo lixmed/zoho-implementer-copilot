@@ -694,8 +694,6 @@ def cmd_deluge_push(args: argparse.Namespace) -> int:
 
 def cmd_impact(args: argparse.Namespace) -> int:
     """Read-only. Without options it repeats the last analysis against the org as it is now."""
-    import contextlib
-
     from copilot.impact import service
     from copilot.impact.render import render_impact_md
     from copilot.impact.schema import ChangeIntent, Unresolved
@@ -713,8 +711,7 @@ def cmd_impact(args: argparse.Namespace) -> int:
             raise ValueError("no analysis to repeat yet. Say what should change, for example: "
                              f"copilot impact {p.slug} --kind remove_picklist_value --module Deals "
                              "--field Stage --value Negotiation --sources <unit id>")  # fmt: skip
-    with contextlib.suppress(AttributeError, ValueError):  # names can be in any script
-        sys.stdout.reconfigure(errors="replace")
+    _utf8_output()
     org, reader = open_read_client(service.org_for(p))
     code = 0
     for intent in intents:
@@ -729,6 +726,58 @@ def cmd_impact(args: argparse.Namespace) -> int:
         print(render_impact_md(result))
         print(f"Saved: {service.impact_dir(p) / f'impact.v{result.version}.md'}")
     return code
+
+
+def _utf8_output() -> None:
+    import contextlib
+
+    with contextlib.suppress(AttributeError, ValueError):  # names can be in any script
+        sys.stdout.reconfigure(errors="replace")
+
+
+def cmd_verify(args: argparse.Namespace) -> int:
+    from copilot.orgs.session import open_read_client
+    from copilot.projects.workspace import open_project
+    from copilot.verify import service
+    from copilot.verify.render import render_verify_md
+
+    p = open_project(args.project)
+    org = service.org_for(p, args.live)
+    if args.confirm:
+        _require_human()
+        prepared = service.prepare_confirmation(p, args.confirm, org.slug, args.note or "")
+        what = f"{args.confirm} is done in org '{org.slug}': {prepared.note}"
+        if not _typed(args.confirm)(f"You confirm that {what}\nType {args.confirm} to confirm: "):
+            print("Not confirmed.", file=sys.stderr)
+            return 2
+        service.confirm(p, prepared, _Unlock(f"Signing: {what}")())
+        print(f"{args.confirm} confirmed (signed). Run copilot verify {p.slug} for a new report.")
+        return 0
+    _, reader = open_read_client(org.slug)
+    report, baseline = service.verify(p, org, reader)
+    _utf8_output()
+    print(render_verify_md(report))
+    print(f"Saved: {p.path / 'verify' / f'verify.v{report.version}.md'}")
+    print("This is now the state `copilot drift` compares with." if baseline else
+          "Some areas failed to load, so `copilot drift` keeps comparing with the earlier state.")  # fmt: skip
+    return 0 if report.ok else 3
+
+
+def cmd_drift(args: argparse.Namespace) -> int:
+    from copilot.orgs.session import open_read_client
+    from copilot.projects.workspace import open_project
+    from copilot.verify.drift import drift, render_drift_md
+    from copilot.verify.service import org_for
+
+    p = open_project(args.project)
+    org = org_for(p, args.live)
+    _, reader = open_read_client(org.slug)
+    report = drift(p, org, reader)
+    md = render_drift_md(report)
+    (p.path / "verify" / f"drift.{org.slug}.md").write_text(md, encoding="utf-8")
+    _utf8_output()
+    print(md)
+    return 3 if report.changes or report.not_compared else 0
 
 
 def cmd_changes_preview(args: argparse.Namespace) -> int:
@@ -1184,6 +1233,17 @@ def build_parser() -> argparse.ArgumentParser:
         im.add_argument(f"--{option}")
     im.add_argument("--sources", nargs="+", help="requirement unit ids that ask for the change")
     im.set_defaults(func=cmd_impact)
+
+    ve = sub.add_parser("verify", help="compare the org with the approved plan, per requirement")
+    ve.add_argument("project")
+    ve.add_argument("--live", action="store_true", help="check the production org instead")
+    ve.add_argument("--confirm", metavar="ITEM", help="you checked this handoff item yourself")
+    ve.add_argument("--note", help="with --confirm: what you checked")
+    ve.set_defaults(func=cmd_verify)
+    dr = sub.add_parser("drift", help="what changed in the org since the last verify")
+    dr.add_argument("project")
+    dr.add_argument("--live", action="store_true", help="check the production org instead")
+    dr.set_defaults(func=cmd_drift)
 
     au = sub.add_parser("audit", help="show the audit log of changes made in Zoho")
     au.add_argument("--org")

@@ -128,7 +128,18 @@ class FakeOrg:
             )
         if m := re.fullmatch(r"/settings/fields/(\w+)/pick_list_values", path):
             return httpx.Response(
-                200, json={"pick_list_values": copy.deepcopy(self.picklists.get(m.group(1), []))}
+                200,
+                json={
+                    "pick_list_values": [
+                        {
+                            "type": "unused"
+                            if p["id"] in self.unused.get(m.group(1), ())
+                            else "used",
+                            **p,
+                        }
+                        for p in copy.deepcopy(self.picklists.get(m.group(1), []))
+                    ]
+                },
             )
         if method == "GET" and path == "/settings/layouts":
             return httpx.Response(
@@ -284,9 +295,20 @@ class FakeOrg:
                 else httpx.Response(204)
             )
 
+        def named(rule: dict) -> dict:
+            """Zoho returns the name of each action, also if only its id was sent."""
+            rule = copy.deepcopy(rule)
+            for c in rule.get("conditions") or []:
+                for a in (c.get("instant_actions") or {}).get("actions") or []:
+                    a.setdefault("name", self.actions.get(a.get("id"), {}).get("name"))
+            return rule
+
         base = "/settings/automation/workflow_rules"
         if path == base:
-            rows, inner = list(self.workflows.values()), q.get("include_inner_details")
+            rows, inner = (
+                [named(r) for r in self.workflows.values()],
+                q.get("include_inner_details"),
+            )
             if inner and not q.get("module"):
                 return httpx.Response(
                     400, json={"code": "REQUIRED_PARAM_MISSING", "message": "module"}
@@ -304,7 +326,8 @@ class FakeOrg:
             return httpx.Response(200, json=self.usage.get(
                 m.group(1), {"workflow_rules": [{"id": m.group(1), "trigger_count": 0, "conditions": []}]}))  # fmt: skip
         if m := re.fullmatch(base + r"/(\w+)", path):
-            return one("workflow_rules", self.workflows.get(m.group(1)))
+            row = self.workflows.get(m.group(1))
+            return one("workflow_rules", named(row) if row else None)
         updates = {i: a for i, a in self.actions.items() if a["kind"] == "field_updates"}
         if path == "/settings/automation/field_updates":
             return self.page(request, "field_updates", [{"id": i, **a} for i, a in updates.items() if not a.get("_unlisted")])  # fmt: skip

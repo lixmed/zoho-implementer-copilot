@@ -268,3 +268,54 @@ def test_unknown_section_is_a_build_error(env):
     with pytest.raises(ap.ApplyRefusedError, match="section 'Deal Information' not found"):
         ap.apply(p, yes, no, human.unlock)
     assert fake.writes == []
+
+
+# ---------------------------------------------------------------- retiring options
+
+
+def _retire_plan(env, *changes):
+    project, fake = env[0], env[1]
+    items = [{"kind": "picklist_change", "id": f"P-10{n}", "title": "t", "rationale": "r", "sources": ["reqs:2"],
+              "estimate_minutes": 5, "module": "Leads", "field_api_name": "Lead_Source", **c} for n, c in enumerate(changes)]  # fmt: skip
+    plan = {"summary": "s", "items": items,
+            "out_of_scope": [{"unit_id": f"reqs:{n}", "reason": "not now"} for n in (1, 3, 4, 5)]}  # fmt: skip
+    units = load_units(project.requirements_dir)
+    saved = store.save_plan(project, store.PlanDraft.model_validate(plan), units, store.OrgMetadata(available=False))  # fmt: skip
+    human.approve(project, saved.version)
+    return project, fake
+
+
+def _unused(fake) -> set[str]:
+    return {
+        p["display_value"] for p in fake.picklists["f2"] if p["id"] in fake.unused.get("f2", ())
+    }
+
+
+def test_an_option_added_by_the_same_plan_survives_a_retire(env):
+    project, fake = _retire_plan(env, {"add_values": ["Trade Show"], "retire_values": ["Website"]})
+    assert human.apply(project).status == "applied"
+    assert _unused(fake) == {"Website"}
+
+
+def test_two_retires_of_one_field_both_stick(env):
+    env[1].picklists["f2"].append({"id": "p9", "display_value": "Fax", "actual_value": "Fax"})
+    project, fake = _retire_plan(env, {"retire_values": ["Website"]}, {"retire_values": ["Referral"]})  # fmt: skip
+    assert human.apply(project).status == "applied"
+    assert _unused(fake) == {"Website", "Referral"}
+
+
+def test_options_that_were_unused_before_stay_unused(env):
+    env[1].picklists["f2"].append({"id": "p9", "display_value": "Fax", "actual_value": "Fax"})
+    env[1].unused["f2"] = {"p9"}
+    project, fake = _retire_plan(env, {"retire_values": ["Website"]})
+    assert human.apply(project).status == "applied"
+    assert _unused(fake) == {"Website", "Fax"}
+    ap.rollback(project, lambda _: True, human.unlock)
+    assert _unused(fake) == {"Fax"}
+
+
+def test_the_last_option_is_never_retired(env):
+    project, fake = _retire_plan(env, {"retire_values": ["Website", "Referral"]})
+    cs = human.apply(project)
+    assert cs.status == "partial" and "without any option" in cs.operations[0].error
+    assert _unused(fake) == set()

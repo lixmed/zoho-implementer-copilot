@@ -47,6 +47,7 @@ def run(
     org: OrgProfile,
     reader: ZohoReadClient,
     org_wide: collect.OrgWide | None = None,
+    save: bool = True,
 ) -> ImpactReport | Unresolved:
     units = {u.id for u in load_units(project.requirements_dir)}
     if unknown := [s for s in intent.sources if s not in units]:
@@ -70,7 +71,7 @@ def run(
             if "picklist" in str(row.get("data_type")):
                 row["pick_list_values"] = _options(reader, module, row)
             sources.append(SourceStatus(area=f"fields of {module}", status="checked", count=len(fields)))  # fmt: skip
-            layouts, status = _layouts(reader, module)
+            layouts, status = collect.layouts(reader, module)
             sources.append(status)
             wide = wide or collect.collect_org(reader, modules)
     except resolve.UnresolvedError as exc:
@@ -105,7 +106,7 @@ def run(
             sum(f.estimate_minutes[1] for f in findings),
         ),
     )
-    return _save(project, report)
+    return _save(project, report) if save else report
 
 
 def snapshot_hash(s: Snapshot) -> str:
@@ -123,23 +124,6 @@ def _options(reader, module: str, f: dict) -> list[dict]:
     if f.get("pick_list_values"):
         return f["pick_list_values"]
     return metadata.get_picklist_values(reader, module, str(f["id"]))
-
-
-def _layouts(reader, module: str) -> tuple[list[dict], SourceStatus]:
-    area = f"layouts of {module}"
-    try:
-        rows = reader.get("/settings/layouts", {"module": module}).get("layouts", [])
-    except collect.ERRORS as exc:
-        return [], SourceStatus(area=area, status="failed", detail=collect.reason(exc))
-    keep = []
-    for lay in rows:
-        sections = [{
-            **{k: s.get(k) for k in ("id", "name", "display_label")},
-            "fields": [{k: f[k] for k in ("id", "api_name", "required", "pick_list_values") if k in f}
-                       for f in s.get("fields") or []],
-        } for s in lay.get("sections") or []]  # fmt: skip
-        keep.append({"id": lay.get("id"), "name": lay.get("name"), "sections": sections})
-    return keep, SourceStatus(area=area, status="checked", count=len(keep))
 
 
 def _headline(findings, complete: bool) -> str:

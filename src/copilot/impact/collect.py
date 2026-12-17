@@ -110,6 +110,23 @@ def collect_org(reader: ZohoReadClient, modules: list[dict]) -> OrgWide:
     return out
 
 
+def layouts(reader, module: str) -> tuple[list[dict], SourceStatus]:
+    area = f"layouts of {module}"
+    try:
+        rows = reader.get("/settings/layouts", {"module": module}).get("layouts", [])
+    except ERRORS as exc:
+        return [], SourceStatus(area=area, status="failed", detail=reason(exc))
+    keep = []
+    for lay in rows:
+        sections = [{
+            **{k: s.get(k) for k in ("id", "name", "display_label")},
+            "fields": [{k: f[k] for k in ("id", "api_name", "required", "pick_list_values") if k in f}
+                       for f in s.get("fields") or []],
+        } for s in lay.get("sections") or []]  # fmt: skip
+        keep.append({"id": lay.get("id"), "name": lay.get("name"), "sections": sections})
+    return keep, SourceStatus(area=area, status="checked", count=len(keep))
+
+
 # ---------------------------------------------------------------- workflow rules
 
 

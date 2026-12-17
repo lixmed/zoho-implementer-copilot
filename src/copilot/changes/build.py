@@ -242,6 +242,7 @@ class _Builder:
                 "display_value": v.get("display_value"),
                 "actual_value": v.get("actual_value"),
                 "id": str(v.get("id")),
+                "unused": v.get("type") == "unused",
             }
             for v in values
         ]
@@ -274,19 +275,15 @@ class _Builder:
             self.add(it.id, "picklist_rename", it.module, f"rename {list(it.rename_values.items())} in {it.module}.{it.field_api_name}",
                      {"module": it.module, "field_id": str(f["id"]), "changes": {"pick_list_values": renames}}, undo)  # fmt: skip
         if it.retire_values:
-            keep = [
-                v
-                for v in before
-                if v["display_value"] not in it.retire_values
-                and v["actual_value"] not in it.retire_values
-            ]
             for lid in layouts:
                 lay = next(x for x in self.live.layouts(it.module) if str(x["id"]) == lid)
                 sec, _ = self.live.find_field_in_layout(lay, str(f["id"]))
-                layout = {"id": lid, "sections": [{"id": str(sec["id"]), "fields": [{"id": str(f["id"]),
-                          "pick_list_values": [{"display_value": v["display_value"], "id": v["id"]} for v in keep]}]}]}  # fmt: skip
+                # Zoho marks every option unused that the request leaves out. Which ones to keep
+                # is read right before the write: an earlier step may have added or retired some.
+                request = {"module": it.module, "layout_id": lid, "section_id": str(sec["id"]),
+                           "field_id": str(f["id"]), "retire": it.retire_values}  # fmt: skip
                 self.add(it.id, "picklist_retire", it.module, f"mark {it.retire_values} unused in {it.module}.{it.field_api_name} (layout {lay.get('name')})",
-                         {"module": it.module, "layout_id": lid, "layout": layout}, undo | {"section_id": str(sec["id"])})  # fmt: skip
+                         request, undo | {"section_id": str(sec["id"])})  # fmt: skip
 
     def layout(self, it: LayoutItem) -> None:
         for p in it.field_placements:

@@ -102,6 +102,7 @@ class _Engine:
         key = f"{source}|{type_}|{self.kind}|{self.t.node}"
         return Finding(
             id="F-" + hashlib.sha256(key.encode()).hexdigest()[:6],
+            node=source,
             severity=severity,
             confidence="exact" if any(e.confidence == "exact" for e in edges) else "heuristic",
             what=rule.title,

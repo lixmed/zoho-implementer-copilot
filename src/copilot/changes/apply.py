@@ -150,15 +150,44 @@ def _resolve(value: Any, created: dict[str, str]) -> Any:
     return value
 
 
-def _dispatch(w: ZohoWriteClient, op: Operation, req: dict) -> ZohoWriteResult:
+def _options_layout(layout_id: str, section_id: str, field_id: str, keep: list[dict]) -> dict:
+    """The layout change that leaves exactly `keep` in use: Zoho marks the others unused."""
+    options = [{"display_value": v["display_value"], "id": v["id"]} for v in keep]
+    return {"id": layout_id, "sections": [
+        {"id": section_id, "fields": [{"id": field_id, "pick_list_values": options}]}]}  # fmt: skip
+
+
+def _retire(w: ZohoWriteClient, live: LiveOrg, req: dict) -> ZohoWriteResult:
+    """Keep what is in use on this layout right now, minus the options to retire."""
+    keep = []
+    for v in live.picklist_values(req["module"], req["field_id"]):
+        on = v.get(
+            "layout_associations"
+        )  # if Zoho sends it, an option can be on other layouts only
+        if v.get("type") == "unused" or (
+            on is not None and req["layout_id"] not in {str(x.get("id")) for x in on}
+        ):
+            continue
+        if not {v.get("display_value"), v.get("actual_value")} & set(req["retire"]):
+            keep.append(v)
+    if not keep:
+        return ZohoWriteResult(status="error", code="NO_OPTIONS_LEFT",
+                               message="this would leave the field without any option")  # fmt: skip
+    layout = _options_layout(req["layout_id"], req["section_id"], req["field_id"], keep)
+    return w.patch_layout(req["module"], req["layout_id"], layout)
+
+
+def _dispatch(w: ZohoWriteClient, live: LiveOrg, op: Operation, req: dict) -> ZohoWriteResult:
     k = op.kind
+    if k == "picklist_retire":
+        return _retire(w, live, req)
     if k == "create_module":
         return w.create_module(req["module"])
     if k == "create_field":
         return w.create_fields(req["module"], req["fields"])
     if k in ("picklist_add", "picklist_rename"):
         return w.update_field(req["module"], req["field_id"], req["changes"])
-    if k in ("picklist_retire", "place_field"):
+    if k == "place_field":
         return w.patch_layout(req["module"], req["layout_id"], req["layout"])
     if k == "create_field_update":
         return w.create_field_update(req["spec"])
@@ -242,7 +271,7 @@ def apply(
             op.status = "not_run"
             continue
         try:
-            res = _dispatch(writer, op, _resolve(op.request, created))
+            res = _dispatch(writer, live, op, _resolve(op.request, created))
         except Exception as exc:  # noqa: BLE001 (network errors etc. must stop the run cleanly)
             res = ZohoWriteResult(status="error", code=type(exc).__name__, message=str(exc))
         if res.ok:
@@ -370,8 +399,7 @@ def _keep_list_patch(
     res = _OK
     for lay in live.layouts_containing(module, field_id, fresh=True):
         sec, _ = live.find_field_in_layout(lay, field_id)
-        layout = {"id": str(lay["id"]), "sections": [{"id": str(sec["id"]), "fields": [{"id": field_id,
-                  "pick_list_values": [{"display_value": v["display_value"], "id": v["id"]} for v in keep]}]}]}  # fmt: skip
+        layout = _options_layout(str(lay["id"]), str(sec["id"]), field_id, keep)
         res = w.patch_layout(module, str(lay["id"]), layout, before={"keep": keep})
         if not res.ok:
             return res
@@ -402,7 +430,8 @@ def _undo(w: ZohoWriteClient, live: LiveOrg, op: Operation, hard: bool) -> ZohoW
                 return res
         return res
     if k in ("picklist_add", "picklist_retire"):
-        return _keep_list_patch(w, live, mod, op.undo["field_id"], op.undo["before_values"])
+        keep = [v for v in op.undo["before_values"] if not v.get("unused")]
+        return _keep_list_patch(w, live, mod, op.undo["field_id"], keep)
     if k == "picklist_rename":
         back = [{"display_value": v["display_value"], "actual_value": v["actual_value"], "id": v["id"]}
                 for v in op.undo["before_values"]
