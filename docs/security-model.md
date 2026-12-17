@@ -1,6 +1,6 @@
 # Security model
 
-_Living document. It covers reading, planning, approving, and writing to developer, sandbox and test orgs. Production orgs can't be connected yet. Everything that writes to Zoho has been tested only against a fake Zoho; see the README for what was checked on a real org._
+_Living document. It covers reading, planning, approving, and writing to developer, sandbox and test orgs. Production orgs can be connected for reading only. Everything that writes to Zoho has been tested only against a fake Zoho; see the README for what was checked on a real org._
 
 ## The human gate
 An AI agent using this tool usually has a shell, so "there is no MCP tool for it" is not enough. Approving a plan and writing to Zoho both need a **passphrase that only the human knows** ([ADR 0008](decisions/0008-signed-human-approval.md)).
@@ -136,9 +136,9 @@ Client refresh tokens, the Zoho client secret, client org metadata, and (never i
 | Auth code / secret sent to a fake server | The `accounts-server` from the callback must be on the Zoho DC allowlist (https, exact host, no path or userinfo). Every token request checks it again. |
 | CSRF on the OAuth callback | A random `state` compared in constant time, plus PKCE S256. |
 | Other machines hitting the callback | It binds to `127.0.0.1` only, serves a single request, and times out after 3 minutes. |
-| Customer PII reaching the LLM | Level 1 requests **no `ZohoCRM.modules.*` scopes**, so records are unreadable. Users are masked with an allowlist. Metadata views are allowlisted too. |
+| Customer PII reaching the LLM | Level 1 requests **no `ZohoCRM.modules.*` scopes**, so records are unreadable. If Zoho reports a scope that wasn't asked for, the token is revoked. Users are masked with an allowlist. Metadata views are allowlisted too. |
 | Accidental writes | `ZohoReadClient` has no write methods and uses a token with READ scopes only. No MCP tool writes to Zoho, and a test asserts it. |
-| Wrong environment | The environment is detected from `api_domain`. If it doesn't match what the user declared, the token is revoked and nothing is saved. Production connections are blocked. |
+| Wrong environment | The environment is detected from `api_domain`. If it doesn't match what the user declared, the token is revoked and nothing is saved. Production needs `--read-only` and the typed org id. |
 | Client wants out | `copilot orgs remove <slug> --revoke` revokes the org's tokens at Zoho (the write token needs your passphrase). The client admin can also revoke it from their Zoho account at any time. |
 
 ## Phase 2 additions
@@ -155,7 +155,7 @@ Client refresh tokens, the Zoho client secret, client org metadata, and (never i
 |---|---|
 | Agent writing to Zoho on its own | No push or attach tool over MCP. `copilot deluge push` needs the typed function name and the passphrase. |
 | Writing unapproved code | Push requires an approved plan, unchanged since approval, containing that function. |
-| Writing to production | The write client refuses production orgs. Push only targets developer or sandbox. |
+| Writing to production | Only developer, sandbox and test orgs can be written to. Every write command checks this before asking for the passphrase, and the write client and the write-token storage check it again. No flag overrides it. |
 | Broad write permissions | Write scopes are opt-in (`--allow-writes`), granted in a second consent, and stored as a separate encrypted token. They cover settings only, never records. |
 | Dangerous code shipped | Static checks block hard-coded secrets, manual auth headers, undeclared connections and unknown modules or fields. |
 | Code running on records unexpectedly | Functions are saved but never attached to workflows. Attaching is a separate approved handoff step. |
@@ -182,5 +182,14 @@ Client refresh tokens, the Zoho client secret, client org metadata, and (never i
 | A pasted API-key URL sending data elsewhere | Accepted only if it's this function's execute URL on this org's own Zoho API host. Stored in the keychain, encrypted with the passphrase. |
 | Untraceable executions | Every create, delete and execute is audited (argument keys only). |
 
-## Planned
-- Read-only connections to production orgs, for change-impact analysis. Writing to production stays blocked.
+## Production orgs (read-only)
+| Threat | Control |
+|---|---|
+| A production token that can write | It is requested with READ scopes for setup data only. `--read-only` is required and can't be combined with the write flags. No write token can be stored for a production org. |
+| Zoho grants more than was asked for | The granted scopes must be among the requested ones. Anything else revokes the token and saves nothing. |
+| Connecting the wrong org | The environment comes from Zoho's own answer. You see the org's name and id and type the id. |
+| Mixing up the live org and the sandbox | Separate connections with separate names. A project stores them in separate fields, and neither is accepted in the other's place. |
+
+**What can't be fully checked:** Zoho's documented token response doesn't list the granted scopes. When they are missing, the tool asks for record 1 in Leads, which shouldn't exist, and expects Zoho to refuse for lack of permission. If Zoho answers instead, the token is revoked. If the reply is unclear, the prompt says so and you decide. This tests access to Leads records only. It can't prove that no other extra permission was granted.
+
+An AI agent connected to the MCP server can read the setup of every connected org, including production: fields, workflows, functions and masked users.

@@ -121,9 +121,9 @@ Level 1 deliberately requests **no `ZohoCRM.modules.*` scope**, so the tool cann
 | API to create / refresh / deploy a sandbox | ❌ Not found. Create, refresh and "deploy to production" are UI only. |
 | Developer edition | Zoho still advertises a free "developer edition" and a developer environment domain `developer.zohoapis.{dc}`. Its limits page dates from 2018 (10 users, 10k records, Functions 100 calls/day, 10 workflow rules per module). ❓ Whether it has a sandbox is unclear. |
 
-**Implication for "sandbox first":** each environment is a **separate org profile** with its own token (`sandbox` / `production` / `developer`). Writes default to the sandbox profile. Promotion to production has two possible routes, a decision for Phase 7:
-- (A) the client uses Zoho's own sandbox deploy UI (we generate the checklist), or
-- (B) we replay the approved change set against the production profile (production flag plus typed confirmation).
+**Implication for "sandbox first":** each environment is a **separate org profile** with its own token (`sandbox` / `production` / `developer`). Writes go to the sandbox profile only. The production profile is read-only, with no override. To move changes to production, the client uses Zoho's own sandbox deploy UI.
+
+**Granted scopes:** the documented token response (checked 2026-12-17) has `access_token`, `refresh_token`, `api_domain`, `token_type` and `expires_in`, but no `scope`. ❓ Whether real responses include it is unverified, so the tool handles both.
 
 For development we use the free developer org as the "sandbox" target.
 
@@ -186,7 +186,7 @@ For development we use the free developer org as the "sandbox" target.
 **Positioning:** this is not "AI that can edit Zoho". Zoho now ships that itself. It is an **implementation copilot for Zoho partners**:
 1. **Requirements → reviewable plan** (plan.json / plan.md with client questions, scopes and tickets) before anything is touched.
 2. **Multi-client org registry, entirely local**: one machine, many client orgs, each revocable, tokens in the keychain.
-3. **Change-set safety**: approval gates, sandbox default, typed production confirmation, diff, snapshot, rollback and an audit log.
+3. **Change-set safety**: approval gates, writes to sandboxes only, diff, snapshot, rollback and an audit log.
 4. **Metadata-only by design**: no record scopes in Level 1, and masking whenever samples are needed.
 5. **Deluge that compiles and passes tests** against real API names, through a deploy → compile → execute → fix loop.
 6. **A handoff pack for everything the API cannot do**: connections, validation rules, blueprints, buttons, layouts and function-to-workflow attachment.

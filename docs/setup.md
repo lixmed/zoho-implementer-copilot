@@ -44,10 +44,13 @@ You can skip this if you only want to read an org and draft plans.
 | Your own free/trial org | `copilot connect --name "My Test Org" --env test` (you'll type the org id to confirm it's yours) |
 | A sandbox | `copilot connect --name "Company Sandbox" --env sandbox` |
 | A developer org | `copilot connect --name "Dev Org" --env developer` |
+| A client's live org, reading only | `copilot connect --name "Client Live" --env production --read-only` |
 
 Zoho asks for read-only access. That token is all the MCP server ever uses.
 
-Add `--allow-writes` for Deluge push and the Builder. Zoho then asks **a second time**, and that token is stored encrypted with your passphrase. Add `--allow-test-records --test-modules Leads,Deals` for the test loop. Production orgs can't be connected yet.
+Add `--allow-writes` for Deluge push and the Builder. Zoho then asks **a second time**, and that token is stored encrypted with your passphrase. Add `--allow-test-records --test-modules Leads,Deals` for the test loop.
+
+**Live (production) orgs** are only ever read, so `--read-only` is required and the two flags above are refused. Get the client's permission first. You see the org's name, its id and the permissions, and type the org id to confirm. If Zoho grants anything that wasn't asked for, the token is revoked and nothing is saved. Give the live org and its sandbox different names.
 
 Orgs connected before signed approvals existed must be connected again. The old token, which could both read and write, is revoked when you do.
 
@@ -63,7 +66,8 @@ For extra protection, add the [deny rules](security-model.md#extra-protection-cl
 The ones marked * ask for your passphrase, so you run them yourself.
 ```powershell
 copilot workspace set C:/Users/you/ZohoProjects
-copilot project new "Client" "Project" --org my-org
+copilot project new "Client" "Project" --org my-sandbox --production-org client-live
+copilot project link client/project --production-org client-live   # for an existing project
 copilot project ingest client/project
 copilot plan approve client/project          # *
 copilot changes preview client/project
