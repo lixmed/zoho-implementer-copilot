@@ -6,19 +6,30 @@
 Because the architecture depends on it. If functions couldn't be deployed via API, the "debug loop" would be copy-paste only. If connections could be created via API, the security model would change. Checking first told me the real split: fields, layouts, workflows and function code are automatable. Connections, validation rules, blueprints and buttons are UI-only. So the "handoff pack" is a core feature, not a fallback.
 
 **Q: Zoho already has an MCP server that can create fields and workflows. Why build this?**
-Zoho's hosted MCP servers give an AI raw write access to one org. A partner needs a delivery process on top of that: requirements → a reviewable plan → approval → sandbox → diff → rollback → audit, across many client orgs, with customer data kept away from the LLM. Zoho's own servers have no plan, diff, rollback or audit step, and their record tools expose PII. I call the REST API directly so that every write passes through my own approval and audit layer.
+Zoho MCP gives an agent tools to act on an org. This project adds requirements traceability, impact analysis, a signed human approval, and verification around the change. Zoho also records activity through its MCP servers in its own logs. My log is different in one way: each write is tied to the approved plan version, with the values before and after. I call the REST API directly so that every write passes through that approval and log.
 
 **Q: How do you keep customer PII away from the LLM?**
 First at the OAuth level: the planner requests only `ZohoCRM.settings.*.READ` and `ZohoCRM.users.READ`, never `ZohoCRM.modules.*`, so it *cannot* read records. Second, user names and emails from `/users` are masked before they reach the model. Record scopes are requested only on the sandbox org, for behavior tests that use fake data.
 
 **Q: What stops the agent from deleting a field in production?**
-Production orgs can't be connected yet, and the write client refuses them anyway. On a sandbox, only `rollback --hard` deletes fields, and it needs a typed `DELETE` plus my passphrase. The tool can't check whether a field holds data, because it deliberately has no permission to read records, so the prompt warns that all data in the field is lost.
+Production orgs can only be connected read-only, and the write client refuses them. On a sandbox, only `rollback --hard` deletes fields, and it needs a typed `DELETE` plus my passphrase. The tool can't check whether a field holds data, because it deliberately has no permission to read records, so the prompt warns that all data in the field is lost.
 
-**Q: What does your tool do that Zoho's own MCP can't?**
-Zoho's MCP executes changes. My tool delivers projects. The headline feature is traceability: every plan item links back to the exact sentence in the client's requirements, so there's a coverage matrix showing nothing was missed and nothing was invented. When the client changes their mind, the tool diffs the new plan against the approved version and estimates each change, so scope creep is visible and billable. It also generates the client sign-off doc and the UAT script from the same plan. And because the eval suite scores "requirements not addressed" and "items with no source", traceability doubles as a hallucination check.
+**Q: How does your tool relate to Zoho's own MCP servers?**
+They do different jobs. Zoho MCP gives an agent tools to act on an org. This project adds requirements traceability, impact analysis, a signed human approval, and verification around the change. Traceability means every plan item links back to the exact sentence in the client's requirements, so there's a coverage matrix showing nothing was missed and nothing was invented. When the client changes their mind, the tool diffs the new plan against the approved version and estimates each change, so scope creep is visible and billable. It also generates the client sign-off doc and the UAT script from the same plan. And because the eval suite scores "requirements not addressed" and "items with no source", traceability doubles as a hallucination check.
 
 **Q: How does the tool handle Zoho's data centres?**
 It never hardcodes the API URL. Authorization starts at accounts.zoho.com. The callback says which accounts server the user belongs to, and the token response returns `api_domain`. Both are stored per org profile.
+
+## Change-impact analysis
+
+**Q: What is the hardest question your tool answers?**
+"What breaks if we remove this stage?" It builds a graph from workflow rules, field updates, blueprints, layouts and Deluge code, and follows it back from the thing that changes. In the demo, a commission function pays a higher rate during Negotiation, and nothing in its name says so.
+
+**Q: Why not just let the model read the metadata and answer?**
+Because you couldn't check it. A model can miss a rule or invent one, and a different run can give a different answer. Here the model only translates the request and explains the result. Code finds the references, sets the severity from a published table, and refuses a plan that leaves a high one unanswered.
+
+**Q: How do you avoid false confidence?**
+It never says "safe". Anything that fails to load, or that has a format I don't know, makes the report incomplete. Matches in code are marked as heuristic. And every report lists what isn't checked at all.
 
 ## Phase 8: Packaging and demo
 

@@ -192,4 +192,6 @@ Client refresh tokens, the Zoho client secret, client org metadata, and (never i
 
 **What can't be fully checked:** Zoho's documented token response doesn't list the granted scopes. When they are missing, the tool asks for record 1 in Leads, which shouldn't exist, and expects Zoho to refuse for lack of permission. If Zoho answers instead, the token is revoked. If the reply is unclear, the prompt says so and you decide. This tests access to Leads records only. It can't prove that no other extra permission was granted.
 
-An AI agent connected to the MCP server can read the setup of every connected org, including production: fields, workflows, functions and masked users.
+**Function code:** an impact analysis reads the Deluge code of the org. It stays in memory on your machine. Only matching lines reach the report and the model, with comments removed and quoted text hidden unless it is a known name ([details](impact.md#privacy)).
+
+An AI agent connected to the MCP server can read the setup of every connected org, including production: fields, workflows, the list of functions and masked users.

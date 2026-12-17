@@ -69,6 +69,7 @@ copilot workspace set C:/Users/you/ZohoProjects
 copilot project new "Client" "Project" --org my-sandbox --production-org client-live
 copilot project link client/project --production-org client-live   # for an existing project
 copilot project ingest client/project
+copilot impact client/project                # repeat the impact analyses, read-only
 copilot plan approve client/project          # *
 copilot changes preview client/project
 copilot apply client/project                 # *

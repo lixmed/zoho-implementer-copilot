@@ -4,9 +4,11 @@
 ![python](https://img.shields.io/badge/python-3.12%2B-blue)
 ![license](https://img.shields.io/badge/license-MIT-green)
 
-**A local AI copilot for Zoho partners. It turns a client's requirements into a working Zoho CRM setup, and a human approves every step.**
+**"Please remove the Negotiation stage." What breaks? This local AI copilot for Zoho partners finds what depends on it, turns the request into a plan, and applies it to a sandbox only after a human signs.**
 
-Clients send requirements as emails, Word docs and meeting notes. An implementer turns them into fields, layouts, workflows, Deluge functions, connections and developer tickets, usually by hand and usually with gaps. This tool does that work *with* the implementer: an AI agent plans and writes the code, and a local server enforces the rules that keep client orgs safe.
+A small request can break a live CRM: a workflow that waits for that stage, a blueprint step, a commission rate buried in a Deluge function. This tool reads the org's setup (never its records), lists what it finds with evidence, and says what it could not check. A plan that ignores a serious finding can't be saved.
+
+The same goes for new work. Clients send requirements as emails, Word docs and meeting notes. An implementer turns them into fields, layouts, workflows, Deluge functions, connections and developer tickets, usually by hand and usually with gaps. This tool does that work *with* the implementer: an AI agent plans and writes the code, and a local server enforces the rules that keep client orgs safe.
 
 ```powershell
 uv tool install git+https://github.com/lixmed/zoho-implementer-copilot
@@ -32,12 +34,13 @@ flowchart LR
     P -.client changes their mind.-> C["Change request<br/>diff + effort delta"]
 ```
 
-1. **Plan with traceability.** Requirements are split into addressable sentences, and every plan item must cite the ones it comes from. The server *computes* coverage, and a plan that silently drops a requirement can't be saved. → [planner](docs/planner.md)
-2. **Validate against the real org.** Field and module names are checked against live metadata, so a workflow on a made-up field is an error, not a surprise in production.
-3. **Write Deluge with live docs.** The agent looks up the exact syntax in Zoho's official docs for each app, ranked locally so queries never leave the machine. Static checks block hard-coded secrets, missing connections and unknown fields. → [deluge](docs/deluge.md)
-4. **Apply as a change set.** It previews every API call and its credits, applies after you confirm and enter your passphrase, stops at the first failure, and rolls back softly (hide or deactivate, never delete data). → [builder](docs/builder.md)
-5. **Test in the sandbox.** Automation logic is written as a testable core function. Fake test records are created, checked and always cleaned up. The agent fixes failures, and you confirm each re-push. → [test loop](docs/test-loop.md)
-6. **Hand off the rest.** Anything Zoho has no API for (connections, validation rules, blueprints…) becomes a ready-to-place package: code with a placement header, scopes with reasons, a sign-off doc and a UAT script.
+1. **See what a change would break.** Asked to remove, rename or hide something, it follows references through workflow rules, field updates, blueprints, layouts, formulas and Deluge code. Code finds them and sets the severity from a published table. The AI only explains them. → [impact analysis](docs/impact.md)
+2. **Plan with traceability.** Requirements are split into addressable sentences, and every plan item must cite the ones it comes from. The server *computes* coverage, and a plan that silently drops a requirement can't be saved. → [planner](docs/planner.md)
+3. **Validate against the real org.** Field and module names are checked against live metadata, so a workflow on a made-up field is an error, not a surprise in production.
+4. **Write Deluge with live docs.** The agent looks up the exact syntax in Zoho's official docs for each app, ranked locally so queries never leave the machine. Static checks block hard-coded secrets, missing connections and unknown fields. → [deluge](docs/deluge.md)
+5. **Apply as a change set.** It previews every API call and its credits, applies after you confirm and enter your passphrase, stops at the first failure, and rolls back softly (hide or deactivate, never delete data). → [builder](docs/builder.md)
+6. **Test in the sandbox.** Automation logic is written as a testable core function. Fake test records are created, checked and always cleaned up. The agent fixes failures, and you confirm each re-push. → [test loop](docs/test-loop.md)
+7. **Hand off the rest.** Anything Zoho has no API for (connections, validation rules, blueprints…) becomes a ready-to-place package: code with a placement header, scopes with reasons, a sign-off doc and a UAT script.
 
 ## Safety model: rules in the server, not in the prompt
 
@@ -102,6 +105,7 @@ The API research that shaped all of it: [docs/zoho-api-coverage.md](docs/zoho-ap
 | OAuth with PKCE, localhost redirect, all data centres | ✅ real org. Found and fixed a Zoho quirk: PKCE verifiers containing `.` or `~` intermittently fail. |
 | Free/trial org detection (reports itself as "production") | ✅ real org. Accepted as `test` only if unpaid and you type its id. |
 | All 11 metadata read tools | ✅ real org |
+| Change-impact analysis | ⏳ tested against a fake built from Zoho's docs |
 | Deluge function create via API | ⏳ the free tier has no custom functions; waiting for a paid sandbox |
 | Read-only connection to a production org | ⏳ tested against a fake |
 | Separate read and write consents, signed approvals | ⏳ tested against a fake; the two-consent connect has not been run on a real org |
@@ -130,10 +134,11 @@ Step-by-step guide: [docs/setup.md](docs/setup.md). Testing for free: [docs/test
 | 4 | Builder: change sets, soft rollback | ✅ |
 | 5 | Deluge test loop | ✅ |
 | 8 | One-command install, offline demo, docs | ✅ |
+| – | Change-impact analysis | ✅ (fake only) |
 | 6 | Evaluation suite against gold plans | next |
 | 7 | Read-only production connections ✅, credit budgets | partly |
 
-**Tests:** 260+ tests including a full end-to-end "story" (connect → plan → approve → Deluge → test loop → apply → rollback → change request → revoke). They run on Windows and Linux in CI.
+**Tests:** 320+ tests including a full end-to-end "story" (connect → plan → approve → Deluge → test loop → apply → rollback → change request → revoke). They run on Windows and Linux in CI.
 
 **Stack:** Python 3.12 · MCP Python SDK 2.x · httpx · pydantic · keyring · SQLite · pytest + respx · ruff · uv · GitHub Actions.
 
