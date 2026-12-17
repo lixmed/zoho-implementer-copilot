@@ -8,6 +8,7 @@ build/
 *.egg-info/
 .env
 .env.*
+evals/results/
 # local outputs that may contain client metadata
 snapshots/
 handoff/
