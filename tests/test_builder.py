@@ -1,6 +1,7 @@
 import json
 
 import fake_zoho
+import human
 import pytest
 import respx
 from fake_builder import FakeOrg
@@ -8,7 +9,7 @@ from fake_builder import FakeOrg
 from copilot.audit.log import AuditLog
 from copilot.auth import secrets
 from copilot.changes import apply as ap
-from copilot.orgs.registry import OrgProfile, OrgRegistry
+from copilot.orgs.registry import OrgRegistry
 from copilot.planner import store
 from copilot.planner.service import org_metadata
 from copilot.projects.requirements import load_units
@@ -54,10 +55,7 @@ PLAN = {
 def env(tmp_path, monkeypatch):
     monkeypatch.setenv("COPILOT_PROJECTS", str(tmp_path / "projects"))
     secrets.save_client(secrets.ClientCredentials("cid", {"us": "sec"}))
-    secrets.save_refresh_token("dev", "rt")
-    OrgRegistry().upsert(OrgProfile(
-        slug="dev", name="Dev", environment="test", dc="us", accounts_server=fake_zoho.ACCOUNTS,
-        api_domain=fake_zoho.DEV_API, scopes=list(BUILDER_WRITE_SCOPES)))  # fmt: skip
+    human.connect_org("dev", fake_zoho.DEV_API, fake_zoho.ACCOUNTS, BUILDER_WRITE_SCOPES)
     fake = FakeOrg()
     with respx.mock(assert_all_called=False) as router:
         router.post(f"{fake_zoho.ACCOUNTS}/oauth/v2/token").respond(
@@ -71,7 +69,7 @@ def env(tmp_path, monkeypatch):
 
         meta = org_metadata(open_read_client("dev")[1])
         store.save_plan(p, store.PlanDraft.model_validate(PLAN), units, meta)
-        store.approve(p, 1)
+        human.approve(p, 1)
         yield p, fake
 
 
@@ -103,7 +101,7 @@ def test_preview_orders_operations_and_lists_handoff(env):
 
 def test_apply_then_soft_rollback(env):
     p, fake = env
-    cs = ap.apply(p, yes, no)
+    cs = ap.apply(p, yes, no, human.unlock)
     assert cs.status == "applied", [o.error for o in cs.operations]
     assert fake.layout_field("Leads", "Lead_Temperature") == ("Lead Information", True)
     assert fake.layout_field("Deals", "Property") == ("Deal Information", True)
@@ -117,7 +115,7 @@ def test_apply_then_soft_rollback(env):
     ]
     assert len(AuditLog().entries(org="dev")) == 7
 
-    rb = ap.rollback(p)
+    rb = ap.rollback(p, human.unlock)
     assert rb.status == "rolled_back", [(o.op_id, o.status, o.error) for o in rb.operations]
     assert "Lead_Temperature" in fake.fields["Leads"]  # soft: field kept...
     assert fake.layout_field("Leads", "Lead_Temperature") is None  # ...but hidden
@@ -130,8 +128,8 @@ def test_apply_then_soft_rollback(env):
 
 def test_hard_rollback_deletes_after_typed_confirmation(env):
     p, fake = env
-    ap.apply(p, yes, no)
-    rb = ap.rollback(p, hard=True, confirm_hard=lambda prompt: "ALL DATA" in prompt)
+    ap.apply(p, yes, no, human.unlock)
+    rb = ap.rollback(p, human.unlock, hard=True, confirm_hard=lambda prompt: "ALL DATA" in prompt)
     assert rb.status == "rolled_back"
     assert "Lead_Temperature" not in fake.fields["Leads"]
     assert fake.workflows == {} and fake.actions == {}
@@ -139,8 +137,8 @@ def test_hard_rollback_deletes_after_typed_confirmation(env):
 
 def test_hard_without_confirmation_falls_back_to_soft(env):
     p, fake = env
-    ap.apply(p, yes, no)
-    ap.rollback(p, hard=True, confirm_hard=no)
+    ap.apply(p, yes, no, human.unlock)
+    ap.rollback(p, human.unlock, hard=True, confirm_hard=no)
     assert "Lead_Temperature" in fake.fields["Leads"]
     assert not any(w.startswith("DELETE") for w in fake.writes)
 
@@ -149,7 +147,7 @@ def test_failure_stops_and_offers_rollback(env):
     p, fake = env
     fake.fail_on = "POST /settings/automation/workflow_rules"
     offered = []
-    cs = ap.apply(p, yes, lambda c: offered.append(c) or True)
+    cs = ap.apply(p, yes, lambda c: offered.append(c) or True, human.unlock)
     assert offered and offered[0].operations[-1].status == "failed"
     statuses = [o.status for o in cs.operations]
     assert statuses[:6] == ["rolled_back"] * 6 and statuses[6] == "failed"
@@ -159,7 +157,7 @@ def test_failure_stops_and_offers_rollback(env):
 def test_failure_mid_way_marks_rest_not_run(env):
     p, fake = env
     fake.fail_on = "PATCH /settings/fields/f2"  # picklist add fails (op-03)
-    cs = ap.apply(p, yes, no)
+    cs = ap.apply(p, yes, no, human.unlock)
     assert cs.status == "partial"
     assert [o.status for o in cs.operations] == ["applied", "applied", "failed"] + ["not_run"] * 4
     assert "injected failure" in cs.operations[2].error
@@ -167,7 +165,7 @@ def test_failure_mid_way_marks_rest_not_run(env):
 
 def test_second_apply_is_a_no_op_for_done_items(env):
     p, fake = env
-    ap.apply(p, yes, no)
+    ap.apply(p, yes, no, human.unlock)
     cs = ap.preview(p)
     kinds = [o.kind for o in cs.operations]
     assert (
@@ -180,7 +178,7 @@ def test_second_apply_is_a_no_op_for_done_items(env):
 
 def test_typed_confirmation_required(env):
     p, fake = env
-    cs = ap.apply(p, no, no)
+    cs = ap.apply(p, no, no, human.unlock)
     assert cs.status == "preview" and fake.writes == []
 
 
@@ -188,17 +186,17 @@ def test_gates(env, monkeypatch):
     p, fake = env
     reg = OrgRegistry()
     org = reg.get("dev")
-    reg.upsert(org.model_copy(update={"scopes": ["ZohoCRM.settings.fields.CREATE"]}))
+    reg.upsert(org.model_copy(update={"write_scopes": ["ZohoCRM.settings.fields.CREATE"]}))
     with pytest.raises(ap.ApplyRefusedError, match="lacks write scopes"):
-        ap.apply(p, yes, no)
+        ap.apply(p, yes, no, human.unlock)
     reg.upsert(org.model_copy(update={"environment": "production"}))
     with pytest.raises(ap.ApplyRefusedError, match="production"):
-        ap.apply(p, yes, no)
+        ap.apply(p, yes, no, human.unlock)
     reg.upsert(org)
     path = p.plans_dir / "plan.v1.json"
     path.write_text(path.read_text("utf-8").replace("Lead temperature", "edited"), "utf-8")
-    with pytest.raises(ap.ApplyRefusedError, match="no approved plan"):
-        ap.apply(p, yes, no)
+    with pytest.raises(ap.ApplyRefusedError, match="changed after it was approved"):
+        ap.apply(p, yes, no, human.unlock)
     assert fake.writes == []
 
 
@@ -214,7 +212,7 @@ def _approve_with(p, extra_items):
     data = {**PLAN, "items": PLAN["items"] + extra_items}
     units = load_units(p.requirements_dir)
     store.save_plan(p, store.PlanDraft.model_validate(data), units, store_org_meta())
-    store.approve(p, store.versions(p)[-1])
+    human.approve(p, store.versions(p)[-1])
 
 
 def store_org_meta():
@@ -235,7 +233,7 @@ def test_function_attached_workflow_is_created_inactive(env):
         {"id": "fn-777", "type": "functions"}
     ]
     assert "INACTIVE" in op.summary and "experimental" in op.summary
-    ap.apply(p, yes, no)
+    ap.apply(p, yes, no, human.unlock)
     stored = next(w for w in fake.workflows.values() if w["name"] == "Post hot lead")
     assert stored["status"] == {"active": False}
     other = next(w for w in fake.workflows.values() if w["name"] == "Hot lead call task")
@@ -246,7 +244,7 @@ def test_function_must_exist_in_org_before_attaching(env):
     p, fake = env
     _approve_with(p, [FN_WORKFLOW])
     with pytest.raises(ap.ApplyRefusedError, match="push it first"):
-        ap.apply(p, yes, no)
+        ap.apply(p, yes, no, human.unlock)
     assert fake.writes == []
 
 
@@ -255,7 +253,7 @@ def test_inactive_flag_without_function(env):
     item = {**FN_WORKFLOW, "id": "P-010", "title": "Quiet rule", "active": False,
             "actions": [{"type": "task", "details": "t", "task": {"subject": "Check", "due_in_days": 0}}]}  # fmt: skip
     _approve_with(p, [item])
-    ap.apply(p, yes, no)
+    ap.apply(p, yes, no, human.unlock)
     assert next(w for w in fake.workflows.values() if w["name"] == "Quiet rule")["status"] == {
         "active": False
     }
@@ -265,5 +263,5 @@ def test_unknown_section_is_a_build_error(env):
     p, fake = env
     fake.layouts["Deals"][0]["sections"][0]["display_label"] = "Renamed In UI"
     with pytest.raises(ap.ApplyRefusedError, match="section 'Deal Information' not found"):
-        ap.apply(p, yes, no)
+        ap.apply(p, yes, no, human.unlock)
     assert fake.writes == []

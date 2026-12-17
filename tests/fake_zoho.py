@@ -241,7 +241,7 @@ def token_body(api_domain: str = DEV_API, refresh: bool = True) -> dict:
 def mount(router: respx.Router, api: str = DEV_API) -> None:
     """Register every CRM metadata route on a respx router."""
     base = f"{api}/crm/v8"
-    router.get(f"{base}/org").respond(200, json=ORG)
+    router.get(f"{base}/org", name="org").respond(200, json=ORG)
     router.get(f"{base}/settings/modules").respond(
         200, json=MODULES, headers={"X-API-CREDITS-REMAINING": "4990"}
     )
