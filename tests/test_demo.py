@@ -12,6 +12,7 @@ def test_demo_runs_offline_and_restores_environment(tmp_path, capsys, isolated):
     assert "validation catches a made-up field" in out and "Leads.Lead_Score" in out
     assert "applied 6 operations" in out and "soft rollback" in out
     assert "Change request: plan v1" in out
+    assert "verified in the org" in out and "copilot drift" in out
     assert "calculate_commission" in out and "Writes to the live org: 0" in out
     assert "plan v3 refused: 4 high-severity" in out and "saved plan v3" in out
     project = tmp_path / "demo" / "projects" / "acme-realty" / "onboarding"

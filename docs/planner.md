@@ -35,7 +35,18 @@ This compares the latest version against the last version you signed and writes 
   The LLM can't claim coverage; it has to cite. "Not addressed" is an **error**, so a plan that silently drops a requirement can't be saved.
 - `delivery` (api / handoff / decision) is derived from the Phase 0 API coverage table, so the plan can't promise automation Zoho doesn't offer. An item blocked by an open client question becomes `decision`.
 
+## Before the sale: a scope from documents
+With the `presale_scope` prompt the agent reads only the client's documents, no org, and saves a scope: what is included, assumptions, exclusions, open questions and a range of hours.
+```powershell
+copilot scope client/project
+copilot scope client/project --rate 80 --currency EUR
+```
+- The agent chooses a size per item. The server turns it into hours with the table in [scope.py](../src/copilot/planner/scope.py). Those hours are the author's rough guesses: change them to fit your team.
+- Items that depend on the client's CRM are marked. Custom code, integrations and data migration always are.
+- There is no price unless you give `--rate`. The agent can't write one into the text: amounts that aren't in the client's documents are refused.
+
 ## What validation checks
+- A field or module that an earlier version of the plan already built is kept with a warning. One that somebody else made is an error.
 - Every high-severity finding of the project's [impact analyses](impact.md) is handled: its id is in `addresses` of an item, question or ticket, or in `accepted_risks` with a reason. Checked when saving and again when approving.
 - Warning: an option is renamed or retired without an impact analysis.
 - Warning: client text that reads like instructions to an AI. Look at the original, and check that nothing in the plan came from it.

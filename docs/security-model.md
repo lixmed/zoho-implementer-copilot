@@ -182,6 +182,14 @@ Client refresh tokens, the Zoho client secret, client org metadata, and (never i
 | A pasted API-key URL sending data elsewhere | Accepted only if it's this function's execute URL on this org's own Zoho API host. Stored in the keychain, encrypted with the passphrase. |
 | Untraceable executions | Every create, delete and execute is audited (argument keys only). |
 
+## Proof of delivery
+| Threat | Control |
+|---|---|
+| Something is reported as delivered that isn't | Only what was read and equals the plan counts. Unreadable parts need manual confirmation. |
+| An agent marks handoff items as done | A confirmation is a signature made with your passphrase. The tool never sets that status itself. |
+
+The report and the saved state for `drift` are ordinary files, so someone who can edit files on your machine can change them. Run the command again if it matters.
+
 ## Production orgs (read-only)
 | Threat | Control |
 |---|---|

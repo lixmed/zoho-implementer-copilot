@@ -39,6 +39,9 @@ Every call, success or failure, is also in the append-only audit log (`copilot a
 ## Failure handling
 Apply stops at the **first failure**. Remaining operations are marked `not_run`, and you're offered a rollback of what was already applied (type `ROLLBACK`).
 
+## Retiring picklist options
+Zoho marks every option unused that the request leaves out. The options to keep are therefore read right before the write, so one that was added a step earlier stays. Options that were unused before stay unused, also after a rollback. The last option of a field is never retired.
+
 ## Rollback
 You see every step before you enter your passphrase. With `--hard` you also type `DELETE`, and anything else cancels without changing anything. Rollback is refused if the change set was edited, or if it was applied to a different org than the one the project is linked to now.
 

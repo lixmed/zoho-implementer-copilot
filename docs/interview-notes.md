@@ -31,6 +31,12 @@ Because you couldn't check it. A model can miss a rule or invent one, and a diff
 **Q: How do you avoid false confidence?**
 It never says "safe". Anything that fails to load, or that has a format I don't know, makes the report incomplete. Matches in code are marked as heuristic. And every report lists what isn't checked at all.
 
+**Q: How good is it?**
+On 27 small fake orgs, every reference in Zoho's metadata was found. References in code depend on matching text: one built at run time was missed, and two reported ones were about another module. [docs/evals.md](evals.md) has the tables and the failures. I wrote both the engine and the cases, so a real org is the test that counts.
+
+**Q: How do you prove the work was delivered?**
+`copilot verify` reads the org again and compares it with the approved plan, requirement by requirement. What has no API stays open until I confirm it with my passphrase. Writing it paid off immediately: it found that my own Builder switched off a new option when the same plan retired another one.
+
 ## Phase 8: Packaging and demo
 
 **Q: How would I try your project without a Zoho account?**

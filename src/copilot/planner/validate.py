@@ -175,7 +175,10 @@ def validate(
     units: list[Unit],
     org: OrgMetadata,
     reports: Iterable[ImpactReport] = (),
+    planned_before: frozenset[tuple[str, str]] = frozenset(),
 ) -> tuple[list[Issue], dict[str, Delivery], list[CoverageEntry]]:
+    """`planned_before`: (item id, api name) of fields and modules in earlier versions of this
+    project's plan. They may exist by now because the tool built them."""
     issues: list[Issue] = []
 
     def err(ref: str | None, msg: str) -> None:
@@ -256,7 +259,14 @@ def validate(
         if isinstance(i, FieldItem):
             if not module_ok(i.module):
                 err(i.id, f"module {i.module!r} does not exist in the org or this plan")
-            elif org.available and org.has_field(i.module, i.api_name):
+            elif not org.available or not org.has_field(i.module, i.api_name):
+                pass
+            elif (i.id, f"{i.module}.{i.api_name}") in planned_before:
+                warn(
+                    i.id,
+                    f"{i.module}.{i.api_name} is already in the org (planned in an earlier version)",
+                )
+            else:
                 err(i.id, f"{i.module}.{i.api_name} already exists in the org; reuse or rename")
             if i.data_type == "lookup" and not i.lookup_module:
                 err(i.id, "lookup field needs lookup_module")
@@ -268,7 +278,13 @@ def validate(
             check_refs(i.id, [f"{i.module}.{i.field_api_name}"])
         elif isinstance(i, ModuleItem):
             if org.available and org.has_module(i.api_name):
-                err(i.id, f"module {i.api_name!r} already exists")
+                if (i.id, i.api_name) in planned_before:
+                    warn(
+                        i.id,
+                        f"module {i.api_name!r} is already in the org (planned in an earlier version)",
+                    )
+                else:
+                    err(i.id, f"module {i.api_name!r} already exists")
             warn(i.id, "custom modules via API need Enterprise edition or higher (500 credits)")
         elif isinstance(i, LayoutItem):
             if not module_ok(i.module):

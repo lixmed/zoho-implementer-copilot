@@ -60,12 +60,23 @@ def load_plan(project: Project, version: int | None = None) -> Plan:
 
 
 def check_draft(project: Project, draft: PlanDraft, units: list[Unit], org: OrgMetadata):
-    return validate(draft, units, org, latest_reports(project))
+    return validate(draft, units, org, latest_reports(project), _planned_before(project))
+
+
+def _planned_before(project: Project) -> frozenset[tuple[str, str]]:
+    found = set()
+    for v in versions(project):
+        for i in load_plan(project, v).items:
+            if i.kind == "field":
+                found.add((i.id, f"{i.module}.{i.api_name}"))
+            elif i.kind == "module":
+                found.add((i.id, i.api_name))
+    return frozenset(found)
 
 
 def save_plan(project: Project, draft: PlanDraft, units: list[Unit], org: OrgMetadata) -> Plan:
     reports = latest_reports(project)
-    issues, delivery, coverage = validate(draft, units, org, reports)
+    issues, delivery, coverage = validate(draft, units, org, reports, _planned_before(project))
     if any(i.level == "error" for i in issues):
         raise PlanRejectedError(issues)
     existing = versions(project)

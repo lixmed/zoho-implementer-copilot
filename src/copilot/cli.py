@@ -735,6 +735,37 @@ def _utf8_output() -> None:
         sys.stdout.reconfigure(errors="replace")
 
 
+def cmd_check_org(args: argparse.Namespace) -> int:
+    from copilot.orgs.check import run
+    from copilot.orgs.session import open_read_client
+
+    org, reader = open_read_client(args.slug)
+    _utf8_output()
+    print(
+        f"Checking a {org.environment} org, read-only. No names or values from the org are shown.\n"
+    )
+    results = run(reader)
+    for r in results:
+        print(f"[{r.state}] {r.what}\n      {r.detail}")
+    print(f"\n{reader.calls_made} API calls")
+    return 0 if all(r.state in ("ok", "nothing to check") for r in results) else 3
+
+
+def cmd_scope(args: argparse.Namespace) -> int:
+    """From the saved scope and the documents only. No org is read."""
+    from copilot.planner import scope
+    from copilot.projects.requirements import load_units
+    from copilot.projects.workspace import open_project
+
+    if args.rate is not None and args.rate <= 0:
+        raise ValueError("--rate must be more than 0")
+    p = open_project(args.project)
+    s = scope.load(p)
+    _utf8_output()
+    print(scope.render_scope(s, load_units(p.requirements_dir), args.rate, args.currency))
+    return 0
+
+
 def cmd_verify(args: argparse.Namespace) -> int:
     from copilot.orgs.session import open_read_client
     from copilot.projects.workspace import open_project
@@ -1234,6 +1265,14 @@ def build_parser() -> argparse.ArgumentParser:
     im.add_argument("--sources", nargs="+", help="requirement unit ids that ask for the change")
     im.set_defaults(func=cmd_impact)
 
+    co = sub.add_parser("check-org", help="does this org answer as Zoho's docs say? (read-only)")
+    co.add_argument("slug")
+    co.set_defaults(func=cmd_check_org)
+    sc = sub.add_parser("scope", help="pre-sale scope from the client's documents, without an org")
+    sc.add_argument("project")
+    sc.add_argument("--rate", type=float, help="your hourly rate; without it no price is shown")
+    sc.add_argument("--currency", default="")
+    sc.set_defaults(func=cmd_scope)
     ve = sub.add_parser("verify", help="compare the org with the approved plan, per requirement")
     ve.add_argument("project")
     ve.add_argument("--live", action="store_true", help="check the production org instead")

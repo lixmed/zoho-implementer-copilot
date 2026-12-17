@@ -38,6 +38,8 @@ from copilot.planner.render import render_change_request, render_signoff
 from copilot.planner.uat import render_uat_script
 from copilot.projects.requirements import load_units
 from copilot.projects.workspace import create_project, link_orgs
+from copilot.verify import service as delivery
+from copilot.verify.drift import drift
 from copilot.zoho.write import BUILDER_WRITE_SCOPES, FUNCTION_WRITE_SCOPES
 
 KICKOFF = """# Leads
@@ -296,6 +298,11 @@ def _run(out: Path) -> int:
     print(
         f"     workflow rules active  -> {[w['name'] for w in fake.workflows.values() if w['status']['active']]}"
     )
+    profile, _ = open_read_client("acme-demo", http=http)
+    report, _ = delivery.verify(p, profile, reader)
+    print("[ok] copilot verify: each requirement compared with the org")
+    for r in report.requirements:
+        print(f"     {delivery.LABEL[r.status]:27} {r.text[:60]}")
     ap.rollback(p, lambda _what: True, lambda: human, http=http)
     print(
         "[ok] soft rollback: field hidden (data kept), layout restored, rule deactivated, nothing deleted"
@@ -304,6 +311,11 @@ def _run(out: Path) -> int:
     print(
         f"     workflow rules active  -> {[w['name'] for w in fake.workflows.values() if w['status']['active']]}"
     )
+
+    changed = drift(p, profile, reader).changes
+    print("[ok] copilot drift: what changed since it was verified (here: the rollback)")
+    for c in changed:
+        print(f"     {c.label} {c.change}" + (f", requirement(s) {', '.join(c.requirements)}" if c.requirements else ""))  # fmt: skip
 
     _say("8. The client changes their mind: a change request")
     _email(p.requirements_dir / "cr-viewings.eml", "Change request",

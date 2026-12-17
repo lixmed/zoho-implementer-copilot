@@ -74,6 +74,9 @@ copilot plan approve client/project          # *
 copilot changes preview client/project
 copilot apply client/project                 # *
 copilot rollback client/project              # *
+copilot verify client/project                # is it in the org as approved? read-only
+copilot drift client/project                 # what changed since then? read-only
+copilot check-org my-org                     # does this org answer as Zoho's docs say? read-only
 copilot deluge loop client/project my_function  # *
 copilot audit
 ```

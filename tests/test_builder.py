@@ -319,3 +319,29 @@ def test_the_last_option_is_never_retired(env):
     cs = human.apply(project)
     assert cs.status == "partial" and "without any option" in cs.operations[0].error
     assert _unused(fake) == set()
+
+
+def _resave(project, plan) -> dict:
+    from copilot.orgs.session import open_read_client
+    from copilot.planner import service
+
+    return service.save(project, plan, lambda: open_read_client("dev")[1])
+
+
+def test_the_next_plan_version_can_keep_what_was_already_built(env):
+    project, _ = env
+    assert human.apply(project).status == "applied"
+    result = _resave(project, PLAN)
+    assert result["saved"], result["errors"]
+    human.approve(project, 2)
+    assert {s.item_id for s in ap.preview(project).skipped} >= {"P-001", "P-002", "P-003"}
+
+
+def test_a_field_somebody_else_made_is_still_an_error(env):
+    project, fake = env
+    fake.fields["Leads"]["Region"] = {"id": "x", "api_name": "Region", "field_label": "Region", "data_type": "text"}  # fmt: skip
+    new = {**PLAN["items"][0], "id": "P-050", "api_name": "Region", "field_label": "Region"}
+    assert not _resave(project, {**PLAN, "items": [*PLAN["items"], new]})["saved"]
+    assert human.apply(project).status == "applied"
+    reused_id = {**PLAN["items"][0], "api_name": "Region", "field_label": "Region"}
+    assert not _resave(project, {**PLAN, "items": [reused_id, *PLAN["items"][1:]]})["saved"]
