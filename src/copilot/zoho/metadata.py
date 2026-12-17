@@ -151,16 +151,23 @@ def get_related_lists(c: ZohoReadClient, module: str) -> list[dict]:
 
 
 def list_workflow_rules(c: ZohoReadClient) -> list[dict]:
-    body = c.get("/settings/automation/workflow_rules", {"per_page": 200})
-    return [pick(w, WORKFLOW_KEYS) for w in body.get("workflow_rules", [])]
+    return [pick(w, WORKFLOW_KEYS) for w in all_workflow_rules(c)]
+
+
+def all_workflow_rules(c: ZohoReadClient, use_cache: bool = True) -> list[dict]:
+    return c.get_all("/settings/automation/workflow_rules", "workflow_rules", use_cache=use_cache)
+
+
+def all_functions(c: ZohoReadClient, use_cache: bool = True) -> list[dict]:
+    return c.get_all("/settings/functions", "functions", use_cache=use_cache)
 
 
 def list_blueprints(c: ZohoReadClient) -> list[dict]:
-    return [pick(b, BLUEPRINT_KEYS) for b in c.get("/settings/blueprints").get("blueprints", [])]
+    return [pick(b, BLUEPRINT_KEYS) for b in c.get_all("/settings/blueprints", "blueprints")]
 
 
 def list_functions(c: ZohoReadClient) -> list[dict]:
-    return [pick(f, FUNCTION_KEYS) for f in c.get("/settings/functions").get("functions", [])]
+    return [pick(f, FUNCTION_KEYS) for f in all_functions(c)]
 
 
 def list_roles(c: ZohoReadClient) -> list[dict]:
@@ -178,5 +185,4 @@ def list_profiles(c: ZohoReadClient) -> list[dict]:
 
 
 def list_users_masked(c: ZohoReadClient) -> list[dict]:
-    body = c.get("/users", {"type": "AllUsers", "per_page": 200})
-    return mask_users(body.get("users", []))
+    return mask_users(c.get_all("/users", "users", {"type": "AllUsers"}))

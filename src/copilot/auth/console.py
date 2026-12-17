@@ -118,6 +118,12 @@ def _ask(prompt: str, hidden: bool) -> str:
     return line.rstrip("\r\n")
 
 
+def show(text: str) -> None:
+    """Print where the human sees it, even if stdout is redirected."""
+    with _console() as (_, writer, _echo):
+        writer.write(_UNSAFE.sub("?", text) + "\n")
+
+
 def read_line(prompt: str) -> str:
     return _ask(prompt, hidden=False).strip()
 

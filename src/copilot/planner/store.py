@@ -21,7 +21,7 @@ from copilot.auth import keys
 from copilot.auth.keys import UnlockedKey
 from copilot.planner.schema import Plan, PlanDraft
 from copilot.planner.validate import OrgMetadata, validate
-from copilot.projects.requirements import Unit, read_units, requirements_hash
+from copilot.projects.requirements import Unit, load_units, requirements_hash
 from copilot.projects.workspace import Project
 
 
@@ -72,6 +72,7 @@ def save_plan(project: Project, draft: PlanDraft, units: list[Unit], org: OrgMet
         version=(existing[-1] + 1) if existing else 1,
         based_on_version=existing[-1] if existing else None,
         org=project.info.org,
+        requirements_sha256=requirements_hash(units),
         delivery=delivery,
         coverage=coverage,
         issues=issues,
@@ -164,7 +165,7 @@ def _check(
         return (f"plan v{v} was approved for org {plan.org!r}, but the project is now linked to "
                 f"{project.info.org!r}. Save a new plan version for that org")  # fmt: skip
     if check_requirements:
-        current = requirements_hash(read_units(project.requirements_dir))
+        current = requirements_hash(load_units(project.requirements_dir))
         if current != a.requirements_sha256:
             return (f"the client's requirements changed after plan v{v} was approved. Update the "
                     f"plan if needed. {_how_to_approve(project, v)}")  # fmt: skip
@@ -224,7 +225,7 @@ def _rendered(project: Project, version: int) -> tuple[str, Plan, str, list[Unit
     from copilot.planner.render import render_plan_md  # local import avoids a cycle
 
     data = _plan_path(project, version).read_bytes()
-    plan, units = Plan.model_validate_json(data), read_units(project.requirements_dir)
+    plan, units = Plan.model_validate_json(data), load_units(project.requirements_dir)
     return render_plan_md(plan, units, _sha(data)), plan, _sha(data), units
 
 
@@ -236,10 +237,10 @@ def prepare_approval(project: Project, version: int, note: str | None = None) ->
     blocking = [i for i in plan.issues if i.level == "error"]
     if blocking:
         raise PlanRejectedError(blocking)
-    if {c.unit_id for c in plan.coverage} != {u.id for u in units}:
+    if plan.requirements_sha256 != requirements_hash(units):
         raise NotApprovedError(
-            f"the requirements changed since plan v{version} was saved, so it does not cover "
-            "exactly what the client asked for. Save a new plan version first"
+            f"the requirements changed since plan v{version} was saved, so it may not "
+            "match what the client asks for now. Save a new plan version first"
         )
     md = project.plans_dir / f"plan.v{version}.md"
     if not md.exists() or md.read_text(encoding="utf-8") != expected_md:

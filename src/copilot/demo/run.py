@@ -33,7 +33,7 @@ from copilot.orgs.write_access import save_write_token
 from copilot.planner import service, store
 from copilot.planner.render import render_change_request, render_signoff
 from copilot.planner.uat import render_uat_script
-from copilot.projects.requirements import ingest_dir, load_units
+from copilot.projects.requirements import load_units
 from copilot.projects.workspace import create_project
 from copilot.zoho.write import BUILDER_WRITE_SCOPES, FUNCTION_WRITE_SCOPES
 
@@ -227,7 +227,7 @@ def _run(out: Path) -> int:
     _email(p.requirements_dir / "kickoff-email.eml", "Follow-up",
            "Hi team,\nPlease keep the website lead form as it is.\n"
            "Call me on +1 555 010 9999 if anything is unclear.\n--\nSara, Acme Ops\n")  # fmt: skip
-    units = ingest_dir(p.requirements_dir)
+    units = load_units(p.requirements_dir)
     for u in units:
         print(f"  {u.id:18} {u.text}")
     print(
@@ -292,7 +292,7 @@ def _run(out: Path) -> int:
     print(
         f"     workflow rules active  -> {[w['name'] for w in fake.workflows.values() if w['status']['active']]}"
     )
-    ap.rollback(p, lambda: human, http=http)
+    ap.rollback(p, lambda _what: True, lambda: human, http=http)
     print(
         "[ok] soft rollback: field hidden (data kept), layout restored, rule deactivated, nothing deleted"
     )

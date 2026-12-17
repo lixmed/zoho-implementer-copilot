@@ -44,7 +44,8 @@ def call(tool, /, **args):
     if r.structured_content is not None:
         sc = r.structured_content
         return sc["result"] if set(sc) == {"result"} else sc
-    return json.loads(r.content[0].text)
+    out = json.loads(r.content[0].text)
+    return out["data"] if "untrusted" in out else out
 
 
 def unit_id(units, starts_with):

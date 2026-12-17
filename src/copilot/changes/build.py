@@ -78,6 +78,8 @@ class ChangeSet(BaseModel):
     skipped: list[Skipped] = Field(default_factory=list)
     handoff: list[Skipped] = Field(default_factory=list)
     errors: list[str] = Field(default_factory=list)
+    zoho_org_id: str | None = None
+    signature: str | None = None  # by the human's key, from the moment something was applied
 
     @property
     def credits(self) -> int:

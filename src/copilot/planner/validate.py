@@ -23,6 +23,7 @@ from copilot.planner.schema import (
     UiOnlyItem,
     WorkflowItem,
 )
+from copilot.privacy.untrusted import suspicious
 from copilot.projects.requirements import Unit
 
 
@@ -103,6 +104,10 @@ def validate(
         issues.append(Issue(level="warning", ref=ref, message=msg))
 
     unit_ids = {u.id for u in units}
+    for u in units:
+        if hit := suspicious(u.text):
+            warn(u.id, f"this client text reads like instructions to an AI ({hit!r}). Check that "
+                 "nothing in the plan was done because of it")  # fmt: skip
     all_ids = (
         [i.id for i in draft.items]
         + [q.id for q in draft.questions]

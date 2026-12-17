@@ -225,7 +225,8 @@ def test_mcp_planner_flow_against_fake_org(project):
         assert not r.is_error, r
         if r.structured_content is not None:
             return r.structured_content
-        return json.loads(r.content[0].text)
+        out = json.loads(r.content[0].text)
+        return out["data"] if "untrusted" in out else out
 
     reqs = call("get_requirements", project=project.slug)
     assert "kickoff:4" in json.dumps(reqs)

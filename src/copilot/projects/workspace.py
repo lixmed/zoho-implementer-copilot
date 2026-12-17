@@ -3,10 +3,9 @@
 <root>/<client>/<project>/
     project.json          client, project, linked org slug
     requirements/         raw files from the client (.md .txt .eml .docx .pdf)
-    requirements/.units.json   extracted, addressable requirement units (generated)
     plans/plan.vN.json    machine-readable plan versions
     plans/plan.vN.md      human-readable rendering
-    plans/approvals.json  who approved which version, with a content hash
+    plans/approvals.json  who approved which version, signed
     exports/              sign-off doc, UAT script, change requests
 """
 

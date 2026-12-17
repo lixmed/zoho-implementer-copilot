@@ -40,5 +40,6 @@ def apply(project):
 def at_console(monkeypatch, line="", secret=PASSPHRASE) -> None:
     """Somebody sits at the console, types `line` at questions and `secret` at hidden ones."""
     monkeypatch.setattr(console, "require", lambda: None)
+    monkeypatch.setattr(console, "show", lambda text: None)
     monkeypatch.setattr(console, "read_line", lambda prompt: line)
     monkeypatch.setattr(console, "read_secret", lambda prompt: secret)

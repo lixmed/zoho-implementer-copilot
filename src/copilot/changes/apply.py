@@ -6,6 +6,8 @@ Gates before anything is sent (same spirit as `deluge push`):
 On the first failure: stop, save state, offer rollback of what was applied.
 Rollback is SOFT by default (hide/deactivate, never delete). --hard deletes created fields
 and workflows after a separate typed confirmation, because deleting a field deletes its data.
+A rollback does what changeset.json says, so that file is signed while the key is unlocked, after
+every operation. An edited file is refused. Nothing happens before the human saw the list.
 """
 
 from __future__ import annotations
@@ -18,6 +20,8 @@ from typing import Any
 import httpx
 
 from copilot.audit.log import AuditLog
+from copilot.auth import keys
+from copilot.auth.keys import UnlockedKey
 from copilot.changes.build import ChangeSet, Operation, build_changeset, render_preview
 from copilot.changes.live import LiveOrg
 from copilot.orgs.registry import OrgRegistry
@@ -25,6 +29,7 @@ from copilot.orgs.session import open_read_client
 from copilot.orgs.write_access import Unlock, open_write_client
 from copilot.planner.store import ApprovedPlan, NotApprovedError, require_approved_plan
 from copilot.projects.workspace import Project
+from copilot.zoho.client import ZohoAPIError
 from copilot.zoho.write import ZohoWriteClient, ZohoWriteResult
 
 WRITABLE_ENVS = ("developer", "sandbox", "test")
@@ -43,7 +48,15 @@ def changesets_dir(project: Project) -> Path:
     return p
 
 
-def save(project: Project, cs: ChangeSet, **extra: Any) -> Path:
+def _signed_bytes(data: dict) -> bytes:
+    content = {k: v for k, v in data.items() if k != "signature"}
+    return json.dumps({"purpose": "zoho-implementer-copilot/change-set/v1", "content": content},
+                      sort_keys=True).encode("utf-8")  # fmt: skip
+
+
+def save(project: Project, cs: ChangeSet, key: UnlockedKey | None = None, **extra: Any) -> Path:
+    if key:
+        cs.signature = key.sign(_signed_bytes(cs.model_dump(mode="json")))
     folder = changesets_dir(project) / cs.id
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "changeset.json").write_text(cs.model_dump_json(indent=2), encoding="utf-8")
@@ -53,6 +66,28 @@ def save(project: Project, cs: ChangeSet, **extra: Any) -> Path:
             json.dumps(data, indent=2, default=str), encoding="utf-8"
         )
     return folder
+
+
+def _load_for_rollback(project: Project, cs_id: str | None) -> tuple[ChangeSet, bytes | None]:
+    """The change set and the public key it was signed with. Refuses a file that was edited."""
+    cs = load(project, cs_id)
+    if not any(o.status == "applied" for o in cs.operations) and not cs.signature:
+        return cs, None  # never applied, so there is nothing to undo
+    raw = json.loads((changesets_dir(project) / cs.id / "changeset.json").read_text("utf-8"))
+    public = keys.public_key()
+    if not cs.signature:
+        raise ApplyRefusedError(
+            f"change set {cs.id} has no signature (it was applied by an older version), so it "
+            "cannot be trusted to say what to undo. Undo it by hand, using its changes.md"
+        )
+    if public is None or not keys.verify(public, _signed_bytes(raw), cs.signature):
+        raise ApplyRefusedError(
+            f"changeset.json of {cs.id} changed since it was written, so it cannot be trusted to "
+            "say what to undo. Nothing was changed"
+        )
+    if cs.project != project.slug:
+        raise ApplyRefusedError(f"change set {cs.id} belongs to project {cs.project!r}")
+    return cs, public
 
 
 def load(project: Project, cs_id: str | None = None) -> ChangeSet:
@@ -189,6 +224,7 @@ def apply(
             f"org {org.slug} lacks write scopes {missing}. Reconnect with --allow-writes "
             f"(copilot connect --name '{org.name}' --slug {org.slug} --env {org.environment} --allow-writes)"
         )
+    cs.zoho_org_id = org.zoho_org_id
     touched = sorted({o.module for o in cs.operations})
     before = live.snapshot(touched)
     save(project, cs, before=before)
@@ -219,14 +255,20 @@ def apply(
         else:
             op.status, failed = "failed", True
             op.error = f"{res.get('code')}: {res.get('message')}"
+        cs.status = "partial"
+        save(project, cs, key)  # after every step: a crash must not lose what was applied
     cs.status = "partial" if failed else "applied"
-    reader.clear_cache()
-    live.refresh(touched)
-    after = live.snapshot(touched)
-    save(project, cs, before=before, after=after, diff=summarize_diff(before, after))
+    save(project, cs, key)
+    try:
+        reader.clear_cache()
+        live.refresh(touched)
+        after = live.snapshot(touched)
+        save(project, cs, key, after=after, diff=summarize_diff(before, after))
+    except ZohoAPIError as exc:  # the writes are done and recorded; only the comparison is missing
+        save(project, cs, key, diff={"error": f"could not read the org afterwards: {exc}"})
     if failed and any(o.status == "applied" for o in cs.operations) and offer_rollback(cs):
-        rollback(project, lambda: key, cs.id, hard=False, http=http, audit=audit)
-        return load(project, cs.id)
+        # already shown and confirmed by offer_rollback
+        return rollback(project, lambda _text: True, lambda: key, cs.id, http=http, audit=audit)
     return cs
 
 
@@ -238,27 +280,68 @@ def _covered(scope: str, granted: list[str]) -> bool:
 # ---------------------------------------------------------------- rollback
 
 
+def describe_rollback(cs: ChangeSet, hard: bool) -> str:
+    """What a rollback will do, step by step, in the order it will happen."""
+    out = [
+        f"{'HARD' if hard else 'Soft'} rollback of {cs.id} in org '{cs.org}' ({cs.environment}):"
+    ]
+    for op in reversed([o for o in cs.operations if o.status == "applied"]):
+        k, req = op.kind, op.request
+        if k == "create_field":
+            name = f"{op.module}.{req['api_name']}"
+            what = (f"DELETE field {name} and ALL its data" if hard
+                    else f"hide field {name} from all layouts (the field and its data is kept)")  # fmt: skip
+        elif k == "create_workflow":
+            name = req["rule"]["name"]
+            what = (
+                f"DELETE workflow rule '{name}'" if hard else f"switch off workflow rule '{name}'"
+            )
+        elif k in ("create_field_update", "create_task"):
+            name = req["spec"]["name"]
+            what = f"DELETE workflow action '{name}'" if hard else f"leave unused action '{name}'"
+        elif k == "create_module":
+            what = f"module {op.module}: Zoho has no API to delete it, do it by hand"
+        else:
+            what = f"undo: {op.summary}"
+        out.append(f"  - {what}")
+    if hard:
+        out.append("This cannot be undone.")
+    return "\n".join(out)
+
+
 def rollback(
     project: Project,
+    confirm: Callable[[str], bool],
     unlock: Unlock,
     cs_id: str | None = None,
     hard: bool = False,
-    confirm_hard: Callable[[str], bool] | None = None,
     http: httpx.Client | None = None,
     audit: AuditLog | None = None,
 ) -> ChangeSet:
-    cs = load(project, cs_id)
+    """`confirm` is given the full list of what will happen. If it says no, nothing is changed:
+    a declined hard rollback does not turn into a soft one."""
+    cs, public_key = _load_for_rollback(project, cs_id)
     applied = [o for o in cs.operations if o.status == "applied"]
     if not applied:
         return cs
-    if hard and not (confirm_hard and confirm_hard(
-        f"HARD rollback of {cs.id} DELETES {sum(o.kind == 'create_field' for o in applied)} field(s) "
-        "and ALL DATA in them, plus created workflow rules and actions. This cannot be undone. Type DELETE: "
-    )):  # fmt: skip
-        hard = False
+    if project.info.org != cs.org:
+        raise ApplyRefusedError(
+            f"change set {cs.id} was applied to org {cs.org!r}, but the project is now linked to "
+            f"{project.info.org!r}. Nothing was changed"
+        )
     org, reader = _org_and_reader(project, http)
+    if (org.zoho_org_id, org.environment) != (cs.zoho_org_id, cs.environment):
+        raise ApplyRefusedError(
+            f"'{org.slug}' is not the same Zoho org it was when {cs.id} was applied. "
+            "Nothing was changed"
+        )
+    if not confirm(describe_rollback(cs, hard)):
+        raise ApplyRefusedError("rollback cancelled. Nothing was changed")
+    key = unlock()
+    if key.public_key != public_key:
+        raise ApplyRefusedError("the change set was not signed with your key. Nothing was changed")
     live = LiveOrg(reader)
-    w = open_write_client(org, unlock(), http, audit, project.slug, cs.plan_version)
+    w = open_write_client(org, key, http, audit, project.slug, cs.plan_version)
     for op in reversed(applied):
         try:
             res = _undo(w, live, op, hard)
@@ -272,9 +355,11 @@ def rollback(
         else:
             op.status = "rollback_failed"
             op.error = f"{res.get('code')}: {res.get('message')}"
-    ok = all(o.status in ("rolled_back",) for o in applied)
-    cs.status = "rolled_back" if ok else "rolled_back_partial"
-    save(project, cs)
+        cs.status = "rolled_back_partial"
+        save(project, cs, key)
+    if all(o.status == "rolled_back" for o in applied):
+        cs.status = "rolled_back"
+    save(project, cs, key)
     return cs
 
 

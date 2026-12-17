@@ -5,18 +5,19 @@ Gates, in order (any failure = nothing is sent):
   2. the project has an APPROVED plan (unchanged since approval) containing the function
   3. the org was connected with function write scopes (--allow-writes)
   4. local static checks pass against live metadata (no errors)
-  5. the human types the function name, then unlocks write access with the passphrase
+  5. the human sees the code (or the diff to what is in the org), types the function name, then unlocks write access with the passphrase
 The function is saved in Zoho but NOT attached to any workflow.
 """
 
 from __future__ import annotations
 
+import difflib
 from collections.abc import Callable
 
 import httpx
 
 from copilot.audit.log import AuditLog
-from copilot.deluge import handoff
+from copilot.deluge import handoff, orgcode
 from copilot.deluge.checks import check_deluge
 from copilot.orgs.registry import OrgRegistry
 from copilot.orgs.session import open_read_client
@@ -37,6 +38,20 @@ def _has_scope(scopes: list[str], needed: str) -> bool:
         or "ZohoCRM.settings.functions.ALL" in scopes
         or "ZohoCRM.settings.ALL" in scopes
     )
+
+
+def _what_changes(reader, existing: dict | None, code: str) -> str:
+    """The code the human is about to put in the org."""
+    if not existing:
+        return f"The full code:\n\n{code}"
+    current, why = orgcode.read_code(reader, str(existing["id"]))
+    if current is None:
+        return (f"The function already exists in the org, but its current code could not be read "
+                f"({why}), so this shows the full new code, not the difference:\n\n{code}")  # fmt: skip
+    diff = "".join(difflib.unified_diff(
+        orgcode.normalized(current).splitlines(True), orgcode.normalized(code).splitlines(True),
+        "now in the org", "after this push"))  # fmt: skip
+    return f"Changes to the code in the org:\n\n{diff or '(none, the code is already the same)'}"
 
 
 def push_function(
@@ -84,14 +99,11 @@ def push_function(
             "static checks failed: " + "; ".join(f"{i.ref}: {i.message}" for i in errors)
         )
 
-    existing = next(
-        (f for f in reader.get("/settings/functions", use_cache=False).get("functions", [])
-         if f.get("api_name") == name),
-        None,
-    )  # fmt: skip
+    existing = orgcode.find(reader, name)
     action = "UPDATE" if existing else "CREATE"
     if not confirm(
-        f"{action} function '{name}' in {org.name} ({org.environment}, {org.dc}) from plan v{version}. "
+        f"{action} function '{name}' in {org.name} ({org.environment}, {org.dc}) from plan v{version}.\n"
+        f"{_what_changes(reader, existing, code)}\n"
         f"It will NOT be attached to any workflow. Type the function name to confirm: "
     ):
         return {"pushed": False, "reason": "not confirmed"}

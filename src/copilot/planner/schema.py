@@ -280,6 +280,7 @@ class Plan(PlanDraft):
     org: str | None = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     based_on_version: int | None = None
+    requirements_sha256: str | None = None  # of the requirement units it was written for
     delivery: dict[str, Delivery] = Field(default_factory=dict)
     coverage: list[CoverageEntry] = Field(default_factory=list)
     issues: list[Issue] = Field(default_factory=list)

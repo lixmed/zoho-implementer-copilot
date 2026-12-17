@@ -63,6 +63,10 @@ def env(tmp_path, monkeypatch):
         yield p, rt
 
 
+def yes(_preview):
+    return True
+
+
 def save(p, name, code, tests):
     handoff.save_function(p, name, code, [handoff.TestCase(**t) for t in tests])
 
@@ -81,7 +85,7 @@ def test_standalone_pass(env):
         COUNT,
         [{"name": "counts", "input": {}, "expected": {"status": "ok", "count": 2}}],
     )
-    run = tl.run_tests(p, "count_hot", human.unlock)
+    run = tl.run_tests(p, "count_hot", yes, human.unlock)
     assert run.all_passed and run.passed == 1
     assert rt.calls[0]["auth"] == "oauth" and rt.calls[0]["has_header"]
 
@@ -90,7 +94,7 @@ def test_record_core_pass_and_cleanup(env):
     p, rt = env
     rt.define("mark_referral_core", set_referral)
     save(p, "mark_referral_core", CORE, [RECORD_TEST])
-    run = tl.run_tests(p, "mark_referral_core", human.unlock)
+    run = tl.run_tests(p, "mark_referral_core", yes, human.unlock)
     assert run.all_passed, run.cases
     assert rt.calls[0]["args"]["record_id"].isdigit()  # "$record_id" was substituted
     assert run.cases[0].record_after == {"Lead_Source": "Referral"}  # only the compared field
@@ -103,7 +107,7 @@ def test_record_core_fail_still_cleans_up(env):
     p, rt = env
     rt.define("mark_referral_core", lambda a, r: {"status": "ok"})  # forgot to update the record
     save(p, "mark_referral_core", CORE, [RECORD_TEST])
-    run = tl.run_tests(p, "mark_referral_core", human.unlock)
+    run = tl.run_tests(p, "mark_referral_core", yes, human.unlock)
     assert not run.all_passed
     assert run.cases[0].problems == ["record.Lead_Source = None, expected 'Referral'"]
     assert rt.records["Leads"] == {}
@@ -113,7 +117,7 @@ def test_wrong_result_value_reported(env):
     p, rt = env
     rt.define("count_hot", lambda a, r: {"status": "error", "error": "no leads"})
     save(p, "count_hot", COUNT, [{"name": "counts", "input": {}, "expected": {"status": "ok"}}])
-    run = tl.run_tests(p, "count_hot", human.unlock)
+    run = tl.run_tests(p, "count_hot", yes, human.unlock)
     assert run.cases[0].problems == ["result['status'] = 'error', expected 'ok'"]
 
 
@@ -121,7 +125,7 @@ def test_not_rest_enabled_gives_setup_hint(env):
     p, rt = env
     rt.define("count_hot", lambda a, r: {"status": "ok"}, rest=False)
     save(p, "count_hot", COUNT, [{"name": "counts", "input": {}, "expected": {"status": "ok"}}])
-    run = tl.run_tests(p, "count_hot", human.unlock)
+    run = tl.run_tests(p, "count_hot", yes, human.unlock)
     assert "turn on REST API" in run.setup_problem and "set-url" in run.setup_problem
 
 
@@ -140,7 +144,7 @@ def test_api_key_url_fallback_and_validation(env):
     tl.save_api_key_url(org, "count_hot", good, human.unlock())
     rt.define("count_hot", lambda a, r: {"status": "ok"})
     save(p, "count_hot", COUNT, [{"name": "counts", "input": {}, "expected": {"status": "ok"}}])
-    run = tl.run_tests(p, "count_hot", human.unlock)
+    run = tl.run_tests(p, "count_hot", yes, human.unlock)
     assert run.all_passed and run.auth == "api_key_url"
     assert rt.calls[0] == {"name": "count_hot", "args": {}, "auth": "apikey", "has_header": False}
 
@@ -148,18 +152,19 @@ def test_api_key_url_fallback_and_validation(env):
 def test_setup_problems(env):
     p, rt = env
     save(p, "count_hot", COUNT, [{"name": "counts", "input": {}, "expected": {"status": "ok"}}])
-    assert "not in the org yet" in tl.run_tests(p, "count_hot", human.unlock).setup_problem
+    assert "not in the org yet" in tl.run_tests(p, "count_hot", yes, human.unlock).setup_problem
     reg = OrgRegistry()
     org = reg.get("dev")
     reg.upsert(org.model_copy(update={"write_scopes": scopes()}))
     rt.define("mark_referral_core", set_referral)
     save(p, "mark_referral_core", CORE, [RECORD_TEST])
     assert (
-        "--allow-test-records" in tl.run_tests(p, "mark_referral_core", human.unlock).setup_problem
+        "--allow-test-records"
+        in tl.run_tests(p, "mark_referral_core", yes, human.unlock).setup_problem
     )
     reg.upsert(org.model_copy(update={"environment": "production"}))
     with pytest.raises(tl.TestLoopRefusedError):
-        tl.run_tests(p, "count_hot", human.unlock)
+        tl.run_tests(p, "count_hot", yes, human.unlock)
     assert rt.records.get("Leads", {}) == {}
 
 
@@ -177,13 +182,13 @@ def test_history_and_first_placement_metric(env):
     p, rt = env
     rt.define("mark_referral_core", lambda a, r: {"status": "ok"})
     save(p, "mark_referral_core", CORE, [RECORD_TEST])
-    tl.run_tests(p, "mark_referral_core", human.unlock)  # fails
+    tl.run_tests(p, "mark_referral_core", yes, human.unlock)  # fails
     rt.define("mark_referral_core", set_referral)
     save(p, "mark_referral_core", CORE.replace('info "x"', 'info "fixed"'), [RECORD_TEST])
-    tl.run_tests(p, "mark_referral_core", human.unlock)  # passes
+    tl.run_tests(p, "mark_referral_core", yes, human.unlock)  # passes
     rt.define("count_hot", lambda a, r: {"status": "ok"})
     save(p, "count_hot", COUNT, [{"name": "c", "input": {}, "expected": {"status": "ok"}}])
-    tl.run_tests(p, "count_hot", human.unlock)
+    tl.run_tests(p, "count_hot", yes, human.unlock)
     m = tl.function_metrics(p)
     assert m["functions"]["mark_referral_core"] == {
         "runs": 2,
@@ -215,7 +220,7 @@ def test_fix_loop_waits_for_fix_confirms_push_and_reruns(env):
             threading.Thread(target=agent_fixes_later, daemon=True).start()
 
     final = tl.fix_loop(p, "mark_referral_core", confirm_push=lambda d: diffs.append(d) or True,
-                        push=push, report=report, unlock=human.unlock, wait_seconds=10, poll=0.05)  # fmt: skip
+                        push=push, report=report, confirm_run=yes, unlock=human.unlock, wait_seconds=10, poll=0.05)  # fmt: skip
     assert final.all_passed
     assert [r.all_passed for r in reports] == [False, True]
     assert '+\tinfo "fixed";' in diffs[0]
@@ -232,6 +237,6 @@ def test_fix_loop_declined_push_stops(env):
             0.1, lambda: save(p, "mark_referral_core", CORE + "\n", [RECORD_TEST])
         ).start()
 
-    final = tl.fix_loop(p, "mark_referral_core", confirm_push=lambda d: False, push=lambda _code: pushed.append(1) or {"pushed": True}, unlock=human.unlock,
+    final = tl.fix_loop(p, "mark_referral_core", confirm_push=lambda d: False, push=lambda _code: pushed.append(1) or {"pushed": True}, confirm_run=yes, unlock=human.unlock,
                         report=report, wait_seconds=10, poll=0.05)  # fmt: skip
     assert not final.all_passed and pushed == []

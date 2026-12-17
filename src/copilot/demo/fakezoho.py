@@ -50,6 +50,7 @@ class FakeOrg:
         self.actions: dict[str, dict] = {}
         self.profiles = [{"id": "pr1", "name": "Administrator"}]
         self.org_functions: dict[str, str] = {}  # api_name -> id (functions already in the org)
+        self.function_code: dict[str, str] = {}  # api_name -> Deluge source
         self.fail_on: str | None = None  # e.g. "POST workflow_rules" to inject a failure
         self.writes: list[str] = []
 
@@ -70,13 +71,33 @@ class FakeOrg:
             for s in lay["sections"]:
                 s["fields"] = [f for f in s["fields"] if f["id"] != fid]
 
+    @staticmethod
+    def page(request: httpx.Request, key: str, rows: list[dict]) -> httpx.Response:
+        """One page, like Zoho v8: at most 200 rows, `page` only reaches the first 2,000, and a
+        `page_token` is needed after that."""
+        q = request.url.params
+        size = min(int(q.get("per_page", 200)), 200)
+        token = q.get("page_token")
+        start = int(token.removeprefix("after-")) if token else (int(q.get("page", 1)) - 1) * size
+        if not token and start >= 2000:
+            return httpx.Response(400, json={"code": "DISCRETE_PAGINATION_LIMIT_EXCEEDED",
+                                             "message": "use page_token"})  # fmt: skip
+        part, end = copy.deepcopy(rows[start : start + size]), start + size
+        if not part:
+            return httpx.Response(204)
+        more = end < len(rows)
+        info = {"per_page": size, "count": len(part), "page": start // size + 1, "more_records": more,
+                "next_page_token": f"after-{end}" if more else None}  # fmt: skip
+        return httpx.Response(200, json={key: part, "info": info})
+
     # ------------------------------------------------------------ handlers
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path.split("/crm/v8", 1)[1]
         method = request.method
         module = request.url.params.get("module")
-        body = json.loads(request.content) if request.content else {}
+        is_json = "json" in request.headers.get("content-type", "")
+        body = json.loads(request.content) if request.content and is_json else {}
         if method != "GET":
             key = f"{method} {path}"
             self.writes.append(key)
@@ -101,9 +122,7 @@ class FakeOrg:
                 200, json={"layouts": copy.deepcopy(self.layouts.get(module, []))}
             )
         if method == "GET" and path == "/settings/automation/workflow_rules":
-            return httpx.Response(
-                200, json={"workflow_rules": copy.deepcopy(list(self.workflows.values()))}
-            )
+            return self.page(request, "workflow_rules", list(self.workflows.values()))
         if method == "GET" and path == "/settings/profiles":
             return httpx.Response(200, json={"profiles": self.profiles})
         if method == "GET" and path == "/settings/functions":
@@ -111,7 +130,13 @@ class FakeOrg:
                 {"api_name": n, "id": i, "category": "automation"}
                 for n, i in self.org_functions.items()
             ]
-            return httpx.Response(200, json={"functions": fns})
+            return self.page(request, "functions", fns)
+        if m := re.fullmatch(r"/settings/functions/([\w-]+)/code", path):
+            by_id = {i: n for n, i in self.org_functions.items()}
+            code = self.function_code.get(by_id.get(m.group(1), m.group(1)))
+            if code is None:
+                return httpx.Response(400, json={"code": "INVALID_DATA", "message": "invalid id"})
+            return httpx.Response(200, text=code)
 
         if method == "POST" and path == "/settings/modules":
             mod = body["modules"][0]

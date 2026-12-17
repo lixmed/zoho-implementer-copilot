@@ -16,7 +16,7 @@ from copilot.auth.dc import DATA_CENTRES, dc_for_accounts_server, get_dc
 from copilot.orgs.registry import OrgProfile, OrgRegistry, environment_from_api_domain, slugify
 from copilot.orgs.session import open_read_client
 from copilot.zoho import metadata
-from copilot.zoho.client import ZohoReadClient
+from copilot.zoho.client import ZohoAPIError, ZohoReadClient
 
 
 def cmd_client_set(args: argparse.Namespace) -> int:
@@ -66,6 +66,27 @@ def _require_human() -> None:
 
 def _typed(expected: str):
     return lambda prompt: console.read_line(prompt) == expected
+
+
+def _shown(text: str) -> bool:
+    """For steps where seeing it and then entering the passphrase is the confirmation."""
+    console.show(text)
+    return True
+
+
+def _confirm_test_run(name: str):
+    """Show what a test run will do. Calls that reach outside need a typed yes, once per list."""
+    accepted: set[tuple[str, ...]] = set()
+
+    def confirm(preview) -> bool:
+        if not preview.effects or preview.effects in accepted:
+            return _shown(preview.text)
+        if not _typed(name)(f"{preview.text}\nType {name} to run it anyway: "):
+            return False
+        accepted.add(preview.effects)
+        return True
+
+    return confirm
 
 
 def cmd_keys_init(args: argparse.Namespace) -> int:
@@ -442,14 +463,20 @@ def cmd_project_list(args: argparse.Namespace) -> int:
 
 
 def cmd_project_ingest(args: argparse.Namespace) -> int:
-    from copilot.projects.requirements import ingest_dir
+    from copilot.privacy.untrusted import suspicious
+    from copilot.projects.requirements import load_units
     from copilot.projects.workspace import open_project
 
-    units = ingest_dir(open_project(args.project).requirements_dir)
+    units = load_units(open_project(args.project).requirements_dir)
     for u in units:
         where = f" p{u.page}" if u.page else ""
         print(f"{u.id:28}{where} {u.text[:100]}")
     print(f"\n{len(units)} requirement units")
+    flagged = [(u.id, hit) for u in units if (hit := suspicious(u.text))]
+    if flagged:
+        print("\nLook at these: they read like instructions to an AI, not like requirements:")
+        for unit_id, hit in flagged:
+            print(f"  {unit_id}: {hit!r}")
     return 0
 
 
@@ -614,7 +641,12 @@ def cmd_changes_list(args: argparse.Namespace) -> int:
 
 
 def cmd_apply(args: argparse.Namespace) -> int:
-    from copilot.changes.apply import ApplyRefusedError, apply, changesets_dir
+    from copilot.changes.apply import (
+        ApplyRefusedError,
+        apply,
+        changesets_dir,
+        describe_rollback,
+    )
     from copilot.changes.build import render_preview
     from copilot.projects.workspace import open_project
 
@@ -623,10 +655,10 @@ def cmd_apply(args: argparse.Namespace) -> int:
 
     def offer_rollback(cs) -> bool:
         applied = sum(o.status == "applied" for o in cs.operations)
-        print(render_preview(cs))
         return _typed("ROLLBACK")(
-            f"Stopped at a failure after {applied} applied operation(s). "
-            "Type ROLLBACK to undo them (soft: hide/deactivate), or anything else to keep them: "
+            f"{render_preview(cs)}\nStopped at a failure after {applied} applied operation(s).\n"
+            f"{describe_rollback(cs, hard=False)}\n"
+            "Type ROLLBACK to undo them like this, or anything else to keep them: "
         )
 
     try:
@@ -653,14 +685,19 @@ def cmd_rollback(args: argparse.Namespace) -> int:
     from copilot.projects.workspace import open_project
 
     _require_human()
-    kind = "HARD rollback (deletes fields and their data)" if args.hard else "Soft rollback"
+
+    def confirm(what: str) -> bool:
+        if not args.hard:
+            return _shown(what)
+        return _typed("DELETE")(f"{what}\nType DELETE to go ahead, anything else to cancel: ")
+
     try:
         cs = rollback(
             open_project(args.project),
-            _Unlock(f"{kind} of {args.changeset or 'the latest change set'} of {args.project}."),
+            confirm,
+            _Unlock("Enter your passphrase to do the rollback listed above."),
             args.changeset,
             hard=args.hard,
-            confirm_hard=_typed("DELETE"),
         )
     except ApplyRefusedError as exc:
         print(f"refused: {exc}", file=sys.stderr)
@@ -686,9 +723,9 @@ def cmd_deluge_test(args: argparse.Namespace) -> int:
     from copilot.projects.workspace import open_project
 
     _require_human()
-    unlock = _Unlock(f"Running '{args.name}' in Zoho, with fake test records.")
+    unlock = _Unlock(f"Enter your passphrase to run '{args.name}' in Zoho.")
     try:
-        run = run_tests(open_project(args.project), args.name, unlock)
+        run = run_tests(open_project(args.project), args.name, _confirm_test_run(args.name), unlock)
     except TestLoopRefusedError as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
@@ -724,7 +761,17 @@ def cmd_deluge_loop(args: argparse.Namespace) -> int:
     print(f"Running tests for {args.name}. On failure, ask the agent to fix it (get_test_results + save_deluge); "
           f"this loop waits up to {args.wait} s for the saved fix. Ctrl+C to stop.")  # fmt: skip
     try:
-        run = fix_loop(p, args.name, confirm_push, push, _print_run, unlock, args.max, args.wait)
+        run = fix_loop(
+            p,
+            args.name,
+            confirm_push,
+            push,
+            _print_run,
+            _confirm_test_run(args.name),
+            unlock,
+            args.max,
+            args.wait,
+        )
     except (TestLoopRefusedError, PushRefusedError) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
@@ -1021,6 +1068,7 @@ def main(argv: list[str] | None = None) -> int:
         LookupError,
         ValueError,
         FileExistsError,
+        ZohoAPIError,
     ) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

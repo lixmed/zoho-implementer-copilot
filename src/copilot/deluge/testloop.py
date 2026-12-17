@@ -16,6 +16,7 @@ import json
 import re
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -27,7 +28,7 @@ from pydantic import BaseModel, Field
 from copilot.audit.log import AuditLog
 from copilot.auth.keys import UnlockedKey
 from copilot.auth.secrets import SERVICE
-from copilot.deluge import handoff
+from copilot.deluge import handoff, orgcode
 from copilot.orgs.registry import OrgProfile, OrgRegistry
 from copilot.orgs.session import open_read_client
 from copilot.orgs.write_access import Unlock, binding, open_write_client
@@ -51,6 +52,15 @@ class CaseResult(BaseModel):
     problems: list[str] = Field(default_factory=list)
     output: str | None = None
     record_after: dict | None = None
+
+
+@dataclass(frozen=True)
+class TestPreview:
+    """Shown to the human before anything runs. `effects` is empty only if the code that will run
+    was read and has no calls that reach outside."""
+
+    text: str
+    effects: tuple[str, ...]
 
 
 class TestRun(BaseModel):
@@ -174,9 +184,36 @@ def _context(project: Project, http):
     return org, reader
 
 
+def _preview(
+    reader: ZohoReadClient, fn: dict, saved: str, cases: list, org: OrgProfile
+) -> TestPreview:
+    name = fn["api_name"]
+    code, why = orgcode.read_code(reader, str(fn["id"]))
+    lines = [f"Run {name} {len(cases)} time(s) in org '{org.slug}' ({org.environment})."]
+    records = sorted({c.module for c in cases if c.record})
+    if records:
+        lines.append(f"Creates and then deletes one fake record per test in: {', '.join(records)}.")
+    if code is None:
+        effects = [f"the code in the org could not be read ({why}), so what it does is unknown"]
+        effects += [f"(in your saved file) {e}" for e in orgcode.side_effects(saved)]
+    else:
+        effects = orgcode.side_effects(code)
+        if orgcode.normalized(code) != orgcode.normalized(saved):
+            lines.append(
+                "The code in the org is different from your saved file. The org's version runs."
+            )
+    if effects:
+        lines.append("The function really runs, and this is NOT simulated or undone afterwards:")
+        lines += [f"  - {e}" for e in effects]
+    else:
+        lines.append("No calls that reach outside the function were found in its code.")
+    return TestPreview("\n".join(lines), tuple(effects))
+
+
 def run_tests(
     project: Project,
     name: str,
+    confirm: Callable[[TestPreview], bool],
     unlock: Unlock,
     http: httpx.Client | None = None,
     audit: AuditLog | None = None,
@@ -200,14 +237,7 @@ def run_tests(
         run.setup_problem = (f"org connected without test-record access for {missing}. Reconnect with "
                              f"--allow-test-records --test-modules {','.join(record_modules)}")  # fmt: skip
         return _finish(project, run)
-    fn = next(
-        (
-            f
-            for f in reader.get("/settings/functions", use_cache=False).get("functions", [])
-            if f.get("api_name") == name
-        ),
-        None,
-    )
+    fn = orgcode.find(reader, name)
     if not fn:
         run.setup_problem = f"function {name!r} is not in the org yet: push it (copilot deluge push) or paste it from the .dg file"
         return _finish(project, run)
@@ -217,6 +247,9 @@ def run_tests(
                              "been removed. Regenerate it in Zoho, then: copilot deluge set-url")  # fmt: skip
         return _finish(project, run)
 
+    if not confirm(_preview(reader, fn, code, cases, org)):
+        run.setup_problem = "not confirmed, so nothing was run"
+        return _finish(project, run)
     key = unlock()
     url = load_api_key_url(org, name, key)
     run.auth = "api_key_url" if url else "oauth"
@@ -363,6 +396,7 @@ def fix_loop(
     confirm_push: Callable[[str], bool],
     push: Callable[[str], dict],
     report: Callable[[TestRun], None],
+    confirm_run: Callable[[TestPreview], bool],
     unlock: Unlock,
     max_iterations: int = 5,
     wait_seconds: float = 600,
@@ -373,7 +407,7 @@ def fix_loop(
     push the update only if the human confirms, run again. Stops on pass, timeout or limit.
     `push` receives the exact code that was shown, so a later edit cannot be pushed instead."""
     tested_code = {code_sha(c): c for c in [handoff.load_function_code(project, name)]}
-    run = run_tests(project, name, unlock, http=http)
+    run = run_tests(project, name, confirm_run, unlock, http=http)
     report(run)
     for _ in range(max_iterations - 1):
         if run.all_passed or (run.setup_problem and "not in the org" not in run.setup_problem):
@@ -392,7 +426,7 @@ def fix_loop(
         if not outcome.get("pushed"):
             return run
         tested_code[code_sha(after)] = after
-        run = run_tests(project, name, unlock, http=http)
+        run = run_tests(project, name, confirm_run, unlock, http=http)
         report(run)
     return run
 

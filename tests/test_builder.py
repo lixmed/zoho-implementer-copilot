@@ -115,7 +115,7 @@ def test_apply_then_soft_rollback(env):
     ]
     assert len(AuditLog().entries(org="dev")) == 7
 
-    rb = ap.rollback(p, human.unlock)
+    rb = ap.rollback(p, yes, human.unlock)
     assert rb.status == "rolled_back", [(o.op_id, o.status, o.error) for o in rb.operations]
     assert "Lead_Temperature" in fake.fields["Leads"]  # soft: field kept...
     assert fake.layout_field("Leads", "Lead_Temperature") is None  # ...but hidden
@@ -129,18 +129,21 @@ def test_apply_then_soft_rollback(env):
 def test_hard_rollback_deletes_after_typed_confirmation(env):
     p, fake = env
     ap.apply(p, yes, no, human.unlock)
-    rb = ap.rollback(p, human.unlock, hard=True, confirm_hard=lambda prompt: "ALL DATA" in prompt)
+    rb = ap.rollback(p, lambda what: "ALL its data" in what, human.unlock, hard=True)
     assert rb.status == "rolled_back"
     assert "Lead_Temperature" not in fake.fields["Leads"]
     assert fake.workflows == {} and fake.actions == {}
 
 
-def test_hard_without_confirmation_falls_back_to_soft(env):
+@pytest.mark.parametrize("hard", [True, False])
+def test_declined_rollback_changes_nothing(env, hard):
     p, fake = env
     ap.apply(p, yes, no, human.unlock)
-    ap.rollback(p, human.unlock, hard=True, confirm_hard=no)
-    assert "Lead_Temperature" in fake.fields["Leads"]
-    assert not any(w.startswith("DELETE") for w in fake.writes)
+    fake.writes.clear()
+    with pytest.raises(ap.ApplyRefusedError, match="Nothing was changed"):
+        ap.rollback(p, no, human.unlock, hard=hard)
+    assert fake.writes == []
+    assert ap.load(p).status == "applied"
 
 
 def test_failure_stops_and_offers_rollback(env):
