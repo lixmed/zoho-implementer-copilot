@@ -190,6 +190,14 @@ Client refresh tokens, the Zoho client secret, client org metadata, and (never i
 
 The report and the saved state for `drift` are ordinary files, so someone who can edit files on your machine can change them. Run the command again if it matters.
 
+## Zoho Creator and Books (read-only)
+| Threat | Control |
+|---|---|
+| Reading business data in Books or Creator | Setup scopes only. The client sends GET requests to a fixed list of setup paths and refuses everything else. |
+| Secrets in Books webhooks and in function code | Webhooks are kept by host only. Function code stays in memory, and reports show only matching lines with quoted text hidden. |
+| More permissions than asked for | The token is revoked and nothing is saved. |
+| Connecting the wrong account | You type the organization id or workspace. |
+
 ## Production orgs (read-only)
 | Threat | Control |
 |---|---|

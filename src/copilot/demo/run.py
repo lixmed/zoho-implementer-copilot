@@ -339,6 +339,9 @@ def _run(out: Path) -> int:
     _say('9. Another request: "remove the Negotiation stage". What depends on it?')
     _impact_step(p, units, v2, reader, human)
 
+    _say("10. The client also uses Zoho Books and Zoho Creator")
+    _apps_step(p, units)
+
     _say("Done")
     print(f"Open the files: {p.path}")
     print("  plans/plan.v1.md ... v3.md   impact/impact.v1.md   exports/   handoff/   changesets/")
@@ -393,3 +396,43 @@ def _impact_step(p, units, v2: dict, reader, human) -> None:
         "sources": [source], "addresses": [ids["Blueprint state"]]}]  # fmt: skip
     saved = service.save(p, v3, lambda: reader)
     print(f"[ok] saved plan v{saved['version']}: each one is now a change, a ticket or a question")
+
+
+def _apps_step(p, units) -> None:
+    """Read-only connections to Books and Creator, the link map, and the same change again."""
+    from copilot.apps import service as linked
+    from copilot.apps.connection import SCOPES, AppConnection, AppRegistry
+    from copilot.apps.setup import ds_dir
+    from copilot.demo.fakeapps import DS_EXPORT, PUSH_INVOICE, FakeSuite
+
+    crm = live_org("https://www.zohoapis.com")
+    crm.org_functions["push_invoice"] = "fn3"
+    crm.function_code["push_invoice"] = PUSH_INVOICE
+    suite = FakeSuite(crm)
+    http = httpx.Client(transport=suite.transport())
+    for slug, app, account in (
+        ("acme-books", "books", "600001"),
+        ("acme-creator", "creator", "acme"),
+    ):
+        secrets.save_app_token(slug, "demo-read")
+        AppRegistry().upsert(AppConnection(slug=slug, app=app, name=slug, dc="us", accounts_server=ACCOUNTS,
+                                           api_domain=crm.api_domain, scopes=list(SCOPES[app]), account=account))  # fmt: skip
+    link_orgs(p, None, None, ["acme-books", "acme-creator"])
+    ds_dir(p).mkdir(exist_ok=True)
+    (ds_dir(p) / "viewings.ds").write_text(DS_EXPORT, encoding="utf-8")
+    print(
+        "[ok] Books and Creator connected read-only (settings only); the Creator app's export is in apps/"
+    )
+    profile, reader = open_read_client("acme-live", http=http)
+    report = linked.link_report(p, reader, http)
+    for x in report.links:
+        problem = f"  <- {'; '.join(x.problems)}" if x.problems else ""
+        print(f"  {x.source:40} {x.text()}{problem}")
+    source = _uid(load_units(p.requirements_dir), "Please remove the Negotiation")
+    again = impact.run(p, ChangeIntent(kind="remove_picklist_value", module="Deals", value="Negotiation", sources=[source]),
+                       profile, reader, apps=linked.load(p, http))  # fmt: skip
+    new = [f for f in again.findings if f.where.startswith(("Books", "Creator"))]
+    print(f"[ok] the same change, now with Books and Creator: {again.headline}")
+    for f in new:
+        print(f"     [{f.severity}] {f.where}: {f.evidence[0]}")
+    print(f"     writes to Books or Creator: {sum(q.method != 'GET' for q in suite.seen)}")

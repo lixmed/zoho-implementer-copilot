@@ -37,6 +37,9 @@ On 27 small fake orgs, every reference in Zoho's metadata was found. References 
 **Q: How do you prove the work was delivered?**
 `copilot verify` reads the org again and compares it with the approved plan, requirement by requirement. What has no API stays open until I confirm it with my passphrase. Writing it paid off immediately: it found that my own Builder switched off a new option when the same plan retired another one.
 
+**Q: Clients link CRM with Creator and Books. Does it understand that?**
+It reads Creator's and Books' setup, read-only, and finds the links in the Deluge code of all three apps. A CRM function writing to a Creator form gets checked against that form's real fields, including required ones. Creator has no API for its scripts, so it reads the app's exported file instead, and says how old that file is. Built-in syncs have no API at all, and every report says that it didn't see them.
+
 ## Phase 8: Packaging and demo
 
 **Q: How would I try your project without a Zoho account?**

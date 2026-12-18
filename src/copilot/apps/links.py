@@ -1,0 +1,234 @@
+"""Which code talks to which other Zoho app, and whether the names it uses exist there.
+
+Found by reading Deluge, so it is a heuristic: a name that is put together at run time is reported
+as "set at run time", never guessed. Built-in syncs, such as the CRM integration in Books, are
+settings without an API and can't be seen at all.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass
+from urllib.parse import urlsplit
+
+from pydantic import BaseModel, Field
+
+from copilot.apps.setup import BOOKS_ENTITIES, AppSetup
+from copilot.deluge.checks import _line_of
+from copilot.impact.code_refs import Code
+from copilot.impact.schema import FunctionSource
+
+_TASK = re.compile(r"\bzoho\.(\w+)\.(\w+)\s*\(")
+_URL = re.compile(r"https?://[^\s\"'<>]+")
+_READS = ("get", "fetch", "search", "list")
+APP_NAMES = {"crm": "CRM", "creator": "Creator", "books": "Books"}
+NOT_SERVICES = {"currentdate", "currenttime", "loginuser", "adminuserid", "encryption", "map", "string"}  # fmt: skip
+
+
+class Link(BaseModel):
+    source: str  # e.g. "CRM function 'push_invoice'"
+    source_id: str
+    app: str  # Creator, Books, CRM, another Zoho app, or a host name
+    target: str | None = (
+        None  # "viewings/Viewing_Form", "invoices", "Deals"; None = set at run time
+    )
+    action: str
+    line: int
+    checked: bool = False  # the target was compared with the connected app
+    problems: list[str] = Field(default_factory=list)
+
+    def text(self) -> str:
+        return f"{self.action} {self.app} {self.target or '(set at run time)'}".strip()
+
+
+@dataclass
+class _Call:
+    service: str
+    task: str
+    line: int
+    args: list[tuple[str, str]]  # ("text", content) or ("code", expression)
+
+
+def _split(code: Code, start: int) -> list[tuple[str, str]]:
+    """The arguments of the call whose "(" is right before `start`."""
+    depth, at, out, i = 0, start, [], start
+    bare = code.bare
+    while i < len(bare):
+        c = bare[i]
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            if depth == 0:
+                break
+            depth -= 1
+        elif c == "," and depth == 0:
+            out.append((at, i))
+            at = i + 1
+        i += 1
+    out.append((at, i))
+    args = []
+    for a, b in out:
+        piece = bare[a:b].strip()
+        begin = a + (len(bare[a:b]) - len(bare[a:b].lstrip()))
+        if len(piece) >= 2 and piece[0] in "\"'" and piece[-1] == piece[0] and piece.count(piece[0]) == 2:  # fmt: skip
+            args.append(("text", code.source[begin + 1 : begin + len(piece) - 1]))
+        elif piece:
+            args.append(("code", code.source[begin : begin + len(piece)]))
+    return args
+
+
+def _calls(code: Code) -> list[_Call]:
+    return [
+        _Call(
+            m.group(1).lower(), m.group(2), _line_of(code.source, m.start()), _split(code, m.end())
+        )
+        for m in _TASK.finditer(code.bare)
+        if m.group(1).lower() not in NOT_SERVICES
+    ]
+
+
+def _keys(code: Code, arg: tuple[str, str]) -> set[str] | None:
+    """Keys of the map given to a call. None if they can't be seen completely."""
+    kind, text = arg
+    if kind != "code":
+        return None
+    literal = re.compile(r"\"([^\"]*)\"\s*:")
+    if text.startswith("{"):
+        return set(literal.findall(text))
+    if not re.fullmatch(r"\w+", text):
+        return None
+    name, out, started = re.escape(text), set(), False
+    for m in re.finditer(rf"\b{name}\s*=\s*([^;]*);", code.bare):
+        value = m.group(1).strip()
+        if re.fullmatch(r"(?i)map\s*\(\s*\)", value):
+            started = True
+        elif value.startswith("{"):
+            started = True
+            out |= set(literal.findall(code.source[m.start(1) : m.end(1)]))
+        else:
+            return None
+    for m in re.finditer(rf"\b{name}\.(\w+)\s*\(", code.bare):
+        if m.group(1) == "put":
+            args = _split(code, m.end())
+            if not args or args[0][0] != "text":
+                return None
+            out.add(args[0][1])
+        elif m.group(1).lower() in ("putall", "remove"):
+            return None
+    return out if started else None
+
+
+def find(sources: Iterable[FunctionSource], setups: list[AppSetup], own: str) -> list[Link]:
+    """Links that leave the app `own` ("CRM", "Books" or "Creator")."""
+    out = []
+    for f in sources:
+        if f.code is None:
+            continue
+        code = Code(f.code, by_line=f.by_line)
+        label = (
+            f"{own} function '{f.api_name}'" if own != "Creator" else f"Creator app '{f.api_name}'"
+        )
+        for call in _calls(code):
+            app = APP_NAMES.get(call.service, call.service.capitalize())
+            if app == own:
+                continue
+            action = "reads from" if call.task.lower().startswith(_READS) else "writes to"
+            link = Link(source=label, source_id=f.id, app=app, action=action, line=call.line)
+            if app == "Creator":
+                _creator(link, call, code, setups)
+            elif app == "Books":
+                _books(link, call, code, setups)
+            elif app == "CRM" and call.args and call.args[0][0] == "text":
+                link.target = call.args[0][1]
+            out.append(link)
+        out += _urls(code, label, f.id, own)
+    unique = {(x.source_id, x.app, x.target, x.action, x.line): x for x in out}
+    return sorted(unique.values(), key=lambda x: (x.source, x.line, x.app))
+
+
+def _urls(code: Code, label: str, source_id: str, own: str) -> list[Link]:
+    """Calls by URL. Only the host and a module name are kept: the rest can hold keys or data."""
+    out = []
+    for pos, text in code.literals:
+        for url in _URL.findall(text):
+            parts = urlsplit(url)
+            host, path = parts.hostname or "", parts.path
+            app, target = host, None
+            if host.startswith("creator.zoho") or (
+                ".zohoapis." in f".{host}" and "/creator/" in path
+            ):
+                app = "Creator"
+                if m := re.search(
+                    r"/v2(?:\.1)?/(?:data/|meta/)?[^/]+/([\w-]+)/(?:form|report)/(\w+)", path
+                ):
+                    target = f"{m.group(1)}/{m.group(2)}"
+            elif m := re.search(r"/(books|crm)/v\d(?:\.\d)?/?(\w+)?", path):
+                app, target = APP_NAMES[m.group(1)], m.group(2)
+            if app != own:
+                line = _line_of(code.source, pos)
+                out.append(Link(source=label, source_id=source_id, app=app, target=target, action="calls", line=line))  # fmt: skip
+    return out
+
+
+# ---------------------------------------------------------------- does the target exist?
+
+
+def _creator(link: Link, call: _Call, code: Code, setups: list[AppSetup]) -> None:
+    """zoho.creator.createRecord(owner, app, form, values, ..) and the others with a report."""
+    texts = [a[1] if a[0] == "text" else None for a in call.args[:3]] + [None] * 3
+    app, part = texts[1], texts[2]
+    if app:
+        link.target = f"{app}/{part or '(set at run time)'}"
+    mine = [s for s in setups if s.connection.app == "creator" and s.apps]
+    if not app or not mine:
+        return
+    entry = next((s.apps[app] for s in mine if app in s.apps), None)
+    link.checked = True
+    if entry is None:
+        link.problems.append(f"there is no app '{app}' in the connected Creator workspace")
+        return
+    creates = call.task.lower().startswith("create")
+    known = entry["forms"] if creates else entry["reports"]
+    if known is None or not part:
+        link.checked = False
+        return
+    if part not in known:
+        what = "form" if creates else "report"
+        link.problems.append(f"the Creator app '{app}' has no {what} '{part}'")
+        return
+    fields = entry["forms"][part]["fields"] if creates else None
+    keys = _keys(code, call.args[3]) if creates and len(call.args) > 3 else None
+    if fields is None or keys is None:
+        return
+    names = {f["link_name"] for f in fields}
+    link.problems += [f"the form '{part}' has no field '{k}'" for k in sorted(keys - names)]
+    needed = {f["link_name"] for f in fields if f.get("mandatory")}
+    link.problems += [f"the form '{part}' requires '{k}', which the code does not fill"
+                      for k in sorted(needed - keys)]  # fmt: skip
+
+
+def _books(link: Link, call: _Call, code: Code, setups: list[AppSetup]) -> None:
+    """zoho.books.createRecord(module, org id, values, connection)"""
+    if not call.args or call.args[0][0] != "text":
+        return
+    module = call.args[0][1]
+    link.target = module
+    mine = [s for s in setups if s.connection.app == "books"]
+    if not mine:
+        return
+    if module.lower().startswith("cm_"):
+        if any(s.read("Books custom modules") for s in mine):
+            link.checked = True
+            if not any(m.get("module_api_name") == module for s in mine for m in s.modules):
+                link.problems.append(f"Books has no custom module '{module}'")
+        return
+    entity = BOOKS_ENTITIES.get(module.lower())
+    known = [f.get("api_name") for s in mine for f in s.fields.get(entity or "", [])]
+    if not any(entity in s.fields for s in mine):
+        return
+    link.checked = True
+    used = {text for _, text in code.literals if re.fullmatch(r"cf_\w+", text)}
+    everywhere = {f.get("api_name") for s in mine for rows in s.fields.values() for f in rows}
+    link.problems += [f"Books has no custom field '{k}'" + (" on this module" if k in everywhere else "")
+                      for k in sorted(used - set(known))]  # fmt: skip

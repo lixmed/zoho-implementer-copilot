@@ -77,6 +77,8 @@ copilot rollback client/project              # *
 copilot verify client/project                # is it in the org as approved? read-only
 copilot drift client/project                 # what changed since then? read-only
 copilot check-org my-org                     # does this org answer as Zoho's docs say? read-only
+copilot connect-app books --name "Client Books"   # also creator; read-only, see apps.md
+copilot links client/project                 # which code connects CRM, Creator and Books
 copilot deluge loop client/project my_function  # *
 copilot audit
 ```

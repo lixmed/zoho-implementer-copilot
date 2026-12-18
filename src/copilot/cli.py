@@ -443,6 +443,110 @@ def _connect_write(args, profile: OrgProfile, http, creds, scopes, key: keys.Unl
     return 0
 
 
+def cmd_connect_app(args: argparse.Namespace) -> int:
+    """Zoho Creator or Books, read-only. There is no option for writing."""
+    from copilot.apps import connection as ap
+
+    if args.stage and args.app != "creator":
+        raise ValueError("--stage is for Creator only")
+    console.require()  # the account has to be confirmed below
+    slug, creds, scopes = (
+        slugify(args.slug or args.name),
+        secrets.load_client(),
+        ap.SCOPES[args.app],
+    )
+    registry = ap.AppRegistry()
+    existing = next((c for c in registry.list() if c.slug == slug), None)
+    with httpx.Client(timeout=30.0) as http:
+        grant = _consent(http, creds, scopes, args.port)
+        if grant is None:
+            return 1
+
+        def refuse(message: str) -> int:
+            grant.revoke()
+            print(f"Refusing: {message} Nothing was saved.", file=sys.stderr)
+            return 2
+
+        if extra := sorted(set(grant.scopes(scopes)) - set(scopes)):
+            return refuse(f"Zoho granted more than was asked for ({', '.join(extra)}).")
+        client = ap.AppClient(args.app, grant.tok.api_domain, _StaticToken(grant.tok.access_token),
+                              http, stage=args.stage)  # fmt: skip
+        try:
+            found = ap.accounts(client)
+        except (ZohoAPIError, httpx.HTTPError, LookupError) as exc:
+            return refuse(f"the account could not be read ({exc}).")
+        if not found:
+            return refuse(f"this account has no {args.app.capitalize()} data you can access.")
+        what = "workspace" if args.app == "creator" else "organization id"
+        reported = "Zoho reports exactly these permissions" if grant.tok.scope else "Permissions that were asked for (Zoho did not say which it granted)"  # fmt: skip
+        listed = "\n".join(f"  {k}: {v}" for k, v in found.items())
+        account = console.read_line(
+            f"\nZoho {args.app.capitalize()}, read-only.\n{reported}:\n"
+            + "\n".join(f"  - {s}" for s in scopes)
+            + f"\nOnly setup is read, no records. Connect only with the owner's permission.\n\n{listed}\n"
+            f"Type the {what} to connect: "
+        ).strip()
+        if account not in found:
+            return refuse(f"{what} not confirmed.")
+        if existing and (existing.app, existing.account) != (args.app, account):
+            return refuse(
+                f"'{slug}' is already the name of another connection. Use another --slug."
+            )
+        secrets.save_app_token(slug, grant.tok.refresh_token)
+        registry.upsert(ap.AppConnection(
+            slug=slug, app=args.app, name=args.name, dc=grant.dc.key, account=account, stage=args.stage,
+            accounts_server=grant.callback.accounts_server, api_domain=grant.tok.api_domain, scopes=grant.scopes(scopes),
+        ))  # fmt: skip
+    print(f"Connected Zoho {args.app.capitalize()} as '{slug}', read-only. Link it to a project: "
+          f"copilot project link <project> --app {slug}")  # fmt: skip
+    return 0
+
+
+def cmd_apps_list(args: argparse.Namespace) -> int:
+    from copilot.apps.connection import AppRegistry
+
+    rows = AppRegistry().list()
+    if not rows:
+        print("No Creator or Books connected. Run: copilot connect-app books --name 'Client Books'")
+    for c in rows:
+        print(f"{c.slug:24} {c.app:8} {c.account:20} {c.stage or 'production':12} {c.name}")
+    return 0
+
+
+def cmd_apps_remove(args: argparse.Namespace) -> int:
+    from copilot.apps.connection import AppRegistry
+
+    c = AppRegistry().get(args.slug)
+    if args.revoke:
+        creds = secrets.load_client()
+        with httpx.Client(timeout=30.0) as http:
+            oauth.revoke_refresh_token(http, c.accounts_server, creds.client_id, creds.secret_for(c.dc),
+                                       secrets.load_app_token(c.slug))  # fmt: skip
+        print("Token revoked at Zoho.")
+    secrets.delete_app_token(c.slug)
+    AppRegistry().remove(c.slug)
+    print(f"Removed {c.slug} from this machine.")
+    return 0
+
+
+def cmd_links(args: argparse.Namespace) -> int:
+    from copilot.apps.service import link_report, render
+    from copilot.impact.service import org_for
+    from copilot.projects.workspace import open_project
+
+    p = open_project(args.project)
+    _, reader = open_read_client(org_for(p))
+    report = link_report(p, reader)
+    md = render(report)
+    out = p.path / "apps" / "links.md"
+    out.parent.mkdir(exist_ok=True)
+    out.write_text(md, encoding="utf-8")
+    _utf8_output()
+    print(md)
+    print(f"Saved: {out}")
+    return 3 if report.problems or any(s.status != "checked" for s in report.sources) else 0
+
+
 def cmd_orgs_list(args: argparse.Namespace) -> int:
     orgs = OrgRegistry().list()
     if not orgs:
@@ -503,11 +607,20 @@ def cmd_workspace_set(args: argparse.Namespace) -> int:
     return 0
 
 
+def _known_apps(slugs: list[str] | None) -> None:
+    from copilot.apps.service import require_known
+
+    require_known(slugs or [])
+
+
 def cmd_project_new(args: argparse.Namespace) -> int:
-    from copilot.projects.workspace import check_org_roles, create_project
+    from copilot.projects.workspace import check_org_roles, create_project, link_orgs
 
     check_org_roles(args.org, args.production_org)
+    _known_apps(args.app)
     p = create_project(args.client, args.project, args.org, args.production_org)
+    if args.app:
+        link_orgs(p, None, None, args.app)
     print(f"Created {p.slug} at {p.path}")
     print(f"Drop the client's files (.md .txt .eml .docx .pdf) into {p.requirements_dir}")
     return 0
@@ -516,12 +629,16 @@ def cmd_project_new(args: argparse.Namespace) -> int:
 def cmd_project_link(args: argparse.Namespace) -> int:
     from copilot.projects.workspace import link_orgs, open_project
 
-    if not args.org and not args.production_org:
-        raise ValueError("say what to link: --org <sandbox> and/or --production-org <live org>")
+    if not args.org and not args.production_org and not args.app:
+        raise ValueError(
+            "say what to link: --org <sandbox>, --production-org <live org>, --app <creator or books>"
+        )
+    _known_apps(args.app)
     p = open_project(args.project)
     before = p.info.org
-    link_orgs(p, args.org, args.production_org)
-    print(f"{p.slug}: org={p.info.org or '-'} production={p.info.production_org or '-'}")
+    link_orgs(p, args.org, args.production_org, args.app)
+    print(f"{p.slug}: org={p.info.org or '-'} production={p.info.production_org or '-'} "
+          f"apps={', '.join(p.info.apps) or '-'}")  # fmt: skip
     if before and before != p.info.org:
         print(
             "Plans approved for the previous org no longer count. Save and approve a new version."
@@ -1170,6 +1287,7 @@ def build_parser() -> argparse.ArgumentParser:
     for cmd in (pn, pl_new):
         cmd.add_argument("--org", help="sandbox/test org: plans are checked and applied here")
         cmd.add_argument("--production-org", help="the client's live org: read-only")
+        cmd.add_argument("--app", action="append", help="connected Creator or Books (repeatable)")
     pn.set_defaults(func=cmd_project_new)
     pr_sub.add_parser("list").set_defaults(func=cmd_project_list)
     pi = pr_sub.add_parser("ingest", help="extract requirement units from the files")
@@ -1257,6 +1375,25 @@ def build_parser() -> argparse.ArgumentParser:
     dm.add_argument("project")
     dm.set_defaults(func=cmd_deluge_metrics)
 
+    ca = sub.add_parser("connect-app", help="connect Zoho Creator or Books, read-only")
+    ca.add_argument("app", choices=["creator", "books"])
+    ca.add_argument("--name", required=True)
+    ca.add_argument("--slug")
+    ca.add_argument(
+        "--stage", choices=["development", "stage"], help="Creator environment; default production"
+    )
+    ca.add_argument("--port", type=int, default=oauth.DEFAULT_PORT)
+    ca.set_defaults(func=cmd_connect_app)
+    aa = sub.add_parser("apps", help="connected Creator and Books accounts")
+    aa_sub = aa.add_subparsers(dest="apps_cmd", required=True)
+    aa_sub.add_parser("list").set_defaults(func=cmd_apps_list)
+    ar = aa_sub.add_parser("remove")
+    ar.add_argument("slug")
+    ar.add_argument("--revoke", action="store_true", help="also revoke the token at Zoho")
+    ar.set_defaults(func=cmd_apps_remove)
+    li = sub.add_parser("links", help="which code connects CRM, Creator, Books and other services")
+    li.add_argument("project")
+    li.set_defaults(func=cmd_links)
     im = sub.add_parser("impact", help="what in the org depends on something you want to change")
     im.add_argument("project")
     im.add_argument("--kind", help="e.g. remove_picklist_value, delete_field, deactivate_workflow")

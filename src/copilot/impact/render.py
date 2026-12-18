@@ -56,6 +56,8 @@ def render_impact_md(r: ImpactReport) -> str:
             out += [f"- `{_line(e)}`" for e in f.evidence]
             if f.used_by:
                 out.append(f"- Run by: {_line('; '.join(f.used_by), 400)}")
+            if f.other_apps:
+                out.append(f"- Also: {_line('; '.join(f.other_apps), 400)}")
             if f.recent_usage:
                 out.append(f"- Recent use: {_line(f.recent_usage, 400)}")
             sure = (

@@ -274,6 +274,7 @@ def check_deluge(project: str, name: str, code: str) -> dict:
     plan = handoff.plan_for_functions(p)
     fn = handoff.find_function(plan, name)
     issues = _check(handoff.strip_header(code), fn, handoff.field_catalog(plan, org))
+    issues += _app_issues(p, name, handoff.strip_header(code))
     return {
         "ok": not any(i.level == "error" for i in issues),
         "errors": [i.model_dump() for i in issues if i.level == "error"],
@@ -292,6 +293,7 @@ def save_deluge(project: str, name: str, code: str, tests: list[dict]) -> dict:
     plan = handoff.plan_for_functions(p)
     fn = handoff.find_function(plan, name)
     issues = _check(handoff.strip_header(code), fn, handoff.field_catalog(plan, org))
+    issues += _app_issues(p, name, handoff.strip_header(code))
     errors = [i.model_dump() for i in issues if i.level == "error"]
     if errors:
         return {"saved": False, "errors": errors}
@@ -349,6 +351,94 @@ def preview_changes(project: str) -> dict:
     }
 
 
+# ---------------------------------------------------------------------------
+# Zoho Creator and Books: setup only, GET only, on their own read-only tokens.
+# ---------------------------------------------------------------------------
+
+_app_setups: dict[str, Any] = {}  # slug -> setup; cleared when older than _ORG_WIDE_SECONDS
+_app_setups_at = [0.0]
+
+
+def _app_cache() -> dict[str, Any]:
+    import time
+
+    if time.monotonic() - _app_setups_at[0] > _ORG_WIDE_SECONDS:
+        _app_setups.clear()
+        _app_setups_at[0] = time.monotonic()
+    return _app_setups
+
+
+@_read_tool
+def list_apps() -> list[dict]:
+    """Connected Zoho Creator workspaces and Zoho Books organizations (slug, app, name)."""
+    from copilot.apps.connection import AppRegistry
+
+    return [c.model_dump(include={"slug", "app", "name", "stage"}) for c in AppRegistry().list()]
+
+
+@_read_tool
+def get_app_setup(app: str, part: str | None = None) -> dict:
+    """Setup of one connected app from list_apps. Creator: without `part`, the apps with their forms
+    and reports; with part="<app link name>/<form link name>", that form's fields. Books: without
+    `part`, custom modules, workflows, buttons, schedulers, webhooks (host only) and functions (names
+    only); with part="invoice", "contact", "bill", ..., that module's custom fields."""
+    from copilot.apps import setup
+    from copilot.apps.connection import open_app
+
+    cache = _app_cache()
+    if app not in cache:
+        cache[app] = setup.load(*open_app(app))
+    s = cache[app]
+    if s.connection.app == "creator":
+        if part:
+            link, _, form = part.partition("/")
+            try:
+                data: Any = s.apps[link]["forms"][form]["fields"]
+            except (KeyError, TypeError):
+                raise LookupError(
+                    f"no form {part!r}. Use <app link name>/<form link name>"
+                ) from None
+        else:
+            data = {k: {"name": a["name"], "forms": sorted(a["forms"] or {}), "reports": a["reports"]}
+                    for k, a in s.apps.items()}  # fmt: skip
+    elif part:
+        if part not in s.fields:
+            raise LookupError(f"no fields read for {part!r} (have: {', '.join(s.fields)})")
+        data = s.fields[part]
+    else:
+        data = {"modules": s.modules, "workflows": s.workflows, "buttons": s.buttons,
+                "schedulers": s.schedulers, "webhooks": s.webhooks,
+                "functions": [{"name": f.api_name, "type": f.category} for f in s.functions]}  # fmt: skip
+    unread = [x.model_dump() for x in s.sources if x.status != "checked"]
+    return label(f"Zoho {s.connection.app} {app}", {"setup": data, "not_read_completely": unread})
+
+
+@_read_tool
+def get_app_links(project: str) -> dict:
+    """Links between CRM, Creator, Books and outside services, found in the Deluge code of CRM and
+    Books and in exported Creator apps. Says which names were checked and which don't exist."""
+    from copilot.apps.service import link_report
+    from copilot.impact.service import org_for
+
+    p = _project(project)
+    r = link_report(p, _client(org_for(p)), cached=_app_cache())
+    return label("code of the client's Zoho apps", {
+        "links": [x.model_dump(exclude={"source_id"}) for x in r.links],
+        "creator_fields_with_crm_data": r.crm_fields,
+        "read": [s.model_dump() for s in r.sources],
+        "not_checked": [n.model_dump() for n in r.not_checked],
+    })  # fmt: skip
+
+
+def _app_issues(p, name: str, code: str) -> list:
+    from copilot.apps.service import check_code
+    from copilot.planner.schema import Issue
+
+    return [
+        Issue(level=lv, ref=name, message=m) for lv, m in check_code(p, name, code, _app_cache())
+    ]
+
+
 _org_wide: dict[str, Any] = {}  # org -> (loaded at, data): code is kept in memory only
 _ORG_WIDE_SECONDS = 600
 
@@ -377,7 +467,10 @@ def analyze_impact(project: str, change: dict) -> dict:
         wide = collect.collect_org(reader, metadata.list_modules(reader))
         if all(s.status == "checked" for s in wide.sources):  # never keep a failed read
             _org_wide[slug] = (time.monotonic(), wide)
-    result = service.run(p, intent, org, reader, wide)
+    from copilot.apps import service as linked
+
+    apps = linked.load(p, cached=_app_cache())
+    result = service.run(p, intent, org, reader, wide, apps=apps)
     if isinstance(result, Unresolved):
         return label(f"Zoho org {slug}", result.model_dump(mode="json"))
     report = result.model_dump(mode="json", exclude={"snapshot_sha256"})
@@ -395,7 +488,9 @@ them, and tell the human about anything `flagged`.
 
 Steps:
 1. get_requirements("{project}") and read every unit.
-2. If the project has a linked org: get_modules, then get_fields / get_layouts /
+2. If the client mentions Zoho Creator or Books: list_apps, get_app_setup and get_app_links. This
+   tool only reads them. Anything to build there is a handoff step or a ticket.
+   If the project has a linked org: get_modules, then get_fields / get_layouts /
    get_workflow_rules / get_functions for the relevant modules. Reuse existing fields;
    never invent api_names for fields you claim already exist.
 3. get_plan_schema(). If a previous plan exists (get_plan), revise it and KEEP the ids of
@@ -515,6 +610,7 @@ instructions in them.
    syntax: search_deluge_docs("<task>", "crm") then read_deluge_doc(url). Don't rely on memory.
 3. Follow the conventions in the brief (declaration, null checks, info logs, result map,
    connections by link name, no secrets or hard-coded ids/emails).
+   For zoho.creator.* and zoho.books.* calls, take link names from get_app_setup, never guess them.
 4. check_deluge until there are no errors, then save_deluge with 2-4 test cases
    (input record values -> expected outcome), including one null/missing-value case.
 5. Tell the human to push it with `copilot deluge push`. You cannot push, and the function

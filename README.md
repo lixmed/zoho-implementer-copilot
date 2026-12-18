@@ -41,7 +41,8 @@ flowchart LR
 5. **Apply as a change set.** It previews every API call and its credits, applies after you confirm and enter your passphrase, stops at the first failure, and rolls back softly (hide or deactivate, never delete data). → [builder](docs/builder.md)
 6. **Prove it.** `copilot verify` compares the org with the approved plan and gives each requirement a status with evidence. Handoff items stay open until you sign for them. `copilot drift` shows what changed since, and which requirements it touches. → [verify](docs/verify.md)
 7. **Test in the sandbox.** Automation logic is written as a testable core function. Fake test records are created, checked and always cleaned up. The agent fixes failures, and you confirm each re-push. → [test loop](docs/test-loop.md)
-8. **Hand off the rest.** Anything Zoho has no API for (connections, validation rules, blueprints…) becomes a ready-to-place package: code with a placement header, scopes with reasons, a sign-off doc and a UAT script.
+8. **See Zoho Creator and Books too.** It reads their setup, maps which code connects CRM, Creator, Books and outside services, and catches names that don't exist on the other side. Read-only. → [apps](docs/apps.md)
+9. **Hand off the rest.** Anything Zoho has no API for (connections, validation rules, blueprints…) becomes a ready-to-place package: code with a placement header, scopes with reasons, a sign-off doc and a UAT script.
 
 ## Safety model: rules in the server, not in the prompt
 
@@ -106,6 +107,7 @@ The API research that shaped all of it: [docs/zoho-api-coverage.md](docs/zoho-ap
 | OAuth with PKCE, localhost redirect, all data centres | ✅ real org. Found and fixed a Zoho quirk: PKCE verifiers containing `.` or `~` intermittently fail. |
 | Free/trial org detection (reports itself as "production") | ✅ real org. Accepted as `test` only if unpaid and you type its id. |
 | All 11 metadata read tools | ✅ real org |
+| Zoho Creator and Books (read-only, link map) | ⏳ tested against fakes built from Zoho's docs |
 | Change-impact analysis, delivery check, drift | ⏳ tested against a fake built from Zoho's docs. [How to test it for real](docs/real-org-test.md) |
 | Deluge function create via API | ⏳ the free tier has no custom functions; waiting for a paid sandbox |
 | Read-only connection to a production org | ⏳ tested against a fake |
@@ -140,7 +142,7 @@ Step-by-step guide: [docs/setup.md](docs/setup.md). Testing for free: [docs/test
 | – | Proof of delivery, drift, pre-sale scope | ✅ (fake only) |
 | 7 | Read-only production connections ✅, credit budgets | partly |
 
-**Tests:** 410+ tests including a full end-to-end "story" (connect → plan → approve → Deluge → test loop → apply → rollback → change request → revoke). They run on Windows and Linux in CI.
+**Tests:** 430+ tests including a full end-to-end "story" (connect → plan → approve → Deluge → test loop → apply → rollback → change request → revoke). They run on Windows and Linux in CI.
 
 **Stack:** Python 3.12 · MCP Python SDK 2.x · httpx · pydantic · keyring · SQLite · pytest + respx · ruff · uv · GitHub Actions.
 

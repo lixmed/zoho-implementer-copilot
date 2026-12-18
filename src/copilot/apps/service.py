@@ -1,0 +1,185 @@
+"""The link map of a project, and what the impact analysis needs from the other apps."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from copilot.apps import links, setup
+from copilot.apps.connection import AppRegistry, open_app
+from copilot.impact import collect
+from copilot.impact.collect import OrgWide
+from copilot.impact.schema import FunctionSource, NotChecked, SourceStatus
+from copilot.projects.workspace import Project
+from copilot.zoho import metadata
+
+BUILT_IN = NotChecked(
+    area="Built-in links between Zoho apps (for example the CRM integration in Zoho Books)",
+    why="settings without a public API that this tool could find. Look at the field mapping yourself",
+)
+
+
+@dataclass
+class ProjectApps:
+    setups: list[setup.AppSetup] = field(default_factory=list)
+    scripts: list[FunctionSource] = field(default_factory=list)  # Creator, from exported files
+    sources: list[SourceStatus] = field(default_factory=list)
+    not_checked: list[NotChecked] = field(default_factory=list)
+
+    def code_using_crm(self) -> list[FunctionSource]:
+        books = [f for s in self.setups for f in s.functions]
+        return [f for f in (*books, *self.scripts) if setup.uses_crm(f)]
+
+
+def load(project: Project, http=None, cached: dict | None = None) -> ProjectApps:
+    """`cached`: slug -> AppSetup, reused if present."""
+    out = ProjectApps()
+    for slug in project.info.apps:
+        if cached is not None and slug in cached:
+            s = cached[slug]
+        else:
+            s = setup.load(*open_app(slug, http))
+            if cached is not None and all(x.status == "checked" for x in s.sources):
+                cached[slug] = s
+        out.setups.append(s)
+        out.sources += s.sources
+    out.scripts, status = setup.ds_scripts(project)
+    if status:
+        out.sources.append(status)
+    kinds = {s.connection.app for s in out.setups}
+    if "books" not in kinds:
+        out.not_checked.append(NotChecked(area="Zoho Books", why="not connected to this project (copilot connect-app books)"))  # fmt: skip
+    if status:
+        out.not_checked.append(NotChecked(area="Changes made in Zoho Creator after the export", why="its scripts have no API, so only the exported file was read"))  # fmt: skip
+    else:
+        out.not_checked.append(NotChecked(area="Zoho Creator scripts", why=f"no API. Export the app (Settings > Application IDE > Export) and put the .ds file into {setup.ds_dir(project)}"))  # fmt: skip
+    out.not_checked.append(BUILT_IN)
+    return out
+
+
+def relevant(sources: list[SourceStatus]) -> list[SourceStatus]:
+    """What matters for a change in CRM: code in the other apps. Their other setup does not."""
+    return [s for s in sources if s.area in ("Books functions", "Creator scripts (exported files)")]
+
+
+@dataclass
+class LinkReport:
+    project: str
+    links: list[links.Link]
+    sources: list[SourceStatus]
+    not_checked: list[NotChecked]
+    connected: list[str]
+    crm_fields: list[str]  # Creator fields that hold CRM or other integration data
+
+    @property
+    def problems(self) -> int:
+        return sum(len(x.problems) for x in self.links)
+
+
+def link_report(project: Project, reader, http=None, cached: dict | None = None) -> LinkReport:
+    apps = load(project, http, cached)
+    sources = list(apps.sources)
+    try:
+        crm, problems = collect.functions(reader, None)
+        sources.insert(0, collect._status("CRM functions", len(crm), problems))
+    except collect.ERRORS as exc:
+        crm = []
+        sources.insert(0, collect._status("CRM functions", 0, [collect.reason(exc)], failed=True))
+    found = links.find(crm, apps.setups, "CRM")
+    found += links.find([f for s in apps.setups for f in s.functions], apps.setups, "Books")
+    incoming = links.find(apps.scripts, apps.setups, "Creator")
+    _check_crm(reader, found + incoming, sources)
+    crm_fields = [
+        f"{link}/{form}: {f['display_name']} ({f['type']})"
+        for s in apps.setups for link, a in s.apps.items() for form, x in (a["forms"] or {}).items()
+        for f in x["fields"] or [] if f["type"] in ("Zoho CRM", "Zoho CRM link", "integration")
+    ]  # fmt: skip
+    return LinkReport(project.slug, found + incoming, sources, apps.not_checked,
+                      [f"{s.connection.name} ({s.connection.app})" for s in apps.setups], crm_fields)  # fmt: skip
+
+
+def _check_crm(reader, found: list[links.Link], sources: list[SourceStatus]) -> None:
+    """Do the CRM modules that the other apps use exist?"""
+    targets = [x for x in found if x.app == "CRM" and x.target]
+    if not targets:
+        return
+    try:
+        names = {m["api_name"] for m in metadata.list_modules(reader)} | {"Potentials"}
+    except collect.ERRORS as exc:
+        sources.append(collect._status("CRM modules", 0, [collect.reason(exc)], failed=True))
+        return
+    not_modules = {
+        "settings",
+        "org",
+        "users",
+        "coql",
+        "bulk",
+        "functions",
+        "actions",
+    }  # parts of the REST API
+    for x in targets:
+        if x.target in not_modules:
+            continue
+        x.checked = True
+        if x.target not in names:
+            x.problems.append(f"CRM has no module '{x.target}'")
+
+
+def describe(apps: ProjectApps, wide: OrgWide) -> dict[str, list[str]]:
+    """CRM function id -> what it does with other apps, for the impact report."""
+    out: dict[str, list[str]] = {}
+    for x in links.find(wide.functions, apps.setups, "CRM"):
+        text = x.text() + (f" (problem: {'; '.join(x.problems)})" if x.problems else "")
+        out.setdefault(f"function:{x.source_id}", [])
+        if text not in out[f"function:{x.source_id}"]:
+            out[f"function:{x.source_id}"].append(text)
+    return out
+
+
+def render(r: LinkReport) -> str:
+    def cell(text: object) -> str:
+        return " ".join(str(text).split()).replace("|", "\\|")
+
+    out = [f"# Links between Zoho apps: {r.project}", "",
+           f"Connected: {', '.join(r.connected) or 'no other app'}. {len(r.links)} link(s) found in code, {r.problems} problem(s).", "",
+           "Found by reading Deluge code, so links can be missing.", ""]  # fmt: skip
+    if r.links:
+        out += ["| Where | Line | Link | Names checked | Problem |", "|---|---|---|---|---|"]
+        out += [f"| {cell(x.source)} | {x.line} | {cell(x.text())} | {'yes' if x.checked else 'no'} | {cell('; '.join(x.problems))} |" for x in r.links]  # fmt: skip
+        out.append("")
+    if r.crm_fields:
+        out += ["## Creator fields that show data from CRM or another service", "",
+                "Zoho's API doesn't say which module or field they use.", "", *(f"- {cell(x)}" for x in r.crm_fields), ""]  # fmt: skip
+    out += ["## What was read", "", "| Area | Result | Entries | |", "|---|---|---|---|"]
+    out += [
+        f"| {cell(s.area)} | {s.status} | {s.count} | {cell(s.detail or '')} |" for s in r.sources
+    ]
+    out += [
+        "",
+        "## Not checked",
+        "",
+        *(f"- **{cell(n.area)}**: {cell(n.why)}" for n in r.not_checked),
+    ]
+    return "\n".join(out) + "\n"
+
+
+def check_code(
+    project: Project, name: str, code: str, cached: dict | None = None
+) -> list[tuple[str, str]]:
+    """("error" | "warning", message) for the Creator and Books calls in new Deluge code."""
+    source = FunctionSource(id=name, api_name=name, code=code)
+    if not any(x.app in ("Creator", "Books") for x in links.find([source], [], "CRM")):
+        return []
+    out = []
+    apps = load(project, cached=cached)
+    for x in links.find([source], apps.setups, "CRM"):
+        if x.app not in ("Creator", "Books"):
+            continue
+        out += [("warning" if "does not fill" in p else "error", f"line {x.line}: {p}") for p in x.problems]  # fmt: skip
+        if not x.checked:
+            out.append(("warning", f"line {x.line}: '{x.text()}' was not checked: {x.app} is not connected to the project, or the name is set at run time"))  # fmt: skip
+    return out
+
+
+def require_known(slugs: list[str]) -> None:
+    for slug in slugs:
+        AppRegistry().get(slug)

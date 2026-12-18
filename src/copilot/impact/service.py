@@ -48,7 +48,10 @@ def run(
     reader: ZohoReadClient,
     org_wide: collect.OrgWide | None = None,
     save: bool = True,
+    apps=None,  # copilot.apps.service.ProjectApps, loaded here if not given
 ) -> ImpactReport | Unresolved:
+    from copilot.apps import service as linked
+
     units = {u.id for u in load_units(project.requirements_dir)}
     if unknown := [s for s in intent.sources if s not in units]:
         raise ValueError(f"not a requirement unit id: {', '.join(unknown)}")
@@ -77,15 +80,20 @@ def run(
     except resolve.UnresolvedError as exc:
         return exc.unresolved.model_copy(update={"sources": list(intent.sources)})
 
+    apps = apps or linked.load(project)
     snapshot = Snapshot(
         org=org.slug, environment=org.environment, taken_at=wide.taken_at, modules=modules,
         fields=fields, layouts=layouts, workflows=wide.workflows, field_updates=wide.field_updates,
-        blueprints=wide.blueprints, functions=wide.functions, sources=[*sources, *wide.sources],
+        blueprints=wide.blueprints, functions=wide.functions, other_apps=apps.code_using_crm(),
+        sources=[*sources, *wide.sources, *linked.relevant(apps.sources)],
     )  # fmt: skip
     _, rules, _ = analyze(snapshot, target, intent)
     snapshot.usage, usage_status = collect.usage(reader, rules)
     findings, _, checked = analyze(snapshot, target, intent)
     checked.append(usage_status)
+    connected = linked.describe(apps, wide)
+    for f in findings:
+        f.other_apps = connected.get(f.node, [])
     complete = all(s.status == "checked" for s in checked)
     report = ImpactReport(
         project=project.slug,
@@ -100,7 +108,7 @@ def run(
         findings=findings,
         notes=_notes(intent, target, snapshot, findings),
         checked=checked,
-        not_checked=_not_checked(checked),
+        not_checked=[*_not_checked(checked), *apps.not_checked],
         estimate_minutes=(
             sum(f.estimate_minutes[0] for f in findings),
             sum(f.estimate_minutes[1] for f in findings),

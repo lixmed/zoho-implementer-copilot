@@ -94,7 +94,7 @@ NOT_CHECKED = (
     ("Client scripts and widgets", "not read by this tool"),
     ("Formulas and roll-up fields in other modules", "only the changed module's fields are read"),
     ("Zoho Flow", "outside Zoho CRM"),
-    ("Zoho Analytics and other Zoho apps", "outside Zoho CRM"),
+    ("Zoho Analytics, Desk and other Zoho apps", "outside Zoho CRM"),
     ("External integrations that use the API", "can't be seen from inside Zoho CRM"),
 )
 

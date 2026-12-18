@@ -55,5 +55,6 @@ Sandboxes come with Enterprise and Ultimate (paid), or possibly with the develop
 - **Impact analysis** (`tests/test_impact.py`): the "remove the Negotiation stage" example with a dependency hidden in Deluge code, every source failing in turn, unknown formats, unclear names, privacy of function code, and plans that ignore a finding.
 - **Delivery and drift** (`tests/test_verify.py`): every kind of difference, unreadable areas, forged confirmations, drift after the analysis was made.
 - **Scope** (`tests/test_scope.py`) and **evals** (`tests/test_evals.py`, see [evals.md](evals.md)).
+- **Creator and Books** (`tests/test_apps.py`): the path allowlist, the link map in all directions, names that don't exist, code in other apps in impact reports, connecting and revoking.
 - **No network:** every test fails if it tries to reach anything but this computer.
 - **Builder** (`tests/test_builder.py`, stateful fake in `tests/fake_builder.py`): preview order, apply, soft and hard rollback, stop on failure plus rollback, idempotent re-run, typed confirm, gates (scopes, production, edited plan, missing section).

@@ -34,9 +34,12 @@ class CodeRefs:
 
 
 class Code:
-    def __init__(self, source: str):
+    def __init__(self, source: str, by_line: bool = False):
         self.source = source
-        self.bare = _strip_comments_and_strings(source)  # same length, so positions match
+        if by_line:
+            self.bare = "\n".join(_strip_comments_and_strings(x) for x in source.split("\n"))
+        else:
+            self.bare = _strip_comments_and_strings(source)  # same length, so positions match
         self.literals = [
             (m.start() + 1, source[m.start() + 1 : m.end() - 1])
             for m in _LITERAL.finditer(self.bare)

@@ -39,6 +39,22 @@ python -m uv run copilot impact test/real --kind remove_picklist_value --module 
 ```
 Check: compare it with what you know about the org. Is anything missing? Does "Checked" say `checked` everywhere?
 
+Creator and Books, if the client uses them (read-only):
+```powershell
+python -m uv run copilot connect-app books --name "Paid Books"
+```
+```powershell
+python -m uv run copilot connect-app creator --name "Paid Creator"
+```
+```powershell
+python -m uv run copilot project link test/real --app paid-books --app paid-creator
+```
+Export a Creator app that uses CRM (Settings > Application IDE > Export) and put the `.ds` file into the project's `apps` folder.
+```powershell
+python -m uv run copilot links test/real
+```
+Check: are all links you know of there? Does "What was read" say `checked` for Books functions? If not, the function format differs from Zoho's file.
+
 ## C. Writing (sandbox or test org only)
 Connect again with write access. Zoho asks twice:
 ```powershell

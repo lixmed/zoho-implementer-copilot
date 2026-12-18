@@ -7,6 +7,7 @@ Keychain layout (service = SERVICE):
     "org:<slug>:read"     -> refresh token limited to READ scopes. All the MCP server can load.
     "org:<slug>:write"    -> refresh token with write scopes, encrypted with the human's key
                              (copilot.auth.keys). Useless without the passphrase.
+    "app:<slug>:read"     -> refresh token for Zoho Creator or Books, READ scopes only
     "approval-key"        -> the human's key record (copilot.auth.keys)
     "org:<slug>:refresh"  -> LEGACY: one token for everything. Never loaded, only cleaned up.
 
@@ -82,6 +83,21 @@ def load_read_token(slug: str) -> str:
             f"copilot connect --name ... --slug {slug} --env ..."
         )
     raise MissingSecretError(f"no read token for org {slug!r}. Reconnect with: copilot connect")
+
+
+def save_app_token(slug: str, token: str) -> None:
+    keyring.set_password(SERVICE, f"app:{slug}:read", token)
+
+
+def load_app_token(slug: str) -> str:
+    token = keyring.get_password(SERVICE, f"app:{slug}:read")
+    if not token:
+        raise MissingSecretError(f"no token for {slug!r}. Connect it again: copilot connect-app")
+    return token
+
+
+def delete_app_token(slug: str) -> None:
+    _delete(f"app:{slug}:read")
 
 
 def save_sealed_write_token(slug: str, sealed: str) -> None:

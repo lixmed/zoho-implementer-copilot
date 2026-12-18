@@ -114,6 +114,9 @@ class FunctionSource(BaseModel):
     api_name: str
     category: str | None = None
     code: str | None = None
+    by_line: bool = (
+        False  # not pure Deluge (a Creator export): a stray quote must not hide the rest
+    )
 
 
 class Snapshot(BaseModel):
@@ -129,6 +132,7 @@ class Snapshot(BaseModel):
     field_updates: list[dict] = Field(default_factory=list)
     blueprints: list[dict] = Field(default_factory=list)
     functions: list[FunctionSource] = Field(default_factory=list)
+    other_apps: list[FunctionSource] = Field(default_factory=list)  # their code that uses CRM
     usage: dict[str, Usage] = Field(default_factory=dict)
     sources: list[SourceStatus] = Field(default_factory=list)
 
@@ -144,6 +148,7 @@ class Finding(BaseModel):
     severity_rule: str
     used_by: list[str] = Field(default_factory=list)
     recent_usage: str | None = None
+    other_apps: list[str] = Field(default_factory=list)  # what this function does with other apps
     suggested_action: str
     estimate_minutes: tuple[int, int]
 

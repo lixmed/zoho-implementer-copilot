@@ -42,6 +42,18 @@ Level 1 deliberately requests **no `ZohoCRM.modules.*` scope**, so the tool cann
 
 ---
 
+## 1b. Zoho Creator and Zoho Books (read-only, checked 2026-12-18)
+| What | Status | Endpoint | Scope | Notes |
+|---|---|---|---|---|
+| Creator apps | ✅ | `GET /creator/v2.1/meta/applications` | `ZohoCreator.dashboard.READ` | Includes apps of other workspaces the user can open |
+| Creator forms, reports, pages | ✅ | `GET /creator/v2.1/meta/{owner}/{app}/forms`, `/reports`, `/pages` | `ZohoCreator.meta.application.READ` | 50 calls per minute per endpoint |
+| Creator fields | ✅ | `GET /creator/v2.1/meta/{owner}/{app}/form/{form}/fields` | `ZohoCreator.meta.form.READ` | Types are numbers (12 dropdown, 31 integration, ...) |
+| Creator scripts | ❌ | none | | Only the app's .ds export from the UI |
+| Books custom fields | ❓ | `GET /books/v3/settings/fields?entity=` | `ZohoBooks.settings.READ` | Published OpenAPI file, not in the docs menu |
+| Books functions | ❓ | `GET /books/v3/integrations/customfunctions[/{id}]` | `ZohoBooks.settings.READ` | Same. The answer for one function is described only as "object" |
+| Books workflows, webhooks, buttons, schedulers, custom modules | ❓ | `/settings/workflows`, `/settings/webhooks`, `/settings/custombuttons`, `/customschedulers`, `/settings/modules` | `ZohoBooks.settings.READ` | Same |
+| Books CRM integration settings | ❌ | none found | | |
+
 ## 2. Create / update (Level 2, Builder)
 
 | Action | Status | Endpoint | Scope | Limits / gotchas |

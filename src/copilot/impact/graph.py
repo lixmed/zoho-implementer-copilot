@@ -258,6 +258,11 @@ class _Builder:
                     )
             if self.t.field:
                 self._code_edges(node, code.refs(self.t, self.names, names))
+        for f in self.s.other_apps:
+            node = self.g.add(Node(f"app:{f.id}", "function", f"{f.category}: '{f.api_name}'"))
+            if f.code is not None and self.t.field:
+                refs = Code(f.code, by_line=f.by_line).refs(self.t, self.names, names)
+                self._code_edges(node, refs)
 
     def _code_edges(self, node: str, refs) -> None:
         key = (self.t.module, self.t.field)

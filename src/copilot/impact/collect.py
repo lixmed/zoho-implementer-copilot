@@ -282,6 +282,9 @@ def _functions(r, names) -> tuple[list[FunctionSource], list[str]]:
     return rows, problems
 
 
+functions = _functions
+
+
 # ---------------------------------------------------------------- recent usage
 
 

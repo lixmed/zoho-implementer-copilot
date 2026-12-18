@@ -15,7 +15,7 @@ import json
 import os
 from pathlib import Path
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from copilot.orgs.registry import WRITABLE_ENVS, OrgRegistry, home_dir, slugify
 
@@ -26,6 +26,7 @@ class ProjectInfo(BaseModel):
     slug: str  # "<client-slug>/<project-slug>"
     org: str | None = None  # developer/sandbox/test org: plans are checked and applied here
     production_org: str | None = None  # the client's live org: read-only
+    apps: list[str] = Field(default_factory=list)  # connected Creator / Books, read-only
 
 
 class OrgRoleError(ValueError):
@@ -99,10 +100,14 @@ def check_org_roles(org: str | None, production_org: str | None) -> None:
         raise OrgRoleError(f"'{production_org}' is not a production org. Link it with --org")
 
 
-def link_orgs(project: Project, org: str | None, production_org: str | None) -> None:
-    """Change the given links, keep the others."""
+def link_orgs(
+    project: Project, org: str | None, production_org: str | None, apps: list[str] | None = None
+) -> None:
+    """Change the given links, keep the others. Apps are added to the ones already there."""
     check_org_roles(org, production_org)
-    given = {k: v for k, v in (("org", org), ("production_org", production_org)) if v}
+    given: dict = {k: v for k, v in (("org", org), ("production_org", production_org)) if v}
+    if apps:
+        given["apps"] = list(dict.fromkeys([*project.info.apps, *apps]))
     project.info = project.info.model_copy(update=given)
     (project.path / "project.json").write_text(
         project.info.model_dump_json(indent=2), encoding="utf-8"
