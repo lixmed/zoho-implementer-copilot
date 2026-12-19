@@ -98,6 +98,16 @@ def load_app_token(slug: str) -> str:
 
 def delete_app_token(slug: str) -> None:
     _delete(f"app:{slug}:read")
+    _delete(f"app:{slug}:write")
+
+
+def save_sealed_app_write_token(slug: str, sealed: str) -> None:
+    keyring.set_password(SERVICE, f"app:{slug}:write", sealed)
+
+
+def load_sealed_app_write_token(slug: str) -> str | None:
+    """ENCRYPTED. Only copilot.apps.write can make use of it."""
+    return keyring.get_password(SERVICE, f"app:{slug}:write")
 
 
 def save_sealed_write_token(slug: str, sealed: str) -> None:

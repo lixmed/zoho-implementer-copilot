@@ -3,6 +3,8 @@
 Sources and how sure they are:
 - Creator: forms, reports and fields from the documented metadata API. There is no API for its
   scripts, so they come from the app's exported .ds file, which the human puts into the project.
+- People: forms and their fields from the documented forms API. Its lookup fields come with their
+  values, which can be names of employees: those are dropped here.
 - Books: from Zoho's published OpenAPI files. Custom fields, workflows, custom functions, webhooks,
   buttons and schedulers are in those files but not in the menu of Zoho's API docs, and the answer
   for one function is described only as "object". Anything unexpected counts as not read.
@@ -52,6 +54,8 @@ class AppSetup:
     connection: AppConnection
     # Creator: app link name -> {"name", "forms": {link name: {"name", "fields"}}, "reports": [..]}
     apps: dict[str, dict] = field(default_factory=dict)
+    # People: form link name -> {"name", "custom", "fields": [..] or None}
+    forms: dict[str, dict] = field(default_factory=dict)
     # Books
     fields: dict[str, list[dict]] = field(default_factory=dict)  # entity -> custom fields
     modules: list[dict] = field(default_factory=list)
@@ -68,8 +72,53 @@ class AppSetup:
 
 def load(connection: AppConnection, client: AppClient) -> AppSetup:
     out = AppSetup(connection)
-    (_creator if connection.app == "creator" else _books)(out, client)
+    {"creator": _creator, "books": _books, "people": _people}[connection.app](out, client)
     return out
+
+
+# ---------------------------------------------------------------- People
+
+
+def people_fields(client: AppClient, form: str) -> list[dict]:
+    rows = client.get(f"/people/api/forms/{form}/components").get("result") or []
+    return _people_rows(rows)
+
+
+def _people_rows(rows: list) -> list[dict]:
+    """Allowlisted keys only. `Options` of a lookup lists record values (names), so it is dropped."""
+    out = []
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        for section in r.get("tabularSections") or []:
+            for name, fields in section.items():
+                if isinstance(fields, list):
+                    out += [{**f, "section": name} for f in _people_rows(fields)]
+        if "labelname" in r:
+            row = {"link_name": r["labelname"], "display_name": r.get("displayname"),
+                   "type": r.get("comptype"), "mandatory": bool(r.get("ismandatory"))}  # fmt: skip
+            if r.get("ReferedFormName"):
+                row["lookup"] = f"{r['ReferedFormName']}.{r.get('ReferedFieldName')}"
+            out.append(row)
+    return out
+
+
+def _people(out: AppSetup, client: AppClient) -> None:
+    area, problems = "People forms", []
+    try:
+        forms = client.get("/people/api/forms").get("result") or []
+    except ERRORS as exc:
+        out.sources.append(_status(area, 0, [reason(exc)], failed=True))
+        return
+    for f in forms:
+        link = str(f.get("formLinkName"))
+        entry = {"name": f.get("displayName"), "custom": bool(f.get("iscustom")), "fields": None}
+        out.forms[link] = entry
+        try:
+            entry["fields"] = people_fields(client, link)
+        except ERRORS as exc:
+            problems.append(f"fields of '{link}': {reason(exc)}")
+    out.sources.append(_status(area, len(forms), problems))
 
 
 # ---------------------------------------------------------------- Creator

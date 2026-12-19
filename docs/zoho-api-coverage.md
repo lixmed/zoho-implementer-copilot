@@ -53,6 +53,12 @@ Level 1 deliberately requests **no `ZohoCRM.modules.*` scope**, so the tool cann
 | Books functions | ❓ | `GET /books/v3/integrations/customfunctions[/{id}]` | `ZohoBooks.settings.READ` | Same. The answer for one function is described only as "object" |
 | Books workflows, webhooks, buttons, schedulers, custom modules | ❓ | `/settings/workflows`, `/settings/webhooks`, `/settings/custombuttons`, `/customschedulers`, `/settings/modules` | `ZohoBooks.settings.READ` | Same |
 | Books CRM integration settings | ❌ | none found | | |
+| Books: create custom field | ❓ | `POST /books/v3/settings/fields` | `ZohoBooks.settings.CREATE` | Unlisted spec file. Rollback: `PUT /settings/fields/{api_name}/status?active=false`, or `DELETE /settings/fields/{id}` |
+| Books: create custom function | ❓ | `POST /books/v3/integrations/customfunctions` | `ZohoBooks.settings.CREATE` | Unlisted spec file. Sent with `is_execute: false`. The answer is described only as "object" |
+| People forms | ✅ | `GET https://people.zoho.com/people/api/forms` | `ZOHOPEOPLE.forms.READ` (the page says `form.READ`) | 30 calls per minute |
+| People fields | ✅ | `GET .../people/api/forms/{formLinkName}/components` | same | Lookups include record values (dropped by the tool) |
+| People: create fields or functions | ❌ | none found | | Handoff steps only |
+| Creator: create forms or fields | ❌ | none | | Handoff steps only |
 
 ## 2. Create / update (Level 2, Builder)
 

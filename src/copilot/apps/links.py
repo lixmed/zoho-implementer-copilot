@@ -22,7 +22,7 @@ from copilot.impact.schema import FunctionSource
 _TASK = re.compile(r"\bzoho\.(\w+)\.(\w+)\s*\(")
 _URL = re.compile(r"https?://[^\s\"'<>]+")
 _READS = ("get", "fetch", "search", "list")
-APP_NAMES = {"crm": "CRM", "creator": "Creator", "books": "Books"}
+APP_NAMES = {"crm": "CRM", "creator": "Creator", "books": "Books", "people": "People"}
 NOT_SERVICES = {"currentdate", "currenttime", "loginuser", "adminuserid", "encryption", "map", "string"}  # fmt: skip
 
 
@@ -139,6 +139,8 @@ def find(sources: Iterable[FunctionSource], setups: list[AppSetup], own: str) ->
                 _creator(link, call, code, setups)
             elif app == "Books":
                 _books(link, call, code, setups)
+            elif app == "People":
+                _people(link, call, code, setups)
             elif app == "CRM" and call.args and call.args[0][0] == "text":
                 link.target = call.args[0][1]
             out.append(link)
@@ -206,6 +208,35 @@ def _creator(link: Link, call: _Call, code: Code, setups: list[AppSetup]) -> Non
     needed = {f["link_name"] for f in fields if f.get("mandatory")}
     link.problems += [f"the form '{part}' requires '{k}', which the code does not fill"
                       for k in sorted(needed - keys)]  # fmt: skip
+
+
+def _people(link: Link, call: _Call, code: Code, setups: list[AppSetup]) -> None:
+    """zoho.people.create(form, values, ..), update(form, values, ..), getRecords(form, ..)"""
+    if not call.args or call.args[0][0] != "text":
+        return
+    form = link.target = call.args[0][1]
+    mine = [s for s in setups if s.connection.app == "people" and s.forms]
+    if not mine:
+        return
+    link.checked = True
+    entry = next((s.forms[form] for s in mine if form in s.forms), None)
+    if entry is None:
+        link.problems.append(f"People has no form '{form}'")
+        return
+    writes = call.task.lower() in ("create", "update")
+    keys = _keys(code, call.args[1]) if writes and len(call.args) > 1 else None
+    if entry["fields"] is None or keys is None:
+        return
+    names = {f["link_name"] for f in entry["fields"]}
+    link.problems += [
+        f"the People form '{form}' has no field '{k}'" for k in sorted(keys - names - {"recordid"})
+    ]
+    if call.task.lower() == "create":
+        needed = {
+            f["link_name"] for f in entry["fields"] if f.get("mandatory") and not f.get("section")
+        }
+        link.problems += [f"the People form '{form}' requires '{k}', which the code does not fill"
+                          for k in sorted(needed - keys)]  # fmt: skip
 
 
 def _books(link: Link, call: _Call, code: Code, setups: list[AppSetup]) -> None:

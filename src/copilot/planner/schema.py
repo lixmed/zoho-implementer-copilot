@@ -190,6 +190,39 @@ class FunctionItem(_Item):
     connections: list[str] = Field(default_factory=list, description="connection link names")
 
 
+OtherApp = Literal["books", "creator", "people"]
+
+
+class AppFieldItem(_Item):
+    """A field in Zoho Books, Creator or People. Books: built through the API (experimental).
+    Creator and People: no API for it, so a click-by-click step in the handoff pack."""
+
+    kind: Literal["app_field"] = "app_field"
+    app: OtherApp
+    where: str = Field(description="books: entity such as invoice or contact; creator: "
+                       "'<app link name>/<form link name>'; people: the form's link name")  # fmt: skip
+    label: str
+    data_type: str = Field(description="books: string, number, amount, date, dropdown, check_box, "
+                           "multiline, email, url, phone, percent, decimal; creator/people: as in their UI")  # fmt: skip
+    options: list[str] = Field(default_factory=list)
+    required: bool = False
+
+
+class AppFunctionItem(_Item):
+    """Deluge that runs in Zoho Books, Creator or People. Books: saved through the API, never
+    attached to a workflow automatically. Creator and People: placed by hand from the handoff pack."""
+
+    kind: Literal["app_function"] = "app_function"
+    app: OtherApp
+    name: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
+    where: str = Field(description="books: entity; creator: app link name; people: form link name")
+    purpose: str
+    runs_when: str = Field(
+        description="what starts it: a workflow, a button, a schedule, a form event"
+    )
+    connections: list[str] = Field(default_factory=list, description="connection link names")
+
+
 class ScopeReason(BaseModel):
     model_config = ConfigDict(extra="forbid")
     scope: str
@@ -214,7 +247,7 @@ class UiOnlyItem(_Item):
 
 PlanItem = Annotated[
     FieldItem | PicklistChangeItem | ModuleItem | LayoutItem | WorkflowItem | FunctionItem
-    | ConnectionItem | UiOnlyItem,
+    | ConnectionItem | UiOnlyItem | AppFieldItem | AppFunctionItem,
     Field(discriminator="kind"),
 ]  # fmt: skip
 

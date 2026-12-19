@@ -22,7 +22,7 @@ from copilot.auth.oauth import TokenManager
 from copilot.orgs.registry import home_dir
 from copilot.zoho.client import IncompleteListError, RateLimitedError, ZohoAPIError
 
-AppName = Literal["creator", "books"]
+AppName = Literal["creator", "books", "people"]
 SCOPES: dict[str, tuple[str, ...]] = {
     "creator": (
         "ZohoCreator.dashboard.READ",  # the list of applications
@@ -32,6 +32,16 @@ SCOPES: dict[str, tuple[str, ...]] = {
     # Books has one scope for all settings. It would also allow reading items, taxes and users,
     # which this client never requests. It gives no access to customers, invoices or payments.
     "books": ("ZohoBooks.settings.READ",),
+    # The scopes page calls it "forms", the forms API pages "form". The scopes page is used.
+    "people": ("ZOHOPEOPLE.forms.READ",),
+}
+# Written by the Builder, only to Books organizations marked as test orgs.
+WRITE_SCOPES: dict[str, tuple[str, ...]] = {
+    "books": (
+        "ZohoBooks.settings.CREATE",
+        "ZohoBooks.settings.UPDATE",
+        "ZohoBooks.settings.DELETE",
+    ),
 }
 _NAME = r"[A-Za-z0-9_.@-]+"
 ALLOWED_PATHS = {
@@ -42,8 +52,9 @@ ALLOWED_PATHS = {
         r"/books/v3/(organizations|settings/(fields|modules|workflows|webhooks|custombuttons)"
         r"|integrations/customfunctions(/\d+)?|customschedulers)"
     ),
+    "people": re.compile(rf"/people/api/forms(/{_NAME}/components)?"),
 }
-SUCCESS = {"creator": 3000, "books": 0}
+SUCCESS = {"creator": 3000, "books": 0, "people": 0}
 CREATOR_PER_MINUTE = 45  # Zoho allows 50 per minute for each endpoint
 MAX_PAGES = 200
 
@@ -58,6 +69,8 @@ class AppConnection(BaseModel):
     scopes: list[str]
     account: str  # Creator: the workspace (account owner). Books: the organization id
     stage: str | None = None  # Creator only: development or stage; None = production
+    environment: Literal["production", "test"] = "production"  # "test" = may be written to
+    write_scopes: list[str] = Field(default_factory=list)  # of the separate, encrypted token
     connected_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
@@ -142,9 +155,17 @@ class AppClient:
             body = resp.json()
         except ValueError:
             body = {}
-        code = body.get("code")
+        if self.app == "people":  # {"response": {"result": .., "status": 0, "errors": ..}}
+            inner = body.get("response") if isinstance(body.get("response"), dict) else {}
+            code, body = inner.get("status"), inner
+            errors = inner.get("errors")
+            if isinstance(errors, dict):
+                body = {**inner, "message": errors.get("message"), "code": errors.get("code")}
+        else:
+            code = body.get("code")
         if resp.status_code == 200 and code == SUCCESS[self.app]:
             return body
+        code = body.get("code", code)
         message = str(body.get("message") or body.get("description") or "")[:200]
         if resp.status_code == 429:
             self._limited = RateLimitedError(429, str(code), message)
@@ -185,6 +206,12 @@ class AppClient:
         raise IncompleteListError(path, f"more than {MAX_PAGES} pages")
 
 
+def people_host(accounts_server: str) -> str:
+    """People has its own host per data centre, like accounts.zoho.eu -> people.zoho.eu. Zoho's docs
+    show only people.zoho.com; the others follow the same pattern and are unverified."""
+    return accounts_server.replace("://accounts.", "://people.", 1)
+
+
 def open_app(slug: str, http: httpx.Client | None = None) -> tuple[AppConnection, AppClient]:
     c = AppRegistry().get(slug)
     creds = secrets.load_client()
@@ -193,7 +220,7 @@ def open_app(slug: str, http: httpx.Client | None = None) -> tuple[AppConnection
         http=http, accounts_server=c.accounts_server, client_id=creds.client_id,
         client_secret=creds.secret_for(c.dc), refresh_token=secrets.load_app_token(slug),
     )  # fmt: skip
-    org = c.account if c.app == "books" else None
+    org = c.account if c.app == "books" else None  # People's host is stored as api_domain
     return c, AppClient(c.app, c.api_domain, tokens, http, org, c.stage)
 
 
@@ -205,6 +232,10 @@ def accounts(client: AppClient) -> dict[str, str]:
     if client.app == "books":
         rows = client.get("/books/v3/organizations").get("organizations") or []
         return {str(o["organization_id"]): str(o.get("name") or "?") for o in rows}
+    if client.app == "people":  # the API names no organization, so its forms are shown
+        forms = client.get("/people/api/forms").get("result") or []
+        names = [str(f.get("displayName")) for f in forms]
+        return {"people": f"{len(names)} forms: {', '.join(names[:10])}"}
     found: dict[str, list[str]] = defaultdict(list)
     for a in client.get("/creator/v2.1/meta/applications").get("applications") or []:
         found[str(a["workspace_name"])].append(str(a.get("application_name")))

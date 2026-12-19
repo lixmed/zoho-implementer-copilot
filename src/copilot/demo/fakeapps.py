@@ -122,9 +122,60 @@ class FakeBooks:
         ]
         self.webhooks = [{"webhook_id": "900", "webhook_name": "Notify", "entity": "invoice", "method": "POST", "is_active": True, "url": "https://hooks.example.test/x?key=topsecret"}]  # fmt: skip
         self.broken: dict[str, int] = {}
+        self.writes: list[str] = []
+        self.ids = iter(range(5000, 6000))
+
+    def _write(self, request: httpx.Request, path: str, q) -> httpx.Response:
+        import json
+
+        self.writes.append(f"{request.method} {path}")
+        body = json.loads(request.content) if request.content else {}
+        if request.method == "POST" and path == "settings/fields":
+            fid = str(next(self.ids))
+            api = "cf_" + re.sub(r"\W+", "_", body["label"].lower()).strip("_")
+            row = {"field_id": fid, "label": body["label"], "api_name": api, "data_type": body["data_type"],
+                   "is_active": True, "is_mandatory": body.get("is_mandatory", False)}  # fmt: skip
+            self.fields.setdefault(body["entity"], []).append(row)
+            return httpx.Response(
+                201, json={"code": 0, "message": "The custom field has been created.", "field": row}
+            )
+        if request.method == "POST" and path == "integrations/customfunctions":
+            fid = str(next(self.ids))
+            self.functions[fid] = {"function_name": body["function_name"], "entity": body["entity"], "language": "deluge",
+                                   "is_active": True, "script": body["script"], "executed": body.get("is_execute")}  # fmt: skip
+            return httpx.Response(
+                200,
+                json={
+                    "code": 0,
+                    "message": "success",
+                    "customfunction": {"customfunction_id": fid},
+                },
+            )
+        if m := re.fullmatch(r"settings/fields/(cf_\w+)/status", path):
+            for f in self.fields.get(q["entity"], []):
+                if f["api_name"] == m.group(1):
+                    f["is_active"] = q["active"] == "true"
+            return httpx.Response(
+                200, json={"code": 0, "message": "The field status has been updated."}
+            )
+        if m := re.fullmatch(r"settings/fields/(\d+)", path):
+            self.fields[q["entity"]] = [
+                f for f in self.fields.get(q["entity"], []) if f["field_id"] != m.group(1)
+            ]
+            return httpx.Response(
+                200, json={"code": 0, "message": "The custom field has been deleted."}
+            )
+        if m := re.fullmatch(r"integrations/customfunctions/(\d+)", path):
+            self.functions.pop(m.group(1), None)
+            return httpx.Response(200, json={"code": 0, "message": "success"})
+        return httpx.Response(404, json={"code": 5, "message": "fake: unknown"})
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         path, q = request.url.path.split("/books/v3/", 1)[1], request.url.params
+        if request.method != "GET":
+            if q.get("organization_id") != "600001":
+                return httpx.Response(400, json={"code": 6041, "message": "wrong organization"})
+            return self._write(request, path, q)
         for part, status in self.broken.items():
             if part in path:
                 return httpx.Response(status, json={"code": 57, "message": "injected"})
@@ -155,11 +206,55 @@ class FakeBooks:
         return httpx.Response(200, json={"code": 0, key: part, "page_context": context})
 
 
+class FakePeople:
+    def __init__(self):
+        self.forms = {
+            "employee": {"displayName": "Employee", "iscustom": False, "fields": [
+                {"comptype": "Text", "ismandatory": True, "displayname": "First Name", "labelname": "FirstName"},
+                {"comptype": "Email", "ismandatory": True, "displayname": "Email address", "labelname": "EmailID"},
+                {"comptype": "Lookup", "ismandatory": False, "displayname": "Reporting To", "labelname": "Reporting_To",
+                 "Options": {"Option1": {"Value": "Omar Haddad", "Id": "759415000000240001"}},
+                 "ReferedFormName": "P_Employee", "ReferedFieldName": "EmployeeID"},
+                {"tabularSections": [{"WorkExperience": [{"comptype": "Text", "ismandatory": True, "displayname": "Company",
+                                                         "labelname": "Employer"}], "sectionId": 1}]},
+            ]},
+            "Onboarding": {"displayName": "Onboarding", "iscustom": True, "fields": [
+                {"comptype": "Text", "ismandatory": True, "displayname": "Deal", "labelname": "Deal_Name"}]},
+        }  # fmt: skip
+        self.broken: dict[str, int] = {}
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path.removeprefix("/people/api/")
+        for part, status in self.broken.items():
+            if part in path:
+                return httpx.Response(status, json={"response": {"status": 1, "errors": {"code": 7011, "message": "injected"}}})  # fmt: skip
+        if path == "forms":
+            rows = [{"formLinkName": k, "displayName": f["displayName"], "iscustom": f["iscustom"], "componentId": n}
+                    for n, (k, f) in enumerate(self.forms.items())]  # fmt: skip
+            return httpx.Response(
+                200,
+                json={
+                    "response": {
+                        "result": rows,
+                        "message": "Data fetched successfully",
+                        "status": 0,
+                    }
+                },
+            )
+        form = path.split("/")[1]
+        if form not in self.forms:
+            return httpx.Response(200, json={"response": {"status": 1, "errors": {"code": 7011, "message": f"Form name '{form}' is invalid"}}})  # fmt: skip
+        return httpx.Response(
+            200, json={"response": {"result": self.forms[form]["fields"], "status": 0}}
+        )
+
+
 class FakeSuite:
     """CRM, Creator and Books behind one transport."""
 
     def __init__(self, crm):
         self.crm, self.creator, self.books, self.seen = crm, FakeCreator(), FakeBooks(), []
+        self.people = FakePeople()
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         self.seen.append(request)
@@ -168,13 +263,15 @@ class FakeSuite:
             return self.creator.handle(request)
         if path.startswith("/books/"):
             return self.books.handle(request)
+        if path.startswith("/people/"):
+            return self.people.handle(request)
         return self.crm.handle(request)
 
     def transport(self) -> httpx.MockTransport:
         inner = self.crm.transport()
 
         def route(request: httpx.Request) -> httpx.Response:
-            if request.url.path.startswith(("/creator/", "/books/")):
+            if request.url.path.startswith(("/creator/", "/books/", "/people/")):
                 return self.handle(request)
             return inner.handle_request(request)
 

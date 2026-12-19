@@ -18,7 +18,7 @@ import httpx
 
 from copilot.audit.log import AuditLog
 from copilot.deluge import handoff, orgcode
-from copilot.deluge.checks import check_deluge
+from copilot.deluge.checks import check_function as check_deluge
 from copilot.orgs.registry import WRITABLE_ENVS, OrgRegistry
 from copilot.orgs.session import open_read_client
 from copilot.orgs.write_access import Unlock, open_write_client
@@ -79,6 +79,15 @@ def push_function(
         raise PushRefusedError(str(exc)) from None
     plan, version = approved.plan, approved.plan.version
     fn = handoff.find_function(plan, name)
+    if fn.kind == "app_function":
+        raise PushRefusedError(
+            f"{name} runs in Zoho {fn.app.capitalize()}: "
+            + (
+                "it is created by `copilot apply`"
+                if fn.app == "books"
+                else "place it by hand from the handoff pack"
+            )
+        )
 
     missing = [s for s in FUNCTION_WRITE_SCOPES if not _has_scope(org.write_scopes, s)]
     if missing:

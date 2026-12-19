@@ -444,11 +444,20 @@ def _connect_write(args, profile: OrgProfile, http, creds, scopes, key: keys.Unl
 
 
 def cmd_connect_app(args: argparse.Namespace) -> int:
-    """Zoho Creator or Books, read-only. There is no option for writing."""
+    """Zoho Creator, Books or People. Read-only, except Books organizations marked as test orgs."""
     from copilot.apps import connection as ap
+    from copilot.apps.write import save_write_token
 
     if args.stage and args.app != "creator":
         raise ValueError("--stage is for Creator only")
+    if args.allow_writes and (args.app != "books" or not args.test):
+        print("refused: write access is only for Zoho Books, and only with --test (an organization "
+              "with fake data only). Creator and People have no API for building", file=sys.stderr)  # fmt: skip
+        return 2
+    key = None
+    if args.allow_writes:
+        _require_human()
+        key = _Unlock("Write access will be stored encrypted with your key.")()
     console.require()  # the account has to be confirmed below
     slug, creds, scopes = (
         slugify(args.slug or args.name),
@@ -462,28 +471,38 @@ def cmd_connect_app(args: argparse.Namespace) -> int:
         if grant is None:
             return 1
 
-        def refuse(message: str) -> int:
-            grant.revoke()
+        def refuse(message: str, g=grant) -> int:
+            g.revoke()
             print(f"Refusing: {message} Nothing was saved.", file=sys.stderr)
             return 2
 
         if extra := sorted(set(grant.scopes(scopes)) - set(scopes)):
             return refuse(f"Zoho granted more than was asked for ({', '.join(extra)}).")
-        client = ap.AppClient(args.app, grant.tok.api_domain, _StaticToken(grant.tok.access_token),
-                              http, stage=args.stage)  # fmt: skip
+        base = (
+            ap.people_host(grant.callback.accounts_server)
+            if args.app == "people"
+            else grant.tok.api_domain
+        )
+        client = ap.AppClient(
+            args.app, base, _StaticToken(grant.tok.access_token), http, stage=args.stage
+        )
         try:
             found = ap.accounts(client)
         except (ZohoAPIError, httpx.HTTPError, LookupError) as exc:
             return refuse(f"the account could not be read ({exc}).")
         if not found:
             return refuse(f"this account has no {args.app.capitalize()} data you can access.")
-        what = "workspace" if args.app == "creator" else "organization id"
+        what = {"creator": "workspace", "books": "organization id", "people": "word people"}[
+            args.app
+        ]
         reported = "Zoho reports exactly these permissions" if grant.tok.scope else "Permissions that were asked for (Zoho did not say which it granted)"  # fmt: skip
         listed = "\n".join(f"  {k}: {v}" for k, v in found.items())
+        test = ("\nYou say this is a TEST organization with fake data only. The tool may then write to it "
+                "after your approval.") if args.test else ""  # fmt: skip
         account = console.read_line(
-            f"\nZoho {args.app.capitalize()}, read-only.\n{reported}:\n"
+            f"\nZoho {args.app.capitalize()}.\n{reported}:\n"
             + "\n".join(f"  - {s}" for s in scopes)
-            + f"\nOnly setup is read, no records. Connect only with the owner's permission.\n\n{listed}\n"
+            + f"\nOnly setup is read, no records. Connect only with the owner's permission.{test}\n\n{listed}\n"
             f"Type the {what} to connect: "
         ).strip()
         if account not in found:
@@ -492,13 +511,42 @@ def cmd_connect_app(args: argparse.Namespace) -> int:
             return refuse(
                 f"'{slug}' is already the name of another connection. Use another --slug."
             )
-        secrets.save_app_token(slug, grant.tok.refresh_token)
-        registry.upsert(ap.AppConnection(
+        conn = ap.AppConnection(
             slug=slug, app=args.app, name=args.name, dc=grant.dc.key, account=account, stage=args.stage,
-            accounts_server=grant.callback.accounts_server, api_domain=grant.tok.api_domain, scopes=grant.scopes(scopes),
-        ))  # fmt: skip
-    print(f"Connected Zoho {args.app.capitalize()} as '{slug}', read-only. Link it to a project: "
-          f"copilot project link <project> --app {slug}")  # fmt: skip
+            accounts_server=grant.callback.accounts_server, api_domain=base, scopes=grant.scopes(scopes),
+            environment="test" if args.test else "production",
+        )  # fmt: skip
+        if existing and existing.write_scopes and existing.environment == conn.environment:
+            conn.write_scopes = existing.write_scopes  # a read-only reconnect keeps write access
+        secrets.save_app_token(slug, grant.tok.refresh_token)
+        registry.upsert(conn)
+        print(
+            f"Connected Zoho {args.app.capitalize()} as '{slug}' ({conn.environment}), read-only token."
+        )
+        if key is not None:
+            print("\nSecond consent: write access (custom fields and functions).")
+            write_scopes = ap.WRITE_SCOPES["books"]
+            second = _consent(http, creds, write_scopes, args.port)
+            if second is None:
+                return 1
+            if extra := sorted(set(second.scopes(write_scopes)) - set(write_scopes)):
+                return refuse(f"Zoho granted more than was asked for ({', '.join(extra)}). The org stays read-only.", second)  # fmt: skip
+            check = ap.AppClient(
+                "books", second.tok.api_domain, _StaticToken(second.tok.access_token), http
+            )
+            try:
+                same = account in ap.accounts(check) and second.tok.api_domain == conn.api_domain
+            except (ZohoAPIError, httpx.HTTPError, LookupError):
+                same = False
+            if not same:
+                return refuse(
+                    "the second consent was for a different account. It stays read-only.", second
+                )
+            conn.write_scopes = second.scopes(write_scopes)
+            save_write_token(conn, second.tok.refresh_token, key)
+            registry.upsert(conn)
+            print("Write access stored, encrypted with your key.")
+    print(f"Link it to a project: copilot project link <project> --app {slug}")
     return 0
 
 
@@ -759,7 +807,10 @@ def cmd_plan_export(args: argparse.Namespace) -> int:
     p = open_project(args.project)
     plan = load_plan(p, args.version)
     units = load_units(p.requirements_dir)
-    renderers = {"signoff": render_signoff, "uat": render_uat_script}
+    from copilot.apps.handoff import render_app_handoff
+
+    renderers = {"signoff": render_signoff, "uat": render_uat_script,
+                 "apps": lambda plan, units, client: render_app_handoff(p, plan)}  # fmt: skip
     for kind in args.what:
         out = p.exports_dir / f"{kind}-v{plan.version}.md"
         out.write_text(renderers[kind](plan, units, p.info.client), encoding="utf-8")
@@ -769,7 +820,7 @@ def cmd_plan_export(args: argparse.Namespace) -> int:
 
 def cmd_deluge_check(args: argparse.Namespace) -> int:
     from copilot.deluge import handoff
-    from copilot.deluge.checks import check_deluge
+    from copilot.deluge.checks import check_function as check_deluge
     from copilot.planner.service import org_metadata
     from copilot.projects.workspace import open_project
 
@@ -1316,7 +1367,7 @@ def build_parser() -> argparse.ArgumentParser:
     pd.set_defaults(func=cmd_plan_diff)
     pe = pl_sub.add_parser("export", help="client sign-off doc and/or UAT script")
     pe.add_argument("project")
-    pe.add_argument("what", nargs="+", choices=["signoff", "uat"])
+    pe.add_argument("what", nargs="+", choices=["signoff", "uat", "apps"])
     pe.add_argument("--version", type=int)
     pe.set_defaults(func=cmd_plan_export)
 
@@ -1376,7 +1427,13 @@ def build_parser() -> argparse.ArgumentParser:
     dm.set_defaults(func=cmd_deluge_metrics)
 
     ca = sub.add_parser("connect-app", help="connect Zoho Creator or Books, read-only")
-    ca.add_argument("app", choices=["creator", "books"])
+    ca.add_argument("app", choices=["creator", "books", "people"])
+    ca.add_argument(
+        "--test", action="store_true", help="Books: an organization with fake data only"
+    )
+    ca.add_argument(
+        "--allow-writes", action="store_true", help="Books test organizations: fields and functions"
+    )
     ca.add_argument("--name", required=True)
     ca.add_argument("--slug")
     ca.add_argument(

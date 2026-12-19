@@ -53,6 +53,13 @@ def _item_detail(item) -> str:
         return f"`{item.name}` ({item.category}): {item.purpose}"
     if isinstance(item, ConnectionItem):
         return f"{item.service}, link name `{item.link_name}`"
+    if item.kind == "app_field":
+        extra = f", options: {', '.join(item.options)}" if item.options else ""
+        return (
+            f"Zoho {item.app.capitalize()} `{item.where}`: {item.label} ({item.data_type}{extra})"
+        )
+    if item.kind == "app_function":
+        return f"Zoho {item.app.capitalize()} `{item.name}` on {item.where}: {item.purpose}. Runs: {item.runs_when}"
     return item.kind
 
 

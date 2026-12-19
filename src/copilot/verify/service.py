@@ -187,7 +187,7 @@ def _apply_confirmations(
 def _function_files(project: Project, plan: Plan) -> tuple[dict[str, str], dict[str, dict]]:
     saved, tests = {}, {}
     for item in plan.items:
-        if item.kind != "function":
+        if item.kind not in ("function", "app_function"):
             continue
         try:
             saved[item.name] = handoff.load_function_code(project, item.name)
@@ -218,7 +218,12 @@ def verify(project: Project, org: OrgProfile, reader) -> tuple[VerifyReport, boo
     plan = signed_plan(project)
     state, codes, _ = read_state(org, reader, planned_modules(plan) | _impact_modules(project))
     saved, tests = _function_files(project, plan)
-    checks = check_items(plan, state, codes, saved, tests)
+    apps = None
+    if project.info.apps and any(i.kind in ("app_field", "app_function") for i in plan.items):
+        from copilot.apps import service as linked
+
+        apps = linked.load(project).setups
+    checks = check_items(plan, state, codes, saved, tests, apps)
     notes = _apply_confirmations(project, plan, org.slug, checks)
     _from_changesets(project, org.slug, checks)
     newest = store.versions(project)[-1]

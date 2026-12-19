@@ -46,13 +46,19 @@ def load(project: Project, http=None, cached: dict | None = None) -> ProjectApps
     if status:
         out.sources.append(status)
     kinds = {s.connection.app for s in out.setups}
-    if "books" not in kinds:
-        out.not_checked.append(NotChecked(area="Zoho Books", why="not connected to this project (copilot connect-app books)"))  # fmt: skip
+    missing = [n for n in ("books", "people") if n not in kinds]
+    if missing:
+        names = " and ".join(f"Zoho {n.capitalize()}" for n in missing)
+        out.not_checked.append(NotChecked(area=names, why=f"not connected to this project (copilot connect-app {missing[0]})"))  # fmt: skip
+    if "people" in kinds:
+        out.not_checked.append(NotChecked(area="Zoho People functions and workflows", why="no API found to read them"))  # fmt: skip
     if status:
         out.not_checked.append(NotChecked(area="Changes made in Zoho Creator after the export", why="its scripts have no API, so only the exported file was read"))  # fmt: skip
     else:
         out.not_checked.append(NotChecked(area="Zoho Creator scripts", why=f"no API. Export the app (Settings > Application IDE > Export) and put the .ds file into {setup.ds_dir(project)}"))  # fmt: skip
     out.not_checked.append(BUILT_IN)
+    if any(s.connection.app == "people" for s in out.setups):
+        out.not_checked.append(NotChecked(area="Records in People", why="only the forms are read, never employee data"))  # fmt: skip
     return out
 
 

@@ -130,11 +130,57 @@ def _approved(project: Project) -> ApprovedPlan:
         raise ApplyRefusedError(str(exc)) from None
 
 
+def _app_args(project: Project, plan, http) -> dict:
+    """The setup of the project's Books, only if the plan builds something there."""
+    if not any(i.kind in ("app_field", "app_function") and i.app == "books" for i in plan.items):
+        return {}
+    from copilot.apps import service as linked
+    from copilot.deluge import handoff
+
+    def code_of(name: str) -> str | None:
+        try:
+            return handoff.load_function_code(project, name)
+        except LookupError:
+            return None
+
+    return {"apps": linked.load(project, http).setups, "code_of": code_of}
+
+
+def _books_gate(cs: ChangeSet) -> dict:
+    """Every Books organization this change set writes to must be a test org with write access."""
+    from copilot.apps.connection import WRITE_SCOPES, AppRegistry
+    from copilot.auth import secrets as sec
+
+    out = {}
+    for slug in sorted(cs.apps_needed()):
+        c = AppRegistry().get(slug)
+        if c.environment != "test":
+            raise ApplyRefusedError(
+                f"'{slug}' is not marked as a test organization, so it is never written to"
+            )
+        if set(WRITE_SCOPES["books"]) - set(c.write_scopes) or not sec.load_sealed_app_write_token(
+            slug
+        ):
+            raise ApplyRefusedError(f"'{slug}' has no write access. Connect it with: copilot connect-app books "
+                                    f"--name '{c.name}' --slug {slug} --test --allow-writes")  # fmt: skip
+        out[slug] = c
+    return out
+
+
+def _books_writers(conns: dict, key, http, audit, project: Project, version: int) -> dict:
+    from copilot.apps.write import open_books_writer
+
+    return {
+        s: open_books_writer(c, key, http, audit, project.slug, version) for s, c in conns.items()
+    }
+
+
 def preview(project: Project, http: httpx.Client | None = None) -> ChangeSet:
     """Read-only: what would change if the latest approved plan were applied now."""
     org, reader = _org_and_reader(project, http)
     plan = _approved(project).plan
-    return build_changeset(plan, LiveOrg(reader), project.slug, org.slug, org.environment)
+    return build_changeset(plan, LiveOrg(reader), project.slug, org.slug, org.environment,
+                           **_app_args(project, plan, http))  # fmt: skip
 
 
 def _resolve(value: Any, created: dict[str, str]) -> Any:
@@ -177,8 +223,24 @@ def _retire(w: ZohoWriteClient, live: LiveOrg, req: dict) -> ZohoWriteResult:
     return w.patch_layout(req["module"], req["layout_id"], layout)
 
 
-def _dispatch(w: ZohoWriteClient, live: LiveOrg, op: Operation, req: dict) -> ZohoWriteResult:
+def _dispatch(w: ZohoWriteClient, live: LiveOrg, op: Operation, req: dict, books: dict | None = None) -> ZohoWriteResult:  # fmt: skip
     k = op.kind
+    if k in ("books_field", "books_function"):
+        from copilot.apps.write import created_id
+
+        writer = (books or {})[req["app"]]
+        res = (
+            writer.create_field(req["body"])
+            if k == "books_field"
+            else writer.create_function(req["body"])
+        )
+        if res.ok:
+            new_id, api_name = created_id(res, "field" if k == "books_field" else "function")
+            if not new_id:
+                return ZohoWriteResult(status="error", code="NO_ID", message="created, but Zoho's answer has no id: check it in Books")  # fmt: skip
+            op.undo |= {"api_name": api_name, "entity": req["entity"], "app": req["app"]}
+            return ZohoWriteResult(status="success", details={"id": new_id})
+        return res
     if k == "picklist_retire":
         return _retire(w, live, req)
     if k == "create_module":
@@ -236,7 +298,8 @@ def apply(
     org, reader = _org_and_reader(project, http)
     approved = _approved(project)
     live = LiveOrg(reader)
-    cs = build_changeset(approved.plan, live, project.slug, org.slug, org.environment)
+    cs = build_changeset(approved.plan, live, project.slug, org.slug, org.environment,
+                         **_app_args(project, approved.plan, http))  # fmt: skip
     if cs.errors:
         raise ApplyRefusedError("change set has problems: " + "; ".join(cs.errors))
     if not cs.operations:
@@ -251,6 +314,7 @@ def apply(
             f"org {org.slug} lacks write scopes {missing}. Reconnect with --allow-writes "
             f"(copilot connect --name '{org.name}' --slug {org.slug} --env {org.environment} --allow-writes)"
         )
+    books_conns = _books_gate(cs)
     cs.zoho_org_id = org.zoho_org_id
     touched = sorted({o.module for o in cs.operations})
     before = live.snapshot(touched)
@@ -264,6 +328,7 @@ def apply(
     except NotApprovedError as exc:
         raise ApplyRefusedError(str(exc)) from None
     writer = open_write_client(org, key, http, audit, project.slug, approved.plan.version)
+    books = _books_writers(books_conns, key, http, audit, project, approved.plan.version)
     created: dict[str, str] = {}
     failed = False
     for op in cs.operations:
@@ -271,7 +336,7 @@ def apply(
             op.status = "not_run"
             continue
         try:
-            res = _dispatch(writer, live, op, _resolve(op.request, created))
+            res = _dispatch(writer, live, op, _resolve(op.request, created), books)
         except Exception as exc:  # noqa: BLE001 (network errors etc. must stop the run cleanly)
             res = ZohoWriteResult(status="error", code=type(exc).__name__, message=str(exc))
         if res.ok:
@@ -328,6 +393,20 @@ def describe_rollback(cs: ChangeSet, hard: bool) -> str:
             what = f"DELETE workflow action '{name}'" if hard else f"leave unused action '{name}'"
         elif k == "create_module":
             what = f"module {op.module}: Zoho has no API to delete it, do it by hand"
+        elif k == "books_field":
+            name = f"Books {req['entity']}.{req['body']['label']}"
+            what = (
+                f"DELETE field {name} and ALL its data"
+                if hard
+                else f"switch off field {name} (data kept)"
+            )
+        elif k == "books_function":
+            name = req["body"]["function_name"]
+            what = (
+                f"DELETE Books function '{name}'"
+                if hard
+                else f"leave Books function '{name}' (it is not attached to anything)"
+            )
         else:
             what = f"undo: {op.summary}"
         out.append(f"  - {what}")
@@ -369,9 +448,10 @@ def rollback(
         raise ApplyRefusedError("the change set was not signed with your key. Nothing was changed")
     live = LiveOrg(reader)
     w = open_write_client(org, key, http, audit, project.slug, cs.plan_version)
+    books = _books_writers(_books_gate(cs), key, http, audit, project, cs.plan_version)
     for op in reversed(applied):
         try:
-            res = _undo(w, live, op, hard)
+            res = _undo(w, live, op, hard, books)
         except Exception as exc:  # noqa: BLE001
             res = ZohoWriteResult(status="error", code=type(exc).__name__, message=str(exc))
         if res is None:
@@ -406,8 +486,17 @@ def _keep_list_patch(
     return res
 
 
-def _undo(w: ZohoWriteClient, live: LiveOrg, op: Operation, hard: bool) -> ZohoWriteResult | None:
+def _undo(w: ZohoWriteClient, live: LiveOrg, op: Operation, hard: bool, books: dict | None = None) -> ZohoWriteResult | None:  # fmt: skip
     k, mod = op.kind, op.module
+    if k == "books_field":
+        writer = (books or {})[op.request["app"]]
+        if hard:
+            return writer.delete_field(op.created_id, op.request["entity"])
+        if not op.undo.get("api_name"):
+            return None  # Zoho did not say its api name: switch it off by hand
+        return writer.set_field_active(op.undo["api_name"], op.request["entity"], False)
+    if k == "books_function":
+        return (books or {})[op.request["app"]].delete_function(op.created_id) if hard else _OK
     if k == "create_module":
         return None  # Zoho has no module delete API
     if k == "create_field":

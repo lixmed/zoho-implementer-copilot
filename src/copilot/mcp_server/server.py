@@ -196,6 +196,7 @@ def check_plan(project: str, plan: dict) -> dict:
     from copilot.planner import service
 
     p = _project(project)
+    _app_cache()  # keep the cache fresh: planning reads the apps on every check
     return service.check(p, plan, _client_factory(p))
 
 
@@ -250,7 +251,7 @@ def _function_ctx(project: str):
     from copilot.planner.service import org_metadata
 
     p = _project(project)
-    return p, org_metadata(_client_factory(p)())
+    return p, org_metadata(_client_factory(p)(), p, _app_cache())
 
 
 @_read_tool
@@ -268,7 +269,7 @@ def check_deluge(project: str, name: str, code: str) -> dict:
     """Static checks: declaration, brackets, secrets, connections, module/field api names vs
     the org, null checks, logging. Fix every error before saving."""
     from copilot.deluge import handoff
-    from copilot.deluge.checks import check_deluge as _check
+    from copilot.deluge.checks import check_function as _check
 
     p, org = _function_ctx(project)
     plan = handoff.plan_for_functions(p)
@@ -287,7 +288,7 @@ def save_deluge(project: str, name: str, code: str, tests: list[dict]) -> dict:
     """Save a checked function to the project's handoff folder (<name>.dg with a placement
     header, <name>.tests.json, connections.md). Refuses if checks have errors. Does not push."""
     from copilot.deluge import handoff
-    from copilot.deluge.checks import check_deluge as _check
+    from copilot.deluge.checks import check_function as _check
 
     p, org = _function_ctx(project)
     plan = handoff.plan_for_functions(p)
@@ -379,7 +380,8 @@ def list_apps() -> list[dict]:
 @_read_tool
 def get_app_setup(app: str, part: str | None = None) -> dict:
     """Setup of one connected app from list_apps. Creator: without `part`, the apps with their forms
-    and reports; with part="<app link name>/<form link name>", that form's fields. Books: without
+    and reports; with part="<app link name>/<form link name>", that form's fields. People: without
+    `part`, its forms; with part="<form link name>", that form's fields (never employee data). Books: without
     `part`, custom modules, workflows, buttons, schedulers, webhooks (host only) and functions (names
     only); with part="invoice", "contact", "bill", ..., that module's custom fields."""
     from copilot.apps import setup
@@ -401,6 +403,13 @@ def get_app_setup(app: str, part: str | None = None) -> dict:
         else:
             data = {k: {"name": a["name"], "forms": sorted(a["forms"] or {}), "reports": a["reports"]}
                     for k, a in s.apps.items()}  # fmt: skip
+    elif s.connection.app == "people":
+        if part:
+            if part not in s.forms:
+                raise LookupError(f"People has no form {part!r}")
+            data = s.forms[part]["fields"]
+        else:
+            data = {k: {"name": f["name"], "custom": f["custom"]} for k, f in s.forms.items()}
     elif part:
         if part not in s.fields:
             raise LookupError(f"no fields read for {part!r} (have: {', '.join(s.fields)})")
@@ -507,6 +516,11 @@ Steps:
    - Things with no API (validation rules, buttons, blueprints, related lists, new layouts) are
      UiOnly items with steps_hint.
    - Custom development beyond configuration becomes a developer ticket.
+   - Work in Zoho Books, Creator or People: app_field and app_function items, with `where` taken
+     from get_app_setup. Books is built by the Builder (test organizations only). Creator and
+     People have no API for this: their items become steps in the handoff pack.
+   - A CRM function that writes to another app uses that app's exact names from get_app_setup,
+     or the names of app_field items in this plan.
 5. check_plan until there are no errors, then save_plan.
 6. Tell the human where plan.md is and that they must approve it themselves with
    `copilot plan approve`. You cannot approve plans.

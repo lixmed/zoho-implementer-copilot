@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from copilot.planner.schema import (
+    AppFieldItem,
+    AppFunctionItem,
     ConnectionItem,
     CoverageEntry,
     Delivery,
@@ -38,6 +40,7 @@ class OrgMetadata:
     fields_by_module: dict[str, set[str]] = field(default_factory=dict)
     edition: str | None = None
     available: bool = True
+    apps: list | None = None  # copilot.apps.setup.AppSetup of the project's apps; None = not read
 
     def has_module(self, module: str) -> bool:
         return module in self.fields_by_module
@@ -50,6 +53,8 @@ def delivery_for(item) -> Delivery:
     """Phase 0 coverage table, encoded. See docs/zoho-api-coverage.md section 9."""
     if isinstance(item, (ConnectionItem, UiOnlyItem)):
         return "handoff"
+    if isinstance(item, (AppFieldItem, AppFunctionItem)):
+        return "api" if item.app == "books" else "handoff"
     if isinstance(item, LayoutItem):
         # new layouts have no API; edits need structured placements to be applied by the Builder
         return "api" if (not item.create_new and item.field_placements) else "handoff"
@@ -94,6 +99,72 @@ def compute_coverage(draft: PlanDraft, units: list[Unit]) -> list[CoverageEntry]
 def _split_ref(ref: str) -> tuple[str, str] | None:
     parts = ref.split(".")
     return (parts[0], parts[1]) if len(parts) == 2 and all(parts) else None
+
+
+BOOKS_TYPES = {"string", "number", "amount", "date", "dropdown", "check_box", "multiline", "email",
+               "url", "phone", "percent", "decimal", "lookup", "autonumber", "formula", "image", "attachment"}  # fmt: skip
+
+
+def check_app_item(i, apps: list | None) -> list[tuple[str, str]]:
+    """Does the place exist in the connected app, and is the field new there?"""
+    from copilot.apps.setup import BOOKS_ENTITIES
+
+    out = []
+    if isinstance(i, AppFieldItem) and i.app == "books" and i.data_type not in BOOKS_TYPES:
+        out.append(
+            (
+                "error",
+                f"Books has no field type {i.data_type!r} (one of: {', '.join(sorted(BOOKS_TYPES))})",
+            )
+        )
+    if isinstance(i, AppFieldItem) and i.data_type in ("dropdown",) and not i.options:
+        out.append(("warning", "a dropdown without options"))
+    mine = [s for s in apps or [] if s.connection.app == i.app]
+    if not mine:
+        return out + [
+            ("warning", f"no Zoho {i.app.capitalize()} connected, so '{i.where}' was not checked")
+        ]
+    if i.app == "books":
+        entities = set(BOOKS_ENTITIES.values()) | {
+            m.get("module_api_name") for s in mine for m in s.modules
+        }
+        if i.where not in entities:
+            out.append(("error", f"Books has no entity '{i.where}' this tool knows"))
+        elif isinstance(i, AppFieldItem):
+            labels = {
+                f.get("label", "").casefold() for s in mine for f in s.fields.get(i.where, [])
+            }
+            if i.label.strip().casefold() in labels:
+                out.append(("error", f"Books already has a field '{i.label}' on {i.where}"))
+        if isinstance(i, AppFunctionItem) and any(
+            f.api_name == i.name for s in mine for f in s.functions
+        ):
+            out.append(("error", f"Books already has a function '{i.name}'"))
+        return out
+    if i.app == "creator":
+        app, _, form = i.where.partition("/")
+        entry = next((s.apps[app] for s in mine if app in s.apps), None)
+        if entry is None:
+            return out + [("error", f"the connected Creator workspace has no app '{app}'")]
+        if isinstance(i, AppFieldItem):
+            forms = entry["forms"] or {}
+            if form not in forms:
+                return out + [("error", f"the Creator app '{app}' has no form '{form}'")]
+            names = {
+                (f.get("display_name") or "").strip().casefold()
+                for f in forms[form]["fields"] or []
+            }
+            if i.label.strip().casefold() in names:
+                out.append(("error", f"the form '{form}' already has a field '{i.label}'"))
+        return out
+    entry = next((s.forms[i.where] for s in mine if i.where in s.forms), None)
+    if entry is None:
+        return out + [("error", f"People has no form '{i.where}'")]
+    if isinstance(i, AppFieldItem):
+        names = {(f.get("display_name") or "").strip().casefold() for f in entry["fields"] or []}
+        if i.label.strip().casefold() in names:
+            out.append(("error", f"the People form '{i.where}' already has a field '{i.label}'"))
+    return out
 
 
 def reports_in_scope(
@@ -335,6 +406,9 @@ def validate(
                         f"connection {link!r} not in this plan; it must already exist in "
                         "the org (cannot be checked via API)",
                     )
+        elif isinstance(i, (AppFieldItem, AppFunctionItem)):
+            for level, message in check_app_item(i, org.apps):
+                (err if level == "error" else warn)(i.id, message)
         elif isinstance(i, ConnectionItem):
             for s in i.scopes:
                 if not s.reason.strip():

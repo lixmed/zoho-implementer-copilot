@@ -18,19 +18,35 @@ from copilot.zoho.client import ZohoAPIError, ZohoReadClient
 log = logging.getLogger(__name__)
 
 
-def org_metadata(client: ZohoReadClient | None) -> OrgMetadata:
+def org_metadata(
+    client: ZohoReadClient | None, project: Project | None = None, cached: dict | None = None
+) -> OrgMetadata:
+    apps = _apps(project, cached)
     if client is None:
-        return OrgMetadata(available=False)
+        return OrgMetadata(available=False, apps=apps)
     try:
         modules = [m for m in metadata.list_modules(client) if m.get("api_supported")]
         fields = {
             m["api_name"]: {f["api_name"] for f in metadata.get_fields(client, m["api_name"])}
             for m in modules
         }
-        return OrgMetadata(fields_by_module=fields)
+        return OrgMetadata(fields_by_module=fields, apps=apps)
     except (ZohoAPIError, OSError) as exc:  # network down, scope missing, ...
         log.warning("org metadata unavailable: %s", exc)
-        return OrgMetadata(available=False)
+        return OrgMetadata(available=False, apps=apps)
+
+
+def _apps(project: Project | None, cached: dict | None) -> list | None:
+    """The setup of the project's Creator, Books and People, or None if it could not be read."""
+    if project is None or not project.info.apps:
+        return None
+    from copilot.apps import service as linked
+
+    try:
+        return linked.load(project, cached=cached).setups
+    except Exception as exc:  # noqa: BLE001 (any failure means: not checked, which is reported)
+        log.warning("app setup unavailable: %s", exc)
+        return None
 
 
 def parse_draft(raw: dict) -> tuple[PlanDraft | None, list[Issue]]:
@@ -64,7 +80,9 @@ def check(project: Project, raw: dict, client_factory: Callable[[], ZohoReadClie
     if draft is None:
         return {"ok": False, **_summary(issues, [])}
     units = load_units(project.requirements_dir)
-    issues, _, coverage = store.check_draft(project, draft, units, org_metadata(client_factory()))
+    issues, _, coverage = store.check_draft(
+        project, draft, units, org_metadata(client_factory(), project)
+    )
     return {"ok": not any(i.level == "error" for i in issues), **_summary(issues, coverage)}
 
 
@@ -74,7 +92,7 @@ def save(project: Project, raw: dict, client_factory: Callable[[], ZohoReadClien
         return {"saved": False, **_summary(issues, [])}
     units = load_units(project.requirements_dir)
     try:
-        plan = store.save_plan(project, draft, units, org_metadata(client_factory()))
+        plan = store.save_plan(project, draft, units, org_metadata(client_factory(), project))
     except store.PlanRejectedError as exc:
         return {"saved": False, **_summary(exc.issues, [])}
     return {

@@ -39,6 +39,9 @@ Every call, success or failure, is also in the append-only audit log (`copilot a
 ## Failure handling
 Apply stops at the **first failure**. Remaining operations are marked `not_run`, and you're offered a rollback of what was already applied (type `ROLLBACK`).
 
+## Zoho Books
+If the approved plan has Books items (`app_field`, `app_function` with app books), the same change set creates them after the CRM steps, in a Books organization marked as a test org. See [apps.md](apps.md#building-in-books). Rollback switches fields off (soft) or deletes fields and functions (`--hard`).
+
 ## Retiring picklist options
 Zoho marks every option unused that the request leaves out. The options to keep are therefore read right before the write, so one that was added a step earlier stays. Options that were unused before stay unused, also after a rollback. The last option of a field is never retired.
 

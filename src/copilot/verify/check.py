@@ -14,6 +14,8 @@ from copilot.changes.build import _rule_name
 from copilot.impact.collect import action_id, rule_actions
 from copilot.impact.resolve import norm
 from copilot.planner.schema import (
+    AppFieldItem,
+    AppFunctionItem,
     FieldItem,
     FunctionItem,
     LayoutItem,
@@ -61,9 +63,12 @@ def check_items(
     codes: dict[str, str | None],
     saved: dict[str, str],
     tests: dict[str, dict],
+    apps: list | None = None,
 ) -> list[ItemCheck]:
-    """`saved`: function name -> the code that was pushed. `tests`: name -> last test run."""
+    """`saved`: function name -> the code that was pushed. `tests`: name -> last test run.
+    `apps`: the setup of the project's Creator, Books and People."""
     c = _Checker(plan, live, codes, saved, tests)
+    c.apps = apps
     return [c.item(i) for i in plan.items]
 
 
@@ -74,6 +79,15 @@ class _Checker:
     def item(self, it) -> ItemCheck:
         out = ItemCheck(item_id=it.id, title=it.title, kind=it.kind, status="verified_in_org")
         delivery = self.plan.delivery.get(it.id)
+        if isinstance(it, (AppFieldItem, AppFunctionItem)) and delivery != "decision":
+            try:
+                self.app_item(it, out)
+            except _Unread as exc:
+                out.status = "needs_manual_confirmation"
+                out.evidence.append(f"could not be checked: {exc}")
+            if out.differences and out.status not in ("missing", "needs_manual_confirmation"):
+                out.status = "different"
+            return out
         if delivery == "decision":
             out.status, out.evidence = "needs_manual_confirmation", ["waiting on a client decision"]
             return out
@@ -94,6 +108,72 @@ class _Checker:
         if out.differences and out.status not in ("missing", "needs_manual_confirmation"):
             out.status = "different"
         return out
+
+    # ---- other apps
+
+    def app_item(self, it, out: ItemCheck) -> None:
+        from copilot.deluge.orgcode import normalized
+
+        setup = next((s for s in self.apps or [] if s.connection.app == it.app), None)
+        if setup is None:
+            raise _Unread(f"no Zoho {it.app.capitalize()} connected to the project")
+        if any(s.status == "failed" for s in setup.sources):
+            raise _Unread(f"Zoho {it.app.capitalize()} could not be read completely")
+        if isinstance(it, AppFunctionItem):
+            if it.app != "books":
+                raise _Unread(
+                    f"Zoho {it.app.capitalize()} has no API to read functions. Confirm it by hand"
+                )
+            f = next((x for x in setup.functions if x.api_name == it.name), None)
+            if f is None:
+                out.status = "missing"
+                out.differences.append(f"Books has no function '{it.name}'")
+                return
+            out.evidence.append(f"Books function '{it.name}' exists ({f.category})")
+            if f.code is None:
+                raise _Unread("its code could not be read")
+            if it.name in self.saved and normalized(f.code) != normalized(self.saved[it.name]):
+                out.differences.append("the code in Books is not the code saved in this project")
+            elif it.name in self.saved:
+                out.evidence.append("its code is the code saved in this project")
+            out.evidence.append("whether it is attached to a workflow was not checked")
+            return
+        label = it.label.casefold()
+        if it.app == "books":
+            rows = setup.fields.get(it.where)
+            if rows is None:
+                raise _Unread(f"the fields of {it.where} could not be read")
+            f = next((x for x in rows if (x.get("label") or "").casefold() == label), None)
+            if f and f.get("is_active") is False:
+                out.differences.append("the field is switched off")
+            kind = f and f.get("data_type")
+        else:
+            if it.app == "creator":
+                app, _, form = it.where.partition("/")
+                forms = (setup.apps.get(app) or {}).get("forms") or {}
+                rows = (forms.get(form) or {}).get("fields")
+            else:
+                rows = (setup.forms.get(it.where) or {}).get("fields")
+            if rows is None:
+                raise _Unread(f"the form '{it.where}' could not be read")
+            f = next((x for x in rows if (x.get("display_name") or "").casefold() == label), None)
+            kind = f and f.get("type")
+        if f is None:
+            out.status = "missing"
+            out.differences.append(
+                f"Zoho {it.app.capitalize()} has no field '{it.label}' on {it.where}"
+            )
+            return
+        out.evidence.append(
+            f"Zoho {it.app.capitalize()} has the field '{it.label}' on {it.where} ({kind})"
+        )
+        if it.app == "books" and kind != it.data_type:
+            out.differences.append(f"type: planned {it.data_type!r}, in Books {kind!r}")
+        mandatory = f.get("is_mandatory", f.get("mandatory"))
+        if mandatory is not None and bool(mandatory) != it.required:
+            out.differences.append(
+                f"mandatory: planned {it.required}, in the app {bool(mandatory)}"
+            )
 
     # ---- helpers
 

@@ -197,6 +197,8 @@ The report and the saved state for `drift` are ordinary files, so someone who ca
 | Secrets in Books webhooks and in function code | Webhooks are kept by host only. Function code stays in memory, and reports show only matching lines with quoted text hidden. |
 | More permissions than asked for | The token is revoked and nothing is saved. |
 | Connecting the wrong account | You type the organization id or workspace. |
+| Writing to a real Books organization | Only to organizations marked as test orgs when connecting, with a separate token encrypted with your passphrase and bound to that organization. The write client allows POST, PUT and DELETE only on custom fields and functions. New functions are saved without running and are never attached. |
+| Creator and People | No write access exists in this tool. Work there is a handoff step. |
 
 ## Production orgs (read-only)
 | Threat | Control |

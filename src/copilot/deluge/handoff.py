@@ -16,7 +16,14 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 
 from copilot.deluge.checks import DECL_KEYWORD, FieldCatalog
-from copilot.planner.schema import ConnectionItem, FieldItem, FunctionItem, Plan, WorkflowItem
+from copilot.planner.schema import (
+    AppFunctionItem,
+    ConnectionItem,
+    FieldItem,
+    FunctionItem,
+    Plan,
+    WorkflowItem,
+)
 from copilot.planner.store import approved_version, load_plan
 from copilot.planner.validate import OrgMetadata
 from copilot.projects.workspace import Project
@@ -86,10 +93,17 @@ def plan_for_functions(project: Project) -> Plan:
     return load_plan(project, approved_version(project))
 
 
-def find_function(plan: Plan, name: str) -> FunctionItem:
+APP_PLACES = {
+    "books": "Zoho Books: Settings > Automation > Custom Functions > New Custom Function (entity: {where})",
+    "creator": "Zoho Creator: open the app '{where}' > Workflows > Functions (or the form's workflow)",
+    "people": "Zoho People: Settings > Automation > Custom Functions (form: {where})",
+}  # menu names from Zoho's help pages; they change between versions
+
+
+def find_function(plan: Plan, name: str) -> FunctionItem | AppFunctionItem:
     """A planned function, or the testable `<automation>_core` companion of one."""
     for item in plan.items:
-        if isinstance(item, FunctionItem) and item.name == name:
+        if isinstance(item, (FunctionItem, AppFunctionItem)) and item.name == name:
             return item
     if name.endswith(CORE_SUFFIX):
         base = find_function(plan, name[: -len(CORE_SUFFIX)])
@@ -99,7 +113,7 @@ def find_function(plan: Plan, name: str) -> FunctionItem:
                 "purpose": f"core logic of {base.name} (callable by the test loop)",
                 "arguments": {"record_id": next(iter(base.arguments.values()), "record id")},
             })  # fmt: skip
-    names = [i.name for i in plan.items if isinstance(i, FunctionItem)]
+    names = [i.name for i in plan.items if isinstance(i, (FunctionItem, AppFunctionItem))]
     raise FunctionNotInPlanError(f"function {name!r} is not in plan v{plan.version} (has: {names})")
 
 
@@ -120,9 +134,38 @@ def triggers_for(plan: Plan, fn: FunctionItem) -> list[WorkflowItem]:
     ]
 
 
+def app_brief(plan: Plan, fn: AppFunctionItem, org: OrgMetadata) -> dict:
+    connections = [
+        c.model_dump(include={"service", "link_name", "scopes"})
+        for c in plan.items if isinstance(c, ConnectionItem) and c.link_name in fn.connections
+    ]  # fmt: skip
+    setup = next((s for s in org.apps or [] if s.connection.app == fn.app), None)
+    names: object = "not read: no Zoho " + fn.app.capitalize() + " connected"
+    if setup is not None and fn.app == "books":
+        names = {"custom_fields": [f.get("api_name") for f in setup.fields.get(fn.where, [])]}
+    elif setup is not None and fn.app == "people" and fn.where in setup.forms:
+        names = {"fields": [f["link_name"] for f in setup.forms[fn.where]["fields"] or []]}
+    elif setup is not None and fn.app == "creator" and fn.where in setup.apps:
+        names = {"forms": sorted(setup.apps[fn.where]["forms"] or {})}
+    return {
+        "plan_version": plan.version, "function": fn.model_dump(), "app": fn.app,
+        "place": APP_PLACES[fn.app].format(where=fn.where), "names_in_the_app": names,
+        "connections": connections,
+        "conventions": (
+            f"Write the body of a Zoho {fn.app.capitalize()} function. Look up how it receives its "
+            f"input in Zoho's docs first: search_deluge_docs('custom function', '{fn.app}'). Use only the "
+            "names listed here, a connection for every call outside, info logs, no ids or emails."
+        ),
+        "built_by": "the Builder, after approval (never attached to a workflow)" if fn.app == "books"
+        else "hand, from the handoff pack (no API)",
+    }  # fmt: skip
+
+
 def brief(project: Project, name: str, org: OrgMetadata) -> dict:
     plan = plan_for_functions(project)
     fn = find_function(plan, name)
+    if isinstance(fn, AppFunctionItem):
+        return app_brief(plan, fn, org)
     catalog = field_catalog(plan, org)
     modules = sorted({r.split(".")[0] for r in fn.uses_fields if "." in r})
     connections = [
@@ -145,7 +188,20 @@ def brief(project: Project, name: str, org: OrgMetadata) -> dict:
     }
 
 
-def render_header(plan: Plan, fn: FunctionItem) -> str:
+def render_header(plan: Plan, fn: FunctionItem | AppFunctionItem) -> str:
+    if isinstance(fn, AppFunctionItem):
+        built = "by the Builder (copilot apply)" if fn.app == "books" else "by hand: no API"
+        return "\n".join([
+            HEADER_START,
+            f"  Function    : {fn.name}   (plan {fn.id}, v{plan.version})",
+            f"  App         : Zoho {fn.app.capitalize()}, {fn.where}",
+            f"  Purpose     : {fn.purpose}",
+            f"  Where       : {APP_PLACES[fn.app].format(where=fn.where)}",
+            f"  Runs when   : {fn.runs_when}",
+            "  Connections : " + (", ".join(fn.connections) or "none"),
+            f"  Created     : {built}. NOT attached to anything automatically.",
+            HEADER_END,
+        ])  # fmt: skip
     triggers = triggers_for(plan, fn)
     lines = [
         HEADER_START,

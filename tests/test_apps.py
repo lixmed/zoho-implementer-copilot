@@ -223,7 +223,7 @@ def test_without_apps_the_report_says_what_it_did_not_see(suite):
     profile, reader = open_read_client("live")
     r = impact.run(p, ChangeIntent(**REMOVE), profile, reader)
     areas = {n.area for n in r.not_checked}
-    assert {"Zoho Books", "Zoho Creator scripts"} <= areas
+    assert {"Zoho Books and Zoho People", "Zoho Creator scripts"} <= areas
     assert not any(q.url.path.startswith(("/books", "/creator")) for q in suite.seen)
 
 

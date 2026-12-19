@@ -55,7 +55,18 @@ python -m uv run copilot links test/real
 ```
 Check: are all links you know of there? Does "What was read" say `checked` for Books functions? If not, the function format differs from Zoho's file.
 
+People (read-only):
+```powershell
+python -m uv run copilot connect-app people --name "Paid People"
+```
+
 ## C. Writing (sandbox or test org only)
+For Books, use a Books organization with fake data only:
+```powershell
+python -m uv run copilot connect-app books --name "Test Books" --slug test-books --test --allow-writes
+```
+Plan one Books field and one Books function together with the CRM items, then `apply`, `verify`, `rollback` as below. Check in Books that the function is not attached to anything.
+
 Connect again with write access. Zoho asks twice:
 ```powershell
 python -m uv run copilot connect --name "Paid Sandbox" --slug paid --env sandbox --allow-writes --allow-test-records --test-modules Leads,Deals
