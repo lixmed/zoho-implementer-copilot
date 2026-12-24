@@ -7,6 +7,7 @@ that could not be read, needs a person: it is never marked as done here.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -66,11 +67,13 @@ def check_items(
     tests: dict[str, dict],
     apps: list | None = None,
     exports: list[tuple[str, str, str]] | None = None,
+    test_ids: Callable[[str], list] | None = None,
 ) -> list[ItemCheck]:
     """`saved`: function name -> the code that was pushed. `tests`: name -> last test run.
-    `apps`: the setup of the project's Creator, Books and People."""
+    `apps`: the setup of the project's other apps, test accounts first. `test_ids`: the test
+    accounts that code names, given when it is a live org that is checked."""
     c = _Checker(plan, live, codes, saved, tests)
-    c.apps, c.exports = apps, exports
+    c.apps, c.exports, c.test_ids = apps, exports, test_ids
     return [c.item(i) for i in plan.items]
 
 
@@ -117,6 +120,12 @@ class _Checker:
             out.status = "different"
         return out
 
+    def left_from_testing(self, code: str, out: ItemCheck) -> bool:
+        """Code in a live org that still works with a test account."""
+        found = self.test_ids(code) if self.test_ids else []
+        out.differences += [f"it still works with the test organization {s.test.account}, {s.test.label()}" for s in found]  # fmt: skip
+        return bool(found)
+
     # ---- other apps
 
     def app_item(self, it, out: ItemCheck) -> None:
@@ -124,10 +133,14 @@ class _Checker:
         from copilot.deluge.orgcode import normalized
 
         title = profiles.title(it.app)
-
-        setup = next((s for s in self.apps or [] if s.connection.app == it.app), None)
+        mine = [s for s in self.apps or [] if s.connection.app == it.app]
+        if self.live.environment == "production":
+            mine = [s for s in mine if s.connection.live]
+        setup = next(iter(mine), None)
         if setup is None:
-            raise _Unread(f"no {title} connected to the project")
+            which = "live " if self.live.environment == "production" else ""
+            raise _Unread(f"no {which}{title} connected to the project")
+        title = setup.connection.label()
         if any(s.status == "failed" for s in setup.sources):
             raise _Unread(f"{title} could not be read completely")
         if isinstance(it, AppFunctionItem):
@@ -140,16 +153,18 @@ class _Checker:
                         )
                         return
             if it.app != "books":
-                raise _Unread(f"{title} has no API to read functions. Confirm it by hand")
+                raise _Unread(f"{profiles.title(it.app)} has no API to read functions. Confirm it by hand")  # fmt: skip
             f = next((x for x in setup.functions if x.api_name == it.name), None)
             if f is None:
                 out.status = "missing"
-                out.differences.append(f"Books has no function '{it.name}'")
+                out.differences.append(f"{title} has no function '{it.name}'")
                 return
-            out.evidence.append(f"Books function '{it.name}' exists ({f.category})")
+            out.evidence.append(f"{title} has the function '{it.name}' ({f.category})")
             if f.code is None:
                 raise _Unread("its code could not be read")
-            if it.name in self.saved and normalized(f.code) != normalized(self.saved[it.name]):
+            if self.left_from_testing(f.code, out):
+                pass
+            elif it.name in self.saved and normalized(f.code) != normalized(self.saved[it.name]):
                 out.differences.append("the code in Books is not the code saved in this project")
             elif it.name in self.saved:
                 out.evidence.append("its code is the code saved in this project")
@@ -382,6 +397,8 @@ class _Checker:
         out.evidence.append(f"function {it.name} exists (id {f['id']})")
         if self.codes.get(it.name) is None:
             raise _Unread("its code could not be read from the org")
+        if self.left_from_testing(self.codes[it.name], out):
+            return
         if it.name not in self.saved:
             raise _Unread("there is no saved code in this project to compare it with")
         if f["code_sha"] != sha(self.saved[it.name]):

@@ -139,7 +139,8 @@
       "Save, reload the page, and check that the saved code is the one from this pack.",
       "Make it run: {runs_when}.",
       "Connections it needs: {connections}."
-    ]
+    ],
+    "connection_path": "Settings > Extension and Developer Data > Connections > New Connections"
   },
   "docs": "https://www.zoho.com/inventory/api/v1/",
   "unverified": [

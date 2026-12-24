@@ -35,6 +35,7 @@ from copilot.projects.workspace import Project
 HEADER_START = "/* COPILOT-HANDOFF"
 HEADER_END = "COPILOT-HANDOFF-END */"
 
+CONNECTIONS_PATH = "Setup > Developer Hub > Connections > Create Connection"
 MENU_PATH = "Setup > Developer Hub > Functions > + Create New Function"
 CATEGORY_LABEL = {
     "automation": "Automation",
@@ -297,11 +298,21 @@ def load_function_code(project: Project, name: str) -> str:
     return strip_header(dg.read_text(encoding="utf-8"))
 
 
+def connection_places(plan: Plan, link: str) -> dict[str, str]:
+    """App -> its menu for connections, for every app whose code uses this one."""
+    from copilot.apps import profiles
+
+    used = {getattr(f, "app", "crm") for f in plan.items
+            if isinstance(f, (FunctionItem, AppFunctionItem)) and link in f.connections}  # fmt: skip
+    return {profiles.title(app): CONNECTIONS_PATH if app == "crm" else profiles.get(app).build.connection_path
+            for app in sorted(used) or ["crm"]}  # fmt: skip
+
+
 def write_connections_md(project: Project, plan: Plan) -> Path:
     conns = [c for c in plan.items if isinstance(c, ConnectionItem)]
     users: dict[str, list[str]] = {}
     for f in plan.items:
-        if isinstance(f, FunctionItem):
+        if isinstance(f, (FunctionItem, AppFunctionItem)):
             for link in f.connections:
                 users.setdefault(link, []).append(f.name)
     out = [f"# Connections: {project.slug} (plan v{plan.version})", ""]
@@ -314,8 +325,10 @@ def write_connections_md(project: Project, plan: Plan) -> Path:
             f"- Service: {c.service}",
             f"- Link name: `{c.link_name}` (must match the code exactly)",
             f"- Used by: {', '.join(users.get(c.link_name, [])) or 'nothing yet'}",
-            "- Create in: Setup > Developer Hub > Connections > Create Connection "
-            "(the client's admin authorizes it)",
+            *[
+                f"- Create in {app}: {path} (the client's admin authorizes it)"
+                for app, path in connection_places(plan, c.link_name).items()
+            ],
             "- Minimum scopes:",
             *[f"  - `{s.scope}`: {s.reason}" for s in c.scopes],
             "",

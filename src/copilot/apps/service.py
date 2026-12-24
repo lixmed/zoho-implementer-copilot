@@ -35,9 +35,10 @@ class ProjectApps:
 
 
 def load(project: Project, http=None, cached: dict | None = None) -> ProjectApps:
-    """`cached`: slug -> AppSetup, reused if present."""
-    out = ProjectApps()
-    for slug in project.info.apps:
+    """`cached`: slug -> AppSetup, reused if present. If an app is connected twice, the test account
+    comes first: that is where things are built and names are checked."""
+    out, registry = ProjectApps(), AppRegistry()
+    for slug in sorted(project.info.apps, key=lambda a: registry.get(a).live):
         if cached is not None and slug in cached:
             s = cached[slug]
         else:

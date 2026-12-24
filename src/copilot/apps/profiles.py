@@ -133,6 +133,8 @@ class BuildSpec(_Spec):
     hints: list[str] = Field(default_factory=list)
     type_names: dict[str, str] = Field(default_factory=dict, description="type in the plan -> on the screen")  # fmt: skip
     has_development: bool = False  # the app has its own development environment
+    connection_path: str = "My Connections > Create Connection"  # as in the general Deluge help
+    connection_hint: str = ""
 
 
 class Profile(_Spec):

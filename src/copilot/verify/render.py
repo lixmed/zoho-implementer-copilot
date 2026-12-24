@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 
+from copilot.orgs.registry import shown
 from copilot.verify.service import LABEL, VerifyReport
 
 
@@ -16,7 +17,8 @@ def render_verify_md(r: VerifyReport) -> str:
     count = Counter(LABEL[x.status] for x in r.requirements)
     out = [
         f"# Delivery check: {r.project} (v{r.version})", "",
-        f"Plan v{r.plan_version} compared with **{r.org}** ({r.environment}) on {r.checked_at:%Y-%m-%d %H:%M} UTC.", "",
+        f"Plan v{r.plan_version} compared with **{shown(r.org)}** ({r.environment}) on {r.checked_at:%Y-%m-%d %H:%M} UTC."
+        + (f" Other apps: {'; '.join(r.apps)}." if r.apps else ""), "",
         "**Requirements:** " + " · ".join(f"{n} {label}" for label, n in count.most_common()), "",
     ]  # fmt: skip
     if not r.complete:

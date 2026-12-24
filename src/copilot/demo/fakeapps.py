@@ -111,7 +111,8 @@ class FakeCreator:
 
 
 class FakeBooks:
-    def __init__(self):
+    def __init__(self, organization: str = "600001"):
+        self.organization = organization
         self.fields = {
             "invoice": [{"field_id": "f1", "label": "Deal", "api_name": "cf_deal_id", "data_type": "string", "is_active": True}]
         }  # fmt: skip
@@ -173,18 +174,18 @@ class FakeBooks:
     def handle(self, request: httpx.Request) -> httpx.Response:
         path, q = request.url.path.split("/books/v3/", 1)[1], request.url.params
         if request.method != "GET":
-            if q.get("organization_id") != "600001":
+            if q.get("organization_id") != self.organization:
                 return httpx.Response(400, json={"code": 6041, "message": "wrong organization"})
             return self._write(request, path, q)
         for part, status in self.broken.items():
             if part in path:
                 return httpx.Response(status, json={"code": 57, "message": "injected"})
         if path == "organizations":
-            rows = [{"organization_id": "600001", "name": "Acme Realty", "email": "omar@acme.test", "contact_name": "Omar"}]  # fmt: skip
+            rows = [{"organization_id": self.organization, "name": "Acme Realty", "email": "omar@acme.test", "contact_name": "Omar"}]  # fmt: skip
             return httpx.Response(
                 200, json={"code": 0, "message": "success", "organizations": rows}
             )
-        if q.get("organization_id") != "600001":
+        if q.get("organization_id") != self.organization:
             return httpx.Response(400, json={"code": 6041, "message": "wrong organization"})
         if path == "settings/fields":
             return httpx.Response(200, json={"code": 0, "fields": self.fields.get(q["entity"], [])})
@@ -255,6 +256,7 @@ class FakeSuite:
     def __init__(self, crm):
         self.crm, self.creator, self.books, self.seen = crm, FakeCreator(), FakeBooks(), []
         self.people = FakePeople()
+        self.other_books: dict[str, FakeBooks] = {}  # organization id -> a second organization
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         self.seen.append(request)
@@ -262,7 +264,8 @@ class FakeSuite:
         if path.startswith("/creator/"):
             return self.creator.handle(request)
         if path.startswith("/books/"):
-            return self.books.handle(request)
+            org = request.url.params.get("organization_id")
+            return self.other_books.get(org, self.books).handle(request)
         if path.startswith("/people/"):
             return self.people.handle(request)
         return self.crm.handle(request)

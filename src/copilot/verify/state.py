@@ -38,6 +38,14 @@ class OrgState(BaseModel):
         return next((f for f in self.fields.get(module, []) if f["api_name"] == api_name), None)
 
 
+class NoCrm(BaseModel):
+    """In place of the org, for a project that uses other Zoho apps but not CRM."""
+
+    slug: str
+    environment: str
+    zoho_org_id: str | None = None
+
+
 def sha(code: str | None) -> str | None:
     return hashlib.sha256(normalized(code).encode()).hexdigest() if code is not None else None
 

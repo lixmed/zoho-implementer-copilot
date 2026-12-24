@@ -159,7 +159,8 @@
       "Reload the page, and check that the saved code is the one from this pack.",
       "Make it run: {runs_when}. That is Settings > Workflow Rules (under Automation) > New Workflow Rule, with the action Functions.",
       "Connections it needs: {connections}."
-    ]
+    ],
+    "connection_path": "the Deluge editor of a function > Connections > Go To Connections > the + next to Add Connections"
   },
   "docs": "https://www.zoho.com/books/api/v3/",
   "unverified": [

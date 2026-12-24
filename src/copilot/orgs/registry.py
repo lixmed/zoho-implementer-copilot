@@ -20,6 +20,13 @@ from pydantic import BaseModel, Field
 Environment = Literal["production", "sandbox", "developer", "test"]
 # The only environments anything may write to. An allowlist: whatever is not here is refused.
 WRITABLE_ENVS = ("developer", "sandbox", "test")
+# In place of an org, for a project that uses other Zoho apps but not CRM. slugify never makes these.
+NO_CRM, NO_CRM_LIVE = "_apps", "_apps_live"
+
+
+def shown(org: str | None) -> str:
+    names = {NO_CRM: "the connected apps", NO_CRM_LIVE: "the connected live apps"}
+    return names.get(org, org or "-")
 
 
 class OrgProfile(BaseModel):

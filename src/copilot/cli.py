@@ -13,7 +13,15 @@ import httpx
 
 from copilot.auth import console, keys, oauth, secrets
 from copilot.auth.dc import DATA_CENTRES, dc_for_accounts_server, get_dc
-from copilot.orgs.registry import OrgProfile, OrgRegistry, environment_from_api_domain, slugify
+from copilot.orgs.registry import (
+    NO_CRM,
+    NO_CRM_LIVE,
+    OrgProfile,
+    OrgRegistry,
+    environment_from_api_domain,
+    shown,
+    slugify,
+)
 from copilot.orgs.session import open_read_client
 from copilot.zoho import metadata
 from copilot.zoho.client import ZohoAPIError, ZohoReadClient
@@ -75,11 +83,12 @@ def _shown(text: str) -> bool:
 
 
 def _confirm_test_run(name: str):
-    """Show what a test run will do. Calls that reach outside need a typed yes, once per list."""
+    """Show what a test run will do. Calls that reach outside need a typed yes, once per list, and
+    every time if they can write to a live account."""
     accepted: set[tuple[str, ...]] = set()
 
     def confirm(preview) -> bool:
-        if not preview.effects or preview.effects in accepted:
+        if not preview.live and (not preview.effects or preview.effects in accepted):
             return _shown(preview.text)
         if not _typed(name)(f"{preview.text}\nType {name} to run it anyway: "):
             return False
@@ -1063,20 +1072,21 @@ def cmd_verify(args: argparse.Namespace) -> int:
     if args.confirm:
         _require_human()
         prepared = service.prepare_confirmation(p, args.confirm, org.slug, args.note or "")
-        what = f"{args.confirm} is done in org '{org.slug}': {prepared.note}"
+        what = f"{args.confirm} is done in {shown(org.slug)}: {prepared.note}"
         if not _typed(args.confirm)(f"You confirm that {what}\nType {args.confirm} to confirm: "):
             print("Not confirmed.", file=sys.stderr)
             return 2
         service.confirm(p, prepared, _Unlock(f"Signing: {what}")())
         print(f"{args.confirm} confirmed (signed). Run copilot verify {p.slug} for a new report.")
         return 0
-    _, reader = open_read_client(org.slug)
+    reader = None if org.slug in (NO_CRM, NO_CRM_LIVE) else open_read_client(org.slug)[1]
     report, baseline = service.verify(p, org, reader)
     _utf8_output()
     print(render_verify_md(report))
     print(f"Saved: {p.path / 'verify' / f'verify.v{report.version}.md'}")
-    print("This is now the state `copilot drift` compares with." if baseline else
-          "Some areas failed to load, so `copilot drift` keeps comparing with the earlier state.")  # fmt: skip
+    if baseline is not None:
+        print("This is now the state `copilot drift` compares with." if baseline else
+              "Some areas failed to load, so `copilot drift` keeps comparing with the earlier state.")  # fmt: skip
     return 0 if report.ok else 3
 
 
@@ -1088,6 +1098,9 @@ def cmd_drift(args: argparse.Namespace) -> int:
 
     p = open_project(args.project)
     org = org_for(p, args.live)
+    if org.slug in (NO_CRM, NO_CRM_LIVE):
+        raise LookupError("drift compares the setup of a CRM org, and this project has none. For other apps "
+                          f"run copilot verify {p.slug} again: it compares every item of the plan")  # fmt: skip
     _, reader = open_read_client(org.slug)
     report = drift(p, org, reader)
     md = render_drift_md(report)

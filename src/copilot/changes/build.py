@@ -14,6 +14,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from copilot.changes.live import LiveOrg
+from copilot.orgs.registry import shown
 from copilot.planner.schema import (
     FieldItem,
     LayoutItem,
@@ -29,6 +30,14 @@ OpKind = Literal[
     "books_field", "books_function",
 ]  # fmt: skip
 APP_KINDS = ("books_field", "books_function")
+
+
+def needs_crm(plan: Plan) -> list[str]:
+    """Items this tool builds and checks in CRM, so the project needs a CRM org for them."""
+    return [i.id for i in plan.items
+            if plan.delivery.get(i.id) == "api" and i.kind not in ("app_field", "app_function")]  # fmt: skip
+
+
 OpStatus = Literal[
     "pending", "applied", "failed", "not_run", "rolled_back", "rollback_failed", "manual"
 ]
@@ -381,7 +390,7 @@ def _books(b: _Builder, items: list, apps: list | None, code_of) -> None:
             )
             continue
         s = setups[0]
-        req = {"app": s.connection.slug, "entity": it.where}
+        req = {"app": s.connection.slug, "account": s.connection.account, "entity": it.where}
         if it.kind == "app_field":
             if any(
                 f.get("label", "").strip().casefold() == it.label.strip().casefold()
@@ -460,7 +469,7 @@ def build_changeset(
 
 def render_preview(cs: ChangeSet) -> str:
     out = [
-        f"# Change set {cs.id}: {cs.project} (plan v{cs.plan_version}) -> {cs.org} ({cs.environment})",
+        f"# Change set {cs.id}: {cs.project} (plan v{cs.plan_version}) -> {shown(cs.org)} ({cs.environment})",
         "",
     ]
     if cs.errors:

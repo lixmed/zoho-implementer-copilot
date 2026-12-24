@@ -23,9 +23,16 @@ import httpx
 from copilot.audit.log import AuditLog
 from copilot.auth import keys
 from copilot.auth.keys import UnlockedKey
-from copilot.changes.build import ChangeSet, Operation, build_changeset, render_preview
+from copilot.changes.build import (
+    APP_KINDS,
+    ChangeSet,
+    Operation,
+    build_changeset,
+    needs_crm,
+    render_preview,
+)
 from copilot.changes.live import LiveOrg
-from copilot.orgs.registry import WRITABLE_ENVS, OrgRegistry
+from copilot.orgs.registry import NO_CRM, WRITABLE_ENVS, OrgRegistry, shown
 from copilot.orgs.session import open_read_client
 from copilot.orgs.write_access import Unlock, open_write_client
 from copilot.planner.store import ApprovedPlan, NotApprovedError, require_approved_plan
@@ -114,7 +121,10 @@ def list_changesets(project: Project) -> list[ChangeSet]:
 
 
 def _org_and_reader(project: Project, http: httpx.Client | None):
+    """(None, None) for a project that uses other apps but not CRM."""
     if not project.info.org:
+        if project.info.apps:
+            return None, None
         raise ApplyRefusedError("project has no linked org (copilot project new ... --org <slug>)")
     org = OrgRegistry().get(project.info.org)
     if org.environment not in WRITABLE_ENVS:
@@ -148,6 +158,15 @@ def _app_args(project: Project, plan, http) -> dict:
     return {"apps": linked.load(project, http).setups, "code_of": code_of}
 
 
+def _changeset(project: Project, plan, org, live: LiveOrg | None, http) -> ChangeSet:
+    if org is None and (crm := needs_crm(plan)):
+        raise ApplyRefusedError(f"{', '.join(crm)}: built in CRM, but the project has no linked org "
+                                f"(copilot project link {project.slug} --org <org>)")  # fmt: skip
+    # without CRM only Books is written to, and only if it is a test organization (_books_gate)
+    where = (org.slug, org.environment) if org else (NO_CRM, "test")
+    return build_changeset(plan, live, project.slug, *where, **_app_args(project, plan, http))
+
+
 def _books_gate(cs: ChangeSet) -> dict:
     """Every Books organization this change set writes to must be a test org with write access."""
     from copilot.apps.connection import WRITE_SCOPES, AppRegistry
@@ -156,6 +175,13 @@ def _books_gate(cs: ChangeSet) -> dict:
     out = {}
     for slug in sorted(cs.apps_needed()):
         c = AppRegistry().get(slug)
+        accounts = {o.request.get("account") for o in cs.operations
+                    if o.kind in APP_KINDS and o.request["app"] == slug}  # fmt: skip
+        if accounts - {None, c.account}:  # None: written by an older version
+            raise ApplyRefusedError(
+                f"'{slug}' is not the same Books organization it was when {cs.id} was made. "
+                "Nothing was changed"
+            )
         if c.environment != "test":
             raise ApplyRefusedError(
                 f"'{slug}' is not marked as a test organization, so it is never written to"
@@ -180,9 +206,7 @@ def _books_writers(conns: dict, key, http, audit, project: Project, version: int
 def preview(project: Project, http: httpx.Client | None = None) -> ChangeSet:
     """Read-only: what would change if the latest approved plan were applied now."""
     org, reader = _org_and_reader(project, http)
-    plan = _approved(project).plan
-    return build_changeset(plan, LiveOrg(reader), project.slug, org.slug, org.environment,
-                           **_app_args(project, plan, http))  # fmt: skip
+    return _changeset(project, _approved(project).plan, org, org and LiveOrg(reader), http)
 
 
 def _resolve(value: Any, created: dict[str, str]) -> Any:
@@ -299,16 +323,15 @@ def apply(
 ) -> ChangeSet:
     org, reader = _org_and_reader(project, http)
     approved = _approved(project)
-    live = LiveOrg(reader)
-    cs = build_changeset(approved.plan, live, project.slug, org.slug, org.environment,
-                         **_app_args(project, approved.plan, http))  # fmt: skip
+    live = LiveOrg(reader) if org else None
+    cs = _changeset(project, approved.plan, org, live, http)
     if cs.errors:
         raise ApplyRefusedError("change set has problems: " + "; ".join(cs.errors))
     if not cs.operations:
         return cs
     missing = sorted(
         s
-        for s in cs.scopes_needed()
+        for s in (cs.scopes_needed() if org else ())
         if s not in org.write_scopes and not _covered(s, org.write_scopes)
     )
     if missing:
@@ -317,9 +340,9 @@ def apply(
             f"(copilot connect --name '{org.name}' --slug {org.slug} --env {org.environment} --allow-writes)"
         )
     books_conns = _books_gate(cs)
-    cs.zoho_org_id = org.zoho_org_id
+    cs.zoho_org_id = org.zoho_org_id if org else None
     touched = sorted({o.module for o in cs.operations})
-    before = live.snapshot(touched)
+    before = live.snapshot(touched) if live else {}
     save(project, cs, before=before)
     if not confirm(render_preview(cs) + f"\nType the project slug ({project.slug}) to apply: "):
         return cs
@@ -329,7 +352,7 @@ def apply(
         approved.confirm_signed_by(key)
     except NotApprovedError as exc:
         raise ApplyRefusedError(str(exc)) from None
-    writer = open_write_client(org, key, http, audit, project.slug, approved.plan.version)
+    writer = open_write_client(org, key, http, audit, project.slug, approved.plan.version) if org else None  # fmt: skip
     books = _books_writers(books_conns, key, http, audit, project, approved.plan.version)
     created: dict[str, str] = {}
     failed = False
@@ -354,10 +377,11 @@ def apply(
     cs.status = "partial" if failed else "applied"
     save(project, cs, key)
     try:
-        reader.clear_cache()
-        live.refresh(touched)
-        after = live.snapshot(touched)
-        save(project, cs, key, after=after, diff=summarize_diff(before, after))
+        if live:
+            reader.clear_cache()
+            live.refresh(touched)
+            after = live.snapshot(touched)
+            save(project, cs, key, after=after, diff=summarize_diff(before, after))
     except ZohoAPIError as exc:  # the writes are done and recorded; only the comparison is missing
         save(project, cs, key, diff={"error": f"could not read the org afterwards: {exc}"})
     if failed and any(o.status == "applied" for o in cs.operations) and offer_rollback(cs):
@@ -377,7 +401,7 @@ def _covered(scope: str, granted: list[str]) -> bool:
 def describe_rollback(cs: ChangeSet, hard: bool) -> str:
     """What a rollback will do, step by step, in the order it will happen."""
     out = [
-        f"{'HARD' if hard else 'Soft'} rollback of {cs.id} in org '{cs.org}' ({cs.environment}):"
+        f"{'HARD' if hard else 'Soft'} rollback of {cs.id} in {shown(cs.org)} ({cs.environment}):"
     ]
     for op in reversed([o for o in cs.operations if o.status == "applied"]):
         k, req = op.kind, op.request
@@ -432,25 +456,26 @@ def rollback(
     applied = [o for o in cs.operations if o.status == "applied"]
     if not applied:
         return cs
-    if project.info.org != cs.org:
+    if cs.org not in (NO_CRM, project.info.org):
         raise ApplyRefusedError(
             f"change set {cs.id} was applied to org {cs.org!r}, but the project is now linked to "
             f"{project.info.org!r}. Nothing was changed"
         )
-    org, reader = _org_and_reader(project, http)
-    if (org.zoho_org_id, org.environment) != (cs.zoho_org_id, cs.environment):
+    org, reader = _org_and_reader(project, http) if cs.org != NO_CRM else (None, None)
+    if org and (org.zoho_org_id, org.environment) != (cs.zoho_org_id, cs.environment):
         raise ApplyRefusedError(
             f"'{org.slug}' is not the same Zoho org it was when {cs.id} was applied. "
             "Nothing was changed"
         )
+    books_conns = _books_gate(cs)
     if not confirm(describe_rollback(cs, hard)):
         raise ApplyRefusedError("rollback cancelled. Nothing was changed")
     key = unlock()
     if key.public_key != public_key:
         raise ApplyRefusedError("the change set was not signed with your key. Nothing was changed")
-    live = LiveOrg(reader)
-    w = open_write_client(org, key, http, audit, project.slug, cs.plan_version)
-    books = _books_writers(_books_gate(cs), key, http, audit, project, cs.plan_version)
+    live = LiveOrg(reader) if org else None
+    w = open_write_client(org, key, http, audit, project.slug, cs.plan_version) if org else None
+    books = _books_writers(books_conns, key, http, audit, project, cs.plan_version)
     for op in reversed(applied):
         try:
             res = _undo(w, live, op, hard, books)

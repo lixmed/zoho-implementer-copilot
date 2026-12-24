@@ -134,6 +134,13 @@ BOOKS_TYPES = {"string", "number", "amount", "date", "dropdown", "check_box", "m
                "url", "phone", "percent", "decimal", "lookup", "autonumber", "formula", "image", "attachment"}  # fmt: skip
 
 
+def _in_crm(item) -> bool:
+    """Does it name anything in CRM that could be compared with an org?"""
+    if isinstance(item, IntegrationItem):
+        return "crm" in (item.source_app, item.target_app)
+    return not isinstance(item, (AppFieldItem, AppFunctionItem, ConnectionItem))
+
+
 def app_item_name(i) -> str:
     return f"{i.app}:{i.where}.{i.label if isinstance(i, AppFieldItem) else i.name}"
 
@@ -369,7 +376,7 @@ def validate(
             elif not field_ok(*parsed):
                 err(owner, f"field {ref!r} does not exist in the org or this plan")
 
-    if not org.available:
+    if not org.available and any(_in_crm(i) for i in draft.items):
         warn(None, "org metadata unavailable: field/module names were NOT checked against the org")
 
     planned_links = {i.link_name for i in draft.items if isinstance(i, ConnectionItem)}

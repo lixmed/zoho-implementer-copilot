@@ -44,7 +44,8 @@
     ],
     "hints": [
       "People has no development environment: only a test account is allowed."
-    ]
+    ],
+    "connection_path": "Settings > Developer Space > Connections > My Connections > Create Connection"
   },
   "docs": "https://www.zoho.com/people/api/overview.html",
   "unverified": [

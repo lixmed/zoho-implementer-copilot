@@ -24,6 +24,7 @@ import httpx
 import keyring
 from pydantic import BaseModel, Field
 
+from copilot.apps import golive
 from copilot.audit.log import AuditLog
 from copilot.auth.keys import UnlockedKey
 from copilot.auth.secrets import SERVICE
@@ -59,6 +60,7 @@ class TestPreview:
 
     text: str
     effects: tuple[str, ...]
+    live: bool = False  # it can write to a live account of another app: ask every time
 
 
 class TestRun(BaseModel):
@@ -181,11 +183,10 @@ def _context(project: Project, http):
     return org, reader
 
 
-def _preview(
-    reader: ZohoReadClient, fn: dict, saved: str, cases: list, org: OrgProfile
+def preview_of(
+    code: str | None, saved: str, why: str, name: str, cases: list, org: OrgProfile, live: list[str]
 ) -> TestPreview:
-    name = fn["api_name"]
-    code, why = orgcode.read_code(reader, str(fn["id"]))
+    """`code`: as it is in the org, None if it can't be read (`why`). `live`: what it can write to."""
     lines = [f"Run {name} {len(cases)} time(s) in org '{org.slug}' ({org.environment})."]
     records = sorted({c.module for c in cases if c.record})
     if records:
@@ -204,7 +205,10 @@ def _preview(
         lines += [f"  - {e}" for e in effects]
     else:
         lines.append("No calls that reach outside the function were found in its code.")
-    return TestPreview("\n".join(lines), tuple(effects))
+    if live:
+        lines += ["", f"LIVE: it can write to the client's own {' and '.join(live)}. That makes real records, "
+                  "which you have to remove yourself. Better: a test organization, if the app has one."]  # fmt: skip
+    return TestPreview("\n".join(lines), tuple(effects), bool(live))
 
 
 def run_tests(
@@ -244,7 +248,9 @@ def run_tests(
                              "been removed. Regenerate it in Zoho, then: copilot deluge set-url")  # fmt: skip
         return _finish(project, run)
 
-    if not confirm(_preview(reader, fn, code, cases, org)):
+    there, why = orgcode.read_code(reader, str(fn["id"]))
+    live = golive.writes_to_live(project, there or code)
+    if not confirm(preview_of(there, code, why, fn["api_name"], cases, org, live)):
         run.setup_problem = "not confirmed, so nothing was run"
         return _finish(project, run)
     key = unlock()

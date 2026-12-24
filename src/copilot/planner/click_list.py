@@ -9,7 +9,7 @@ from __future__ import annotations
 import itertools
 import re
 
-from copilot.apps import profiles
+from copilot.apps import golive, profiles
 from copilot.apps.handoff import fill, screen_type
 from copilot.apps.handoff import steps as app_steps
 from copilot.deluge import handoff
@@ -54,6 +54,8 @@ class _List:
         self.functions = {i.name: i for i in plan.items if i.kind in ("function", "app_function")}
         self.labels = {(i.module, i.api_name): i.field_label for i in plan.items if i.kind == "field"}  # fmt: skip
         self.folder = project.path / "handoff" / "functions"
+        # functions that hold the id of a test account: name -> which
+        self.swaps = golive.functions(project, plan) if live else {}
 
     # ------------------------------------------------ CRM: (where, steps, table, notes)
 
@@ -148,20 +150,42 @@ class _List:
             "validation": f"Use it: {MODULES} > the module > Validation Rules, validation type Using a function.",
         }.get(i.category)  # fmt: skip
         links = [f"The connection has to be there first: {', '.join(f'`{c}`' for c in i.connections)}."] if i.connections else []  # fmt: skip
-        return handoff.MENU_PATH.replace("+ ", ""), [*links, *steps, *([how] if how else [])], []
+        return handoff.MENU_PATH.replace("+ ", ""), [*links, *steps, *([how] if how else [])], self.ids([core, i.name])  # fmt: skip
+
+    def path(self, name: str):
+        found = self.swaps.get(name)
+        ready = found and all(s.live for s in found)
+        return (golive.live_dir(self.project) if ready else self.folder) / f"{name}.dg"
 
     def code(self, name: str) -> str:
-        path = self.folder / f"{name}.dg"
-        if not path.exists():
+        if not (self.folder / f"{name}.dg").exists():
             return "Its code is not saved yet: write it with the write_deluge prompt."
-        return f"Replace the code with the one in `{path}`, only the part below the header. Save."
+        return f"Replace the code with the one in `{self.path(name)}`, only the part below the header. Save."  # fmt: skip
+
+    def ids(self, names: list[str]) -> list[str]:
+        """What to know about the ids of accounts in the code of these functions."""
+        out = []
+        for name in names:
+            for s in self.swaps.get(name, []):
+                title, test = profiles.title(s.test.app), f"{s.test.account} ({s.test.label()})"
+                if s.live:
+                    out.append(f"The code of `{name}` was tried with {test}. That file already has the live organization, {s.live.account}.")  # fmt: skip
+                else:
+                    out.append(f"**The code of `{name}` still writes to {test}.** Connect the live {title} (read-only: `copilot connect-app {s.test.app} --name <name>`), "
+                               "link it and export this list again: then the code comes with its id. Or change the id yourself.")  # fmt: skip
+        return out
 
     def connection(self, i):
-        return "Setup > Developer Hub > Connections > Create Connection", [
+        places = handoff.connection_places(self.plan, i.link_name)
+        steps = [
             f"Service: {i.service}. Name: **{i.connection_name}**. Link name, exactly: `{i.link_name}`.",
             "Permissions, these and no others: " + "; ".join(f"`{s.scope}`: {s.reason}" for s in i.scopes) + ".",
-            "Create and Connect. An administrator of the client signs in and accepts.",
-        ], []  # fmt: skip
+            "Create it. An administrator of the client signs in and accepts.",
+        ]  # fmt: skip
+        if len(places) > 1:
+            steps.append("Code in each of these apps uses it, so make it in each, with the same link name.")  # fmt: skip
+        hints = [p.build.connection_hint for a, p in profiles.all_profiles().items() if profiles.title(a) in places]  # fmt: skip
+        return "; ".join(f"{app}: {path}" for app, path in places.items()), steps, [h for h in hints if h]  # fmt: skip
 
     def validation_rule(self, i):
         return f"{MODULES} > {i.module} > Validation Rules > Create New Validation Rule", [
@@ -231,14 +255,20 @@ class _List:
                      "What depends on each other goes together.",
                      "Try it in Stage. Then Publish > Production, choose the version, Publish Now."]  # fmt: skip
             notes = ["Zoho can notify users about it: check whom it lists. A published version can't be taken back."]  # fmt: skip
+            mine = [x.name for x in items if isinstance(x, AppFunctionItem)]
+            if ready := [n for n in mine if self.path(n).parent != self.folder]:
+                files = ", ".join(f"`{self.path(n)}`" for n in ready)
+                steps.insert(0, "Right before you publish, replace the code in Development: it still writes to the test organization. "
+                                f"The code for the live one is in {files}, below the header.")  # fmt: skip
+            notes += self.ids(mine)
         elif isinstance(i, AppFieldItem):
             title, where = f"Fields in {profiles.title(i.app)}, {i.where}", ""
             steps, rows, after = self.app_fields(items)
             notes = []
         elif isinstance(i, AppFunctionItem):
-            title, where, notes = f"{i.title}: `{i.name}` in {profiles.title(i.app)}", "", []
-            path = self.folder / f"{i.name}.dg"
-            code = handoff.load_function_code(self.project, i.name) if path.exists() else None
+            title, where, notes = f"{i.title}: `{i.name}` in {profiles.title(i.app)}", "", self.ids([i.name])  # fmt: skip
+            path = self.path(i.name)
+            code = handoff.load_function_code(self.project, i.name) if (self.folder / f"{i.name}.dg").exists() else None  # fmt: skip
             steps = [f"Have the code ready: `{path}`." if code else self.code(i.name), *app_steps(i, code)]  # fmt: skip
         elif i.kind == "field":
             title, notes = f"Fields in {i.module}", []

@@ -12,11 +12,12 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from copilot.apps import profiles
+from copilot.apps import golive, profiles
+from copilot.apps.connection import AppRegistry
 from copilot.changes.apply import list_changesets
 from copilot.deluge import handoff
 from copilot.deluge.testloop import TestRun
-from copilot.orgs.registry import OrgProfile, OrgRegistry
+from copilot.orgs.registry import NO_CRM, OrgProfile, OrgRegistry, shown
 from copilot.planner import store
 from copilot.planner.click_list import SANDBOX
 from copilot.planner.schema import Plan
@@ -80,12 +81,20 @@ class Step(BaseModel):
     items: list[str] = Field(default_factory=list)
 
 
+class Account(BaseModel):
+    """Another Zoho app that is linked to the project."""
+
+    app: str
+    label: str
+    live: bool
+
+
 class ProjectStatus(BaseModel):
     project: str
     org: str | None
     environment: str | None
     live_org: str | None
-    apps: list[str]
+    accounts: list[Account]
     files: int
     requirements: int
     unread: list[Unread]
@@ -109,7 +118,7 @@ def status(project: Project) -> ProjectStatus:
     newest = store.load_plan(project) if versions else None
     s = ProjectStatus(
         project=project.slug, org=project.info.org, environment=org and org.environment,
-        live_org=project.info.production_org, apps=project.info.apps, files=len(files),
+        live_org=project.info.production_org, accounts=_accounts(project), files=len(files),
         requirements=sum(not u.unread for f in files for u in f.units), unread=_unread(files, newest),
     )  # fmt: skip
     if newest:
@@ -130,6 +139,17 @@ def status(project: Project) -> ProjectStatus:
         s.live_checked = _live(project, plan)
     s.next = _next(project, s, newest)
     return s
+
+
+def _accounts(project: Project) -> list[Account]:
+    out, registry = [], AppRegistry()
+    for slug in project.info.apps:
+        try:
+            c = registry.get(slug)
+        except LookupError:
+            continue  # removed from this machine
+        out.append(Account(app=c.app, label=c.label(), live=c.live))
+    return sorted(out, key=lambda a: a.live)  # where things are built comes first
 
 
 def _org(slug: str | None) -> OrgProfile | None:
@@ -168,7 +188,7 @@ def _day(at: datetime) -> str:
 def _applied(project: Project) -> dict[str, _Event]:
     out: dict[str, _Event] = {}
     for cs in list_changesets(project):
-        if cs.org != project.info.org or cs.status == "preview":
+        if cs.org not in (project.info.org, NO_CRM) or cs.status == "preview":
             continue
         at, ops = cs.changed_at or cs.created_at, {}
         for op in cs.operations:
@@ -253,7 +273,8 @@ def _items(project: Project, plan: Plan) -> tuple[list[ItemState], Checked | Non
     applied, browser = _applied(project), _in_browser(project, plan)
     waiting = {i: q.id for q in plan.questions for i in q.blocks}
     confirmed, confirmed_at = _confirmed(project, plan)
-    report = delivery.latest_report(project, project.info.org) if project.info.org else None
+    target = project.target()
+    report = delivery.latest_report(project, target) if target else None
     if report and report.plan_version != plan.version:
         report = None
     seen = {c.item_id: c for c in report.items} if report else {}
@@ -319,16 +340,16 @@ def _from_report(row: ItemState, c: ItemCheck, at: datetime) -> None:
 
 def _confirmed(project: Project, plan: Plan) -> tuple[dict[str, str], datetime | None]:
     """Items a person signed for, and when they last did."""
-    if not project.info.org:
+    if not (org := project.target()):
         return {}, None
     checks = [ItemCheck(item_id=i.id, title=i.title, kind=i.kind, status="needs_manual_confirmation") for i in plan.items]  # fmt: skip
-    delivery.apply_confirmations(project, plan, project.info.org, checks)
+    delivery.apply_confirmations(project, plan, org, checks)
     done = {c.item_id: c.evidence[-1] for c in checks if c.status == "confirmed_by_hand"}
-    return done, delivery.last_confirmation(project, project.info.org, set(done))
+    return done, delivery.last_confirmation(project, org, set(done))
 
 
 def _live(project: Project, plan: Plan) -> Checked | None:
-    slug = project.info.production_org
+    slug = project.target(live=True)
     report = delivery.latest_report(project, slug) if slug else None
     if report is None or report.plan_version != plan.version:
         return None
@@ -346,7 +367,7 @@ def _next(project: Project, s: ProjectStatus, newest: Plan | None) -> list[Step]
     steps = _before_approval(project, s, newest)
     current = s.approved is not None and s.approved == s.plan
     if s.approved is not None:
-        steps += _build(s)
+        steps += _build(s, project.target())
     finished = current and not steps and not any(i.state == "answer" for i in s.items)
     if s.questions and not any(x.who == "client" for x in steps):
         rows = [f"{q.id} {q.question}" + (f" ({_list(q.blocks)} depends on it)" if q.blocks else "") for q in s.questions]  # fmt: skip
@@ -388,7 +409,7 @@ def _before_approval(project: Project, s: ProjectStatus, newest: Plan | None) ->
                          command=f"copilot plan approve {slug} --version {newest.version}")]  # fmt: skip
 
 
-def _build(s: ProjectStatus) -> list[Step]:
+def _build(s: ProjectStatus, target: str | None) -> list[Step]:
     """What is left between the approval and a clean check, in an order that works."""
     slug, steps = s.project, []
 
@@ -408,16 +429,22 @@ def _build(s: ProjectStatus) -> list[Step]:
         step("you", f"Create in Zoho: {_named(connections)}. The scopes are in handoff/connections.md", connections)  # fmt: skip
 
     building = rows("apply", "push", "test")
-    if building and not s.org:
-        step("you", "Link the sandbox or developer org to build in", building, f"copilot project link {slug} --org <org>")  # fmt: skip
-    elif building:
+    connected = {a.app for a in s.accounts if not a.live}
+    unlinked = [i for i in building if (i.app not in connected if i.app != "crm" else not s.org)]
+    if crm := [i for i in unlinked if i.app == "crm"]:
+        step("you", "Link the sandbox or developer org to build in", crm, f"copilot project link {slug} --org <org>")  # fmt: skip
+    for app in dict.fromkeys(i.app for i in unlinked if i.app != "crm"):
+        step("you", f"Connect a {profiles.title(app)} test organization to build in, and link it to the project. "
+             f"Without one, build it by hand: copilot plan export {slug} live has every step",
+             [i for i in unlinked if i.app == app], f"copilot connect-app {app} --test --allow-writes --name <name>")  # fmt: skip
+    if building and not unlinked:
         attached = {i.function for i in rows("apply") if i.kind == "workflow"}
         pushes = sorted(rows("push"), key=lambda i: i.function not in attached)
         early = [i for i in pushes if i.function in attached]  # a rule can only run what exists
         for i in early:
             step("you", f"Push {_named([i])}", [i], f"copilot deluge push {slug} {i.function}")
         if todo := rows("apply"):
-            step("you", f"Apply {_named(todo)} to {s.org}. You see every change before it is made", todo, f"copilot apply {slug}")  # fmt: skip
+            step("you", f"Apply {_named(todo)} to {shown(target)}. You see every change before it is made", todo, f"copilot apply {slug}")  # fmt: skip
         for i in pushes[len(early) :]:
             step("you", f"Push {_named([i])}", [i], f"copilot deluge push {slug} {i.function}")
         for i in rows("test"):
@@ -431,11 +458,12 @@ def _build(s: ProjectStatus) -> list[Step]:
                  mine, f"copilot plan export {slug} steps")  # fmt: skip
     if links:
         step("you", f"Try with one test record each: {_named(links)}", links)
-    if not s.org:
+    if target is None or (unlinked and not s.org):
         return steps
     if s.checked is None or s.checked.outdated:
         again = ", because something changed since the last check" if s.checked else ""
-        step("you", f"Compare the org with the approved plan{again}", [], f"copilot verify {slug}")
+        what = "the org" if s.org else shown(target)
+        step("you", f"Compare {what} with the approved plan{again}", [], f"copilot verify {slug}")
     elif todo := [i for i in hand if i.to_confirm]:
         step("you", f"What the tool can't check, you sign for when it is done and tried: {_named(todo)}", todo,
              f'copilot verify {slug} --confirm {todo[0].item_id} --note "what you checked"')  # fmt: skip
@@ -445,24 +473,45 @@ def _build(s: ProjectStatus) -> list[Step]:
 def _deliver(project: Project, s: ProjectStatus) -> list[Step]:
     slug, steps = s.project, []
     if s.live_checked and not s.live_checked.problems:
+        again = "drift" if s.live_org else "verify"
         return [Step(who="you", what="It is live and checked. Later you can see what somebody changed there",
-                     command=f"copilot drift {slug} --live")]  # fmt: skip
+                     command=f"copilot {again} {slug} --live")]  # fmt: skip
     if s.live_checked:
         bad = [i for i in s.items if i.item_id in s.live_checked.problems]
         steps.append(Step(who="you", what=f"The live org is not as approved: {_named(bad)}", items=s.live_checked.problems))  # fmt: skip
     elif not any(project.exports_dir.glob(f"uat-v{s.approved}*.md")):  # in any language
         steps.append(Step(who="client", what="It is built and checked. Let the client try it, with the test script",
                           command=f"copilot plan export {slug} uat"))  # fmt: skip
-    if s.org and not s.live_checked and s.environment == "sandbox":
+    # apps where it was built in a test account: the live one still has nothing of it
+    built_in = {i.app for i in s.items} - {"crm"}
+    moves = [a for a in sorted(built_in) if profiles.get(a).build.has_development or any(x.app == a and not x.live for x in s.accounts)]  # fmt: skip
+    live = f"copilot plan export {slug} live"
+    if s.live_checked:
+        pass
+    elif s.environment == "sandbox":
         steps.append(Step(who="you", what=f"When the client agrees, deploy it. {SANDBOX}"))
-    elif s.org and not s.live_checked:
-        steps.append(Step(who="you", what="When the client agrees, do the same in the live org, step by step. "
-                          f"A {s.environment} org can't be deployed", command=f"copilot plan export {slug} live"))  # fmt: skip
-    if s.live_org:
-        steps.append(Step(who="you", what="Compare the live org with the plan", command=f"copilot verify {slug} --live"))  # fmt: skip
+        names = golive.functions(project, store.load_plan(project, s.approved))
+        if mine := [i for i in s.items if i.kind == "function" and i.function in names]:
+            steps.append(Step(who="you", what=f"Then replace the code of {_list([i.function for i in mine])} in the live org: "
+                              "a deploy takes it along as it is, with the id of your test organization", items=[i.item_id for i in mine],
+                              command=live))  # fmt: skip
+        if moves:
+            steps.append(Step(who="you", what=f"The sandbox does not take {_titles(moves)} along. Do that part step by step", command=live))  # fmt: skip
     elif s.org:
+        steps.append(Step(who="you", what="When the client agrees, do the same in the live org, step by step. "
+                          f"A {s.environment} org can't be deployed", command=live))  # fmt: skip
+    elif moves:
+        steps.append(Step(who="you", what=f"When the client agrees, do the same in the live {_titles(moves)}, step by step", command=live))  # fmt: skip
+    if s.org and not s.live_org:
         steps.append(Step(who="you", what="To check the live org afterwards, connect it (read-only) and link it",
                           command=f"copilot project link {slug} --production-org <org>"))  # fmt: skip
+    missing = [a for a in moves if not any(x.app == a and x.live for x in s.accounts)]
+    for app in missing:
+        steps.append(Step(who="you", what=f"To check the live {profiles.title(app)} afterwards, connect it (read-only) and link it",
+                          command=f"copilot connect-app {app} --name <name>"))  # fmt: skip
+    if s.live_org or (not s.org and any(a.live for a in s.accounts)):
+        steps.append(Step(who="you", what=f"Compare the live {'org' if s.live_org else 'accounts'} with the plan",
+                          command=f"copilot verify {slug} --live"))  # fmt: skip
     return steps
 
 
@@ -472,6 +521,10 @@ def _deliver(project: Project, s: ProjectStatus) -> list[Step]:
 def _list(names: list[str], most: int = 8) -> str:
     more = f" and {len(names) - most} more" if len(names) > most else ""
     return ", ".join(names[:most]) + more
+
+
+def _titles(apps: list[str]) -> str:
+    return " and ".join(profiles.title(a) for a in apps)
 
 
 def _count(n: int, what: str) -> str:
@@ -506,8 +559,8 @@ def render_status(s: ProjectStatus) -> str:
         line("Plan", f"v{s.plan}, not approved")
     line("CRM org", f"{s.org or 'none linked'}" + (f" ({s.environment})" if s.environment else "")
          + (f", live: {s.live_org}" if s.live_org else ""))  # fmt: skip
-    if s.apps:
-        line("Other apps", ", ".join(s.apps))
+    if s.accounts:
+        line("Other apps", ", ".join(a.label for a in s.accounts))
     if s.questions:
         line("Open questions", str(len(s.questions)))
         out += [f"  {q.id} {q.question}" for q in s.questions]
