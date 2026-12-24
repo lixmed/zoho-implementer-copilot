@@ -34,8 +34,7 @@ from copilot.orgs.registry import OrgProfile, OrgRegistry
 from copilot.orgs.session import open_read_client
 from copilot.orgs.write_access import save_write_token
 from copilot.planner import service, store
-from copilot.planner.render import render_change_request, render_signoff
-from copilot.planner.uat import render_uat_script
+from copilot.planner.export import change_request, export
 from copilot.projects.requirements import load_units
 from copilot.projects.workspace import create_project, link_orgs
 from copilot.verify import service as delivery
@@ -172,7 +171,7 @@ def _draft(units, mistake: bool) -> dict:
         ],
         "out_of_scope": [
             {"unit_id": u("Please keep"), "reason": "no change needed"},
-            {"unit_id": u("Call me on"), "reason": "contact details, not a requirement"},
+            {"unit_id": u("Call me on"), "reason": "contact details", "nothing_asked": True},
         ],
     }  # fmt: skip
 
@@ -256,14 +255,11 @@ def _run(out: Path) -> int:
 
     _say("5. Deliverables for the client")
     plan = store.load_plan(p)
-    units = load_units(p.requirements_dir)
-    (p.exports_dir / "signoff-v1.md").write_text(
-        render_signoff(plan, units, "Acme Realty"), encoding="utf-8"
-    )
-    (p.exports_dir / "uat-v1.md").write_text(
-        render_uat_script(plan, units, "Acme Realty"), encoding="utf-8"
-    )
-    print(f"[ok] sign-off doc and UAT script in {p.exports_dir}")
+    done = export(p, ["signoff", "uat"])
+    print(f"[ok] scope to sign and test script, as Word files, in {p.exports_dir}")
+    print("     (also in Arabic, once the agent has translated the plan's texts)")
+    for note in done.notes:
+        print(f"[!] {note}")
 
     _say("6. Deluge: static checks before anything reaches Zoho")
     catalog = handoff.field_catalog(plan, service.org_metadata(reader))
@@ -332,9 +328,7 @@ def _run(out: Path) -> int:
                            {"unit_id": _uid(units, "Please drop"), "reason": "the withdrawal itself"}]  # fmt: skip
     saved2 = service.save(p, v2, lambda: reader)
     old, new = store.load_plan(p, 1), store.load_plan(p, saved2["version"])
-    cr = render_change_request(store.diff_plans(old, new), old, new)
-    (p.exports_dir / "change-request-v1-to-v2.md").write_text(cr, encoding="utf-8")
-    print(cr)
+    print(change_request(p, old, new).text)
 
     _say('9. Another request: "remove the Negotiation stage". What depends on it?')
     _impact_step(p, units, v2, reader, human)

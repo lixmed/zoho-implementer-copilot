@@ -11,7 +11,7 @@ def test_demo_runs_offline_and_restores_environment(tmp_path, capsys, isolated):
     out = capsys.readouterr().out
     assert "validation catches a made-up field" in out and "Leads.Lead_Score" in out
     assert "applied 6 operations" in out and "soft rollback" in out
-    assert "Change request: plan v1" in out
+    assert "Acme Realty: change request" in out and "From plan v1 to v2" in out
     assert "verified in the org" in out and "copilot drift" in out
     assert (
         "Books function on invoice: 'check_deal'" in out and "writes to Books or Creator: 0" in out

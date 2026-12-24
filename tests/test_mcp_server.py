@@ -9,6 +9,7 @@ LOCAL_WRITE_TOOLS = {
     "analyze_impact",
     "save_scope",
     "record_build_step",
+    "save_client_texts",
 }
 
 

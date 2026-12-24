@@ -22,6 +22,7 @@ Claude reads the requirements and org metadata, drafts the plan, runs `check_pla
 uv run copilot plan approve acme-realty/phase-1
 uv run copilot plan export acme-realty/phase-1 signoff uat
 ```
+The last command writes [documents for the client](#documents-for-the-client).
 
 You type the project slug and your passphrase (`copilot keys init` creates the key). The prompt shows the plan's hash, and the same hash is at the top of the plan you read. If `plan.vN.md` doesn't match the JSON, approval is refused: run `copilot plan render`, then read it again. Changing the plan, or adding or editing a requirements file, cancels the approval.
 
@@ -30,7 +31,22 @@ Add the client's new email or doc to `requirements/` (don't edit old files; that
 ```powershell
 uv run copilot plan diff acme-realty/phase-1
 ```
-This compares the latest version against the last version you signed and writes `exports/change-request-vA-to-vB.md` with the items added, removed and changed, and the effort delta.
+This compares the latest version against the last version you signed. The change request says what is new and which sentence of the client asked for it, what is no longer included and why, what changed, and the hours of each. It has lines to sign.
+
+## Documents for the client
+`plan export` and `plan diff` write a Word file and the same text as Markdown into `exports/`:
+
+| | |
+|---|---|
+| `signoff` | What they asked for, in their own words, and what they get. What you need from them, what is not included, questions with room for the answer, lines to sign |
+| `uat` | A form to test with: what to try, whether it works, remarks. An item without an acceptance test says that you will show it to them, and the command names it |
+| `plan diff` | The change request |
+| `copilot scope` | The [pre-sale scope](#before-the-sale-a-scope-from-documents), to turn into an offer |
+
+- **Arabic:** add `--lang ar`. This tool's own sentences are translated already. The plan's texts are translated by your agent: use the `client_documents` prompt. If a text is missing, no document is written, so the client never gets half of each. A plan that is written in Arabic gives Arabic documents without this. Read them before you send them. You can correct `plans/texts.ar.json` by hand.
+- **Your letterhead:** put a Word file named `template.docx` into the workspace folder, or into a client's or project's folder. Its styles, header and footer are used, its text isn't.
+- **Your changes are kept:** if somebody has edited a Word file, the next export writes a new one next to it.
+- The Arabic sentences and the layout were checked in Word, but no native speaker has proofread them yet.
 
 ## How traceability works
 - Every sentence or bullet of every requirement file becomes a **unit** with an id like `kickoff:4`.
@@ -62,4 +78,4 @@ copilot scope client/project --rate 80 --currency EUR
 - Warnings: custom modules need Enterprise+, email notifications need an existing template, `.ALL` scopes, connections the plan doesn't create.
 
 ## Files
-`plans/plan.vN.json` (machine) · `plans/plan.vN.md` (you) · `plans/approvals.json` (who, when, and a signature over the plan and the requirements) · `exports/` (sign-off, UAT, change requests).
+`plans/plan.vN.json` (machine) · `plans/plan.vN.md` (you) · `plans/approvals.json` (who, when, and a signature over the plan and the requirements) · `plans/texts.ar.json` (translations) · `exports/` (Word files and Markdown for the client).

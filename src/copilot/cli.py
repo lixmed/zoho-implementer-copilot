@@ -851,8 +851,8 @@ def cmd_plan_approve(args: argparse.Namespace) -> int:
 
 
 def cmd_plan_diff(args: argparse.Namespace) -> int:
-    from copilot.planner.render import render_change_request
-    from copilot.planner.store import diff_plans, last_signed_version, load_plan
+    from copilot.planner.export import change_request
+    from copilot.planner.store import last_signed_version, load_plan
     from copilot.projects.workspace import open_project
 
     p = open_project(args.project)
@@ -861,34 +861,32 @@ def cmd_plan_diff(args: argparse.Namespace) -> int:
     if not old_v:
         print("Nothing to compare against (no approved or earlier version).", file=sys.stderr)
         return 1
-    old = load_plan(p, old_v)
-    md = render_change_request(diff_plans(old, new), old, new)
-    out = p.exports_dir / f"change-request-v{old.version}-to-v{new.version}.md"
-    out.write_text(md, encoding="utf-8")
-    print(md)
-    print(f"Saved: {out}")
+    return _written(lambda: change_request(p, load_plan(p, old_v), new, args.lang), show=True)
+
+
+def _written(write, show: bool = False) -> int:
+    """Write documents, and say which files there are."""
+    from copilot.planner.export import NotTranslatedError
+    from copilot.planner.word import WordFileOpenError
+
+    try:
+        done = write()
+    except (NotTranslatedError, WordFileOpenError) as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    if show:
+        print(done.text)
+    for line in (*(f"Wrote {f}" for f in done.files), *done.notes):
+        print(line)
     return 0
 
 
 def cmd_plan_export(args: argparse.Namespace) -> int:
-    from copilot.planner.render import render_signoff
-    from copilot.planner.store import load_plan
-    from copilot.planner.uat import render_uat_script
-    from copilot.projects.requirements import load_units
+    from copilot.planner.export import export
     from copilot.projects.workspace import open_project
 
     p = open_project(args.project)
-    plan = load_plan(p, args.version)
-    units = load_units(p.requirements_dir)
-    from copilot.apps.handoff import render_app_handoff
-
-    renderers = {"signoff": render_signoff, "uat": render_uat_script,
-                 "apps": lambda plan, units, client: render_app_handoff(p, plan)}  # fmt: skip
-    for kind in args.what:
-        out = p.exports_dir / f"{kind}-v{plan.version}.md"
-        out.write_text(renderers[kind](plan, units, p.info.client), encoding="utf-8")
-        print(f"Wrote {out}")
-    return 0
+    return _written(lambda: export(p, args.what, args.version, args.lang))
 
 
 def cmd_deluge_check(args: argparse.Namespace) -> int:
@@ -1035,6 +1033,7 @@ def cmd_build(args: argparse.Namespace) -> int:
 def cmd_scope(args: argparse.Namespace) -> int:
     """From the saved scope and the documents only. No org is read."""
     from copilot.planner import scope
+    from copilot.planner.export import Exported, write_word
     from copilot.projects.requirements import load_units
     from copilot.projects.workspace import open_project
 
@@ -1043,8 +1042,14 @@ def cmd_scope(args: argparse.Namespace) -> int:
     p = open_project(args.project)
     s = scope.load(p)
     _utf8_output()
-    print(scope.render_scope(s, load_units(p.requirements_dir), args.rate, args.currency))
-    return 0
+    md = scope.render_scope(s, load_units(p.requirements_dir), args.rate, args.currency)
+
+    def write() -> Exported:
+        out = Exported()
+        write_word(p, f"scope-v{s.version}", md, f"{p.slug}, scope v{s.version}", out)
+        return out
+
+    return _written(write, show=True)
 
 
 def cmd_verify(args: argparse.Namespace) -> int:
@@ -1481,11 +1486,15 @@ def build_parser() -> argparse.ArgumentParser:
     pd.add_argument("project")
     pd.add_argument("--old", type=int, help="default: latest approved version")
     pd.add_argument("--new", type=int, help="default: latest version")
+    pd.add_argument("--lang", choices=["ar", "en"], help="default: the language of the plan")
     pd.set_defaults(func=cmd_plan_diff)
-    pe = pl_sub.add_parser("export", help="client sign-off doc and/or UAT script")
+    pe = pl_sub.add_parser("export", help="documents for the client, as Word files")
     pe.add_argument("project")
-    pe.add_argument("what", nargs="+", choices=["signoff", "uat", "apps"])
+    pe.add_argument(
+        "what", nargs="+", choices=["signoff", "uat"], help="scope to sign, test script"
+    )
     pe.add_argument("--version", type=int)
+    pe.add_argument("--lang", choices=["ar", "en"], help="default: the language of the plan")
     pe.set_defaults(func=cmd_plan_export)
 
     ch = sub.add_parser("changes", help="preview or list change sets")

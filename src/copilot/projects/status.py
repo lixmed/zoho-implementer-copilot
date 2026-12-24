@@ -40,8 +40,6 @@ STATE_LABEL: dict[str, str] = {
     "answer": "waits for the client",
     "done": "done",
 }
-# what an item says besides what gets built: changing it doesn't make Zoho wrong
-_WORDS = ("rationale", "sources", "depends_on", "estimate_minutes", "acceptance_test", "addresses")
 
 
 class Unread(BaseModel):
@@ -247,7 +245,7 @@ def _changed(project: Project, item, event: _Event) -> bool:
 
 
 def _built(item) -> dict:
-    return item.model_dump(mode="json", exclude=set(_WORDS))
+    return item.model_dump(mode="json", exclude=set(store.ONLY_WORDS))
 
 
 def _items(project: Project, plan: Plan) -> tuple[list[ItemState], Checked | None]:

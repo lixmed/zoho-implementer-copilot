@@ -219,7 +219,7 @@ def render_scope(s: Scope, units: list[Unit], rate: float | None = None, currenc
     out += ["", "## Not included", "", *(f"- {_line(e.text)}" for e in s.exclusions), ""]
     if s.questions:
         out += ["## Open questions", ""]
-        out += [f"{n}. {_line(q.question)} _{_line(q.why_it_matters)}_" + (f" Affects {', '.join(q.affects)}." if q.affects else "")
+        out += [f"{n}. {_line(q.question)} ({_line(q.why_it_matters)})" + (f" Affects {', '.join(q.affects)}." if q.affects else "")
                 for n, q in enumerate(s.questions, 1)]  # fmt: skip
         out.append("")
     if s.not_a_requirement:

@@ -12,7 +12,7 @@ from copilot.auth import secrets
 from copilot.mcp_server import server as mcp_mod
 from copilot.orgs.registry import OrgProfile, OrgRegistry
 from copilot.planner import service, store
-from copilot.planner.render import render_change_request, render_signoff
+from copilot.planner.client_docs import render_change_request, render_signoff
 from copilot.planner.schema import PlanDraft
 from copilot.planner.validate import OrgMetadata, validate
 from copilot.projects.requirements import load_units
@@ -188,8 +188,9 @@ def test_change_request_diff(project):
     assert diff.estimate_delta_minutes == 5 - 45 - 10 + 10
     assert diff.questions_resolved == ["Q-001"]
 
-    cr = render_change_request(diff, v1, v2)
-    assert "P-007" in cr and "Removed" in cr and "-45m" in cr
+    cr = render_change_request(v1, v2, units, "Acme")
+    assert "(P-007, 0.1 h): data quality" in cr
+    assert "**Post hot leads to Slack** (P-005, 0.8 h)" in cr
 
 
 def test_signoff_quotes_client_words(project):

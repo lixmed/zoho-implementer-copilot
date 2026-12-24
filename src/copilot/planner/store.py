@@ -334,6 +334,8 @@ class PlanDiff(BaseModel):
 
 
 _IGNORED = {"sources"}  # citing more sentences is not a change to what gets built
+# what an item says besides what gets built: with only these changed, Zoho stays as it is
+ONLY_WORDS = ("rationale", "sources", "depends_on", "estimate_minutes", "acceptance_test", "addresses")  # fmt: skip
 
 
 def diff_plans(old: Plan, new: Plan) -> PlanDiff:

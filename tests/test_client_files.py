@@ -22,7 +22,7 @@ from test_requirements import minimal_pdf
 from copilot import cli
 from copilot.mcp_server import server as mcp
 from copilot.planner import scope, store
-from copilot.planner.render import render_signoff
+from copilot.planner.client_docs import render_signoff
 from copilot.planner.schema import PlanDraft
 from copilot.planner.validate import OrgMetadata
 from copilot.projects.requirements import load_units, requirements_hash
