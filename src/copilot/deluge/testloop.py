@@ -415,7 +415,7 @@ def fix_loop(
         # timestamps: a fix saved while the tests were still running must not be missed).
         before = tested_code.get(run.code_sha) or handoff.load_function_code(project, name)
         deadline = time.monotonic() + wait_seconds
-        while code_sha(after := handoff.load_function_code(project, name)) == run.code_sha:
+        while (after := _saved_code(project, name)) is None or code_sha(after) == run.code_sha:
             if time.monotonic() > deadline:
                 return run
             time.sleep(poll)
@@ -428,6 +428,15 @@ def fix_loop(
         run = run_tests(project, name, confirm_run, unlock, http=http)
         report(run)
     return run
+
+
+def _saved_code(project: Project, name: str) -> str | None:
+    """None while the file is being saved or has no code: that is not a fix, keep waiting."""
+    try:
+        code = handoff.load_function_code(project, name)
+    except (OSError, LookupError):
+        return None
+    return code if code.strip() else None
 
 
 def _diff(a: str, b: str) -> str:

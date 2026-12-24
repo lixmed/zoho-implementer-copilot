@@ -80,6 +80,17 @@ class DelugeSpec(_Spec):
     ignore_keys: list[str] = Field(default_factory=list)
     create_call: str = Field(description="template with {org} {where} {values} {connection}")
     new_id: str | None = Field(default=None, description="expression for the new record's id")
+    # updating: {record} is a text variable with the id, {report} is Creator's report
+    update_call: str | None = None
+    update_id_key: str | None = Field(default=None, description="the id goes into the values, under this key")  # fmt: skip
+    updated: str | None = Field(default=None, description="condition that is true after a good update")  # fmt: skip
+    no_update: list[str] = Field(default_factory=list, description="modules whose update needs full lists")  # fmt: skip
+    quiet: bool = Field(default=False, description="the docs say these calls start no workflows")
+    # finding a record: {key} is the field, {match} a text variable with the value
+    search_call: str | None = None
+    search_rows: str = "response"
+    search_id: str = "id"
+    search_limit: int = 200
 
 
 class BuildSpec(_Spec):

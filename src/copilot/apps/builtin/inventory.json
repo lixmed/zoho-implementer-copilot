@@ -47,7 +47,17 @@
       "updateRecord": 3
     },
     "create_call": "zoho.inventory.createRecord(\"{where}s\", \"{org}\", {values}, \"{connection}\")",
-    "new_id": "response.get(\"{singular}\").get(\"{singular}_id\")"
+    "new_id": "response.get(\"{singular}\").get(\"{singular}_id\")",
+    "update_call": "zoho.inventory.updateRecord(\"{where}s\", \"{org}\", {record}, {values}, \"{connection}\")",
+    "updated": "response.get(\"code\") == 0",
+    "no_update": [
+      "invoice",
+      "salesorder",
+      "purchaseorder",
+      "bill",
+      "package",
+      "compositeitem"
+    ]
   },
   "build": {
     "editor_url": "https://inventory.zoho.{tld}/app/{account}",
@@ -69,6 +79,7 @@
   },
   "docs": "https://www.zoho.com/inventory/api/v1/",
   "unverified": [
-    "The path of the custom fields is the one Zoho publishes for Books. Inventory's own docs don't mention it. If it is wrong, the fields count as not read."
+    "The path of the custom fields is the one Zoho publishes for Books. Inventory's own docs don't mention it. If it is wrong, the fields count as not read.",
+    "Updating: whether custom fields that are left out keep their value."
   ]
 }

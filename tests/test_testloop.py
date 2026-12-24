@@ -1,3 +1,4 @@
+import contextlib
 import threading
 import time
 
@@ -224,6 +225,44 @@ def test_fix_loop_waits_for_fix_confirms_push_and_reruns(env):
     assert final.all_passed
     assert [r.all_passed for r in reports] == [False, True]
     assert '+\tinfo "fixed";' in diffs[0]
+
+
+def test_a_half_saved_file_is_never_taken_for_a_fix(env, monkeypatch):
+    """Seen on Linux: the loop read the file while it was being saved, and offered to push nothing."""
+    p, rt = env
+    rt.define("mark_referral_core", lambda a, r: {"status": "ok"})
+    save(p, "mark_referral_core", CORE, [RECORD_TEST])
+    load, reads = handoff.load_function_code, []
+
+    def blank_at_first(project, name):
+        reads.append(name)
+        return "" if 3 <= len(reads) <= 5 else load(project, name)
+
+    monkeypatch.setattr(handoff, "load_function_code", blank_at_first)
+    shown = []
+    tl.fix_loop(p, "mark_referral_core", confirm_push=lambda d: shown.append(d), push=lambda c: {},
+                report=lambda r: None, confirm_run=yes, unlock=human.unlock, wait_seconds=0.5, poll=0.01)  # fmt: skip
+    assert len(reads) > 5 and shown == []
+
+
+def test_readers_see_the_old_or_the_new_code_but_nothing_in_between(env):
+    p, _ = env
+    save(p, "mark_referral_core", CORE, [])
+    new, seen, stop = CORE.replace('info "x"', 'info "fixed"'), set(), threading.Event()
+
+    def read():
+        while not stop.is_set():
+            with contextlib.suppress(PermissionError):  # Windows, at the moment of the swap
+                seen.add(handoff.load_function_code(p, "mark_referral_core"))
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    for n in range(60):
+        save(p, "mark_referral_core", CORE if n % 2 else new, [])
+    stop.set()
+    reader.join()
+    assert seen <= {CORE, new}
+    assert not list(handoff.handoff_dir(p).glob("*.tmp"))
 
 
 def test_fix_loop_declined_push_stops(env):

@@ -41,7 +41,7 @@ flowchart LR
 5. **Apply as a change set.** It previews every API call and its credits, applies after you confirm and enter your passphrase, stops at the first failure, and rolls back softly (hide or deactivate, never delete data). → [builder](docs/builder.md)
 6. **Prove it.** `copilot verify` compares the org with the approved plan and gives each requirement a status with evidence. Handoff items stay open until you sign for them. `copilot drift` shows what changed since, and which requirements it touches. → [verify](docs/verify.md)
 7. **Test in the sandbox.** Automation logic is written as a testable core function. Fake test records are created, checked and always cleaned up. The agent fixes failures, and you confirm each re-push. → [test loop](docs/test-loop.md)
-8. **Work across Zoho apps.** One plan can cover CRM, Books, Creator, People, Desk, Recruit, Inventory, Bigin, and any other Zoho app you describe in a small file. Integrations between them are checked on both sides and their Deluge is generated. Where Zoho has no API for building, an AI agent can do the approved steps in your browser, in a development or test account, after you start a session. You publish. → [apps](docs/apps.md), [browser builds](docs/browser-build.md)
+8. **Work across Zoho apps.** One plan can cover CRM, Books, Creator, People, Desk, Recruit, Inventory, Bigin, and any other Zoho app you describe in a small file. Integrations between them create or update records, are checked on both sides, and their Deluge is generated. Where Zoho has no API for building, an AI agent can do the approved steps in your browser, in a development or test account, after you start a session. You publish. → [apps](docs/apps.md), [browser builds](docs/browser-build.md)
 9. **Hand off the rest.** Anything Zoho has no API for (connections, validation rules, blueprints…) becomes a ready-to-place package: code with a placement header, scopes with reasons, a sign-off doc and a UAT script.
 
 ## Safety model: rules in the server, not in the prompt
@@ -133,9 +133,9 @@ Step-by-step guide: [docs/setup.md](docs/setup.md). Testing for free: [docs/test
 | 0 | Zoho API coverage research | ✅ |
 | 1 | OAuth, keychain, read-only MCP tools | ✅ |
 | 2 | Planner: traceability, change requests, sign-off and UAT | ✅ |
-| 3 | Deluge generation: live docs, static checks, gated push | ✅ |
-| 4 | Builder: change sets, soft rollback | ✅ |
-| 5 | Deluge test loop | ✅ |
+| 3 | Deluge generation: live docs, static checks, gated push | ✅ (push: fake only) |
+| 4 | Builder: change sets, soft rollback | ✅ (fake only) |
+| 5 | Deluge test loop | ✅ (fake only) |
 | 8 | One-command install, offline demo, docs | ✅ |
 | – | Change-impact analysis | ✅ (fake only) |
 | 6 | Evaluation: [engine numbers](docs/evals.md) in CI, model evals opt-in | engine ✅, model evals not run yet |

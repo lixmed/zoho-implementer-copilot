@@ -33,7 +33,12 @@
       "updateRecord": 2
     },
     "create_call": "zoho.recruit.addRecord(\"{where}\", {values}, 1, false, \"{connection}\")",
-    "new_id": "response.get(\"Id\")"
+    "new_id": "response.get(\"Id\")",
+    "update_call": "zoho.recruit.updateRecord(\"{where}\", {record}.toLong(), {values}, false, \"{connection}\")",
+    "updated": "response.get(\"code\") == null && response.get(\"Modified By\") != null",
+    "quiet": true,
+    "search_call": "zoho.recruit.searchRecords(\"{where}\", \"{key}|=|\" + {match}, 1, 200, \"ALL\", \"{connection}\")",
+    "search_id": "{RECRUIT}ID"
   },
   "build": {
     "editor_url": "https://recruit.zoho.{tld}/",
@@ -55,6 +60,7 @@
   },
   "docs": "https://www.zoho.com/recruit/developer-guide/apiv2/",
   "unverified": [
-    "Deluge examples use module labels in places, the API uses api names. Check the module name in generated code."
+    "Deluge examples use module labels in places, the API uses api names. Check the module name in generated code.",
+    "Updating: what a failed update answers is not in the docs. Success is recognised by 'Modified By' in the answer."
   ]
 }

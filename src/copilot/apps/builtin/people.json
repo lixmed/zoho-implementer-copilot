@@ -16,7 +16,10 @@
       "recordid"
     ],
     "create_call": "zoho.people.create(\"{where}\", {values}, \"{connection}\")",
-    "new_id": "response.get(\"result\").get(\"pkId\")"
+    "new_id": "response.get(\"result\").get(\"pkId\")",
+    "update_call": "zoho.people.update(\"{where}\", {values}, \"{connection}\")",
+    "update_id_key": "recordid",
+    "updated": "response.get(\"result\") != null"
   },
   "build": {
     "editor_url": "https://people.zoho.{tld}/",
