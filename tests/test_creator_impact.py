@@ -204,6 +204,77 @@ def test_every_finding_says_where_it_saw_it(exported):
             assert all(len(e.split(": ", 1)[-1]) > 3 for e in f.evidence) and f.evidence, f
 
 
+def changed(p, old, new):
+    assert old in SERVICE_DS
+    put(p, SERVICE_DS.replace(old, new, 1))
+
+
+def test_a_lookup_that_offers_only_some_records(exported):
+    """Published exports have `values = Orders[Status == "Paid"].ID`."""
+    changed(exported, "values  = Orders.ID", 'values  = Orders[Status == "Waiting" && Customer.Tier is not null && Priority == input.Status].ID')  # fmt: skip
+    this = ("Lookup that filters by the field", "field Visits.Order")
+    for form, field in (("Orders", "Status"), ("Customers", "Tier"), ("Visits", "Status")):
+        assert found(run(exported, "delete_field", form, field))[this].severity == "high"
+    assert this in found(run(exported, "remove_picklist_value", "Orders", "Status", value="Waiting"))  # fmt: skip
+    assert this not in found(run(exported, "remove_picklist_value", "Orders", "Status", value="Done"))  # fmt: skip
+    assert this in found(run(exported, "delete_form", "Customers"))
+    assert ("Lookup or subform in another form", "field Visits.Order") in found(run(exported, "delete_form", "Orders"))  # fmt: skip
+
+
+def test_a_formula_that_compares_with_an_option(exported):
+    changed(
+        exported,
+        "Ifnull(input.Subtotal,0) -",
+        'if(input.Status == "Waiting",0,\n\t\tinput.Priority) -',
+    )
+    this = ("Formula field", "field Orders.Total")
+    assert found(run(exported, "remove_picklist_value", "Orders", "Status", value="Waiting"))[this].severity == "high"  # fmt: skip
+    assert this not in found(run(exported, "remove_picklist_value", "Orders", "Status", value="Done"))  # fmt: skip
+    assert this in found(run(exported, "delete_field", "Orders", "Priority"))  # on the second line
+
+
+def test_merge_fields_in_a_mail_that_is_not_a_script(exported):
+    text = SERVICE_DS.replace('subject : "Reminder"', 'subject : "Visit on ${Visit_Date}"\nmessage : "Dear ${first_name}, about ${Order.Customer.Full_Name}"')  # fmt: skip
+    name = "Contact\n(\ntype = name\nfirst_name\n(\ntype = first_name\n)\n)\nVisit_Date\n\t\t\t("
+    put(exported, text.replace("Visit_Date\n\t\t\t(", name, 1))
+    mail = ("Workflow step that uses the field", "schedule 'Before a visit' (Visits)")
+    for form, field in (("Visits", "Visit_Date"), ("Visits", "Contact"), ("Customers", "Full_Name")):  # fmt: skip
+        f = found(run(exported, "delete_field", form, field))
+        assert mail in f and "Dear" not in str(f[mail].evidence), (form, field)
+    assert mail in found(run(exported, "delete_form", "Customers"))
+
+
+def test_a_step_that_sets_an_option(exported):
+    changed(exported, "hide Discount,Priority;", 'hide Discount,Priority;\nset_values\n(\nStatus = "Waiting"\n)')  # fmt: skip
+    this = ("Workflow step that uses the field", "workflow 'Form rules' (Orders)")
+    assert found(run(exported, "delete_field", "Orders", "Status"))[this].severity == "high"
+    assert found(run(exported, "remove_picklist_value", "Orders", "Status", value="Waiting"))[this].severity == "high"  # fmt: skip
+    assert this not in found(run(exported, "remove_picklist_value", "Orders", "Status", value="Done"))  # fmt: skip
+
+
+def test_an_option_that_is_only_near_the_field_is_still_shown(exported):
+    """A layout nobody has seen yet must not hide a reference."""
+    flow = 'Flow as "Order flow"\n{\ntype = blueprint\nform = Orders\nfield = Status\nstages = {"New","Waiting"}\n}\n'  # fmt: skip
+    changed(exported, "\t\tschedule\n\t\t{\n", "\t\tblueprint\n\t\t{\n" + flow + "\t\t}\n\t\tschedule\n\t\t{\n")  # fmt: skip
+    this = ("Option next to the field", "blueprint 'Order flow' (Orders)")
+    assert found(run(exported, "remove_picklist_value", "Orders", "Status", value="Waiting"))[this].severity == "medium"  # fmt: skip
+    assert this not in found(run(exported, "remove_picklist_value", "Orders", "Status", value="Done"))  # fmt: skip
+
+
+def test_switching_off_a_button_shows_the_report_that_has_it(exported):
+    r = service.run(exported, ChangeIntent(kind="deactivate_workflow", creator_app=APP, workflow="Close order", sources=["r:1"]))  # fmt: skip
+    assert ("Button in a report", "report 'All Orders' (Orders)") in found(r)
+
+
+def test_only_the_script_that_calls_the_api_is_shown(exported):
+    call = 'r = zoho.creator.getRecords("acme","service-desk","All_Orders","",1,10,"c");\nx = r.get("Items");\n'  # fmt: skip
+    changed(exported, "newOrder = insert", call + "newOrder = insert")
+    f = found(run(exported, "delete_field", "Orders", "Items"))
+    (hit,) = [x for (what, _), x in f.items() if what == "Code that uses it through the API"]
+    assert "Reorder after a visit" in hit.where and len(hit.evidence) == 1, hit
+    assert hit.evidence[0].endswith('x = r.get("Items");')
+
+
 # ---------------------------------------------------------------- options
 
 
@@ -346,11 +417,11 @@ def test_a_crm_function_that_fills_the_form_is_found(suite, project_with_connect
     p = open_project(p.slug)
     change = {"creator_app": "viewings", "module": "Viewing", "sources": ["r:1"]}
     f = found(service.run(p, ChangeIntent(kind="delete_field", field="Property_Name", **change)))
-    assert f["Code in another app", "CRM function 'push_invoice'"].severity == "high"
+    assert f["Code that uses it through the API", "CRM function 'push_invoice'"].severity == "high"
     f = found(service.run(p, ChangeIntent(kind="delete_form", **change)))
-    assert f["Code in another app", "CRM function 'push_invoice'"].severity == "high"
+    assert f["Code that uses it through the API", "CRM function 'push_invoice'"].severity == "high"
     f = found(service.run(p, ChangeIntent(kind="require_field", field="Deal", **change)))
-    assert f["Code in another app that adds records without the field", "CRM function 'push_invoice'"]  # fmt: skip
+    assert f["Code that adds records through the API without the field", "CRM function 'push_invoice'"]  # fmt: skip
 
 
 def test_an_unreadable_crm_is_not_hidden(suite, exported):  # noqa: F811

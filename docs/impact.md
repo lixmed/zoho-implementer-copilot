@@ -33,7 +33,7 @@ copilot impact acme/crm --creator-app "Service Desk" --kind delete_form --module
 
 | Read from | What |
 |---|---|
-| Exported file | forms, subforms, lookups and what they show, formulas, default options, report columns, conditions and grouping, workflows, field rules, schedules, approvals, buttons, functions, pages, permission sets |
+| Exported file | forms, subforms, lookups with what they show and which records they offer, formulas, default options, report columns, conditions, grouping and buttons, workflows, field rules, schedules, approvals, merge fields in mails, functions, pages, permission sets |
 | Creator connection (optional) | forms and fields as they are now, and lookups from other Creator apps. If the app has a form or field that the file lacks, the report asks for a new export |
 | CRM and Books functions (if linked), other exported Creator apps | code that uses this app through Creator's API |
 
@@ -94,9 +94,10 @@ For a change in a Creator app:
 | Reference | hide field | delete field | rename field | change field type | require field | rename picklist value | remove picklist value | delete form | delete report | Minutes |
 |---|---|---|---|---|---|---|---|---|---|---|
 | Lookup or subform in another form | – | – | – | – | – | – | – | high | – | 30–90 |
-| Lookup that shows the field | low | high | – | medium | – | – | – | – | – | 5–15 |
+| Lookup that shows the field | low | high | – | medium | – | – | – | high | – | 5–15 |
+| Lookup that filters by the field | medium | high | low | high | – | medium | high | high | – | 5–15 |
 | Two-way lookup | – | high | – | high | – | – | – | – | – | 15–45 |
-| Formula field | low | high | low | high | – | – | – | – | – | 10–30 |
+| Formula field | low | high | low | high | – | medium | high | high | – | 10–30 |
 | Default value of the field | – | – | – | – | – | medium | high | – | – | 2–5 |
 | Report on the form | – | – | – | – | – | – | – | high | – | 15–45 |
 | Report condition | medium | high | low | high | – | medium | high | high | – | 10–20 |
@@ -107,19 +108,21 @@ For a change in a Creator app:
 | Workflow condition | medium | high | low | high | – | medium | high | high | – | 10–20 |
 | Workflow step that uses the field | medium | high | low | high | – | medium | high | high | – | 5–15 |
 | Field rule that hides or locks the field | – | – | – | – | high | – | – | – | – | 5–15 |
+| Option next to the field | – | – | – | – | – | low | medium | – | – | 5–15 |
 | Script | medium | high | low | high | – | medium | high | high | high | 30–90 |
 | Script (weak match) | low | low | low | low | – | low | medium | low | medium | 10–30 |
 | Script that uses the field | – | – | – | – | – | low | low | – | – | 10–20 |
 | Script that adds records without the field | – | – | – | – | high | – | – | – | – | 15–45 |
 | Page | medium | medium | low | medium | – | low | medium | medium | medium | 15–45 |
-| Code in another app | medium | high | low | high | – | medium | high | high | high | 30–90 |
-| Code in another app that uses the form | low | low | low | low | – | low | low | – | low | 10–20 |
-| Code in another app that adds records without the field | – | – | – | – | high | – | – | – | – | 30–60 |
+| Code that uses it through the API | medium | high | low | high | – | medium | high | high | high | 30–90 |
+| Code that uses the form through the API | low | low | low | low | – | low | low | – | low | 10–20 |
+| Code that adds records through the API without the field | – | – | – | – | high | – | – | – | – | 30–60 |
 | Permission set | low | low | low | low | – | – | – | low | low | 2–5 |
 | Part of the export this tool doesn't know | low | medium | low | medium | low | low | medium | medium | medium | 10–30 |
 
 | When a workflow is deactivated | Severity | Minutes |
 |---|---|---|
+| Button in a report | medium | 5–10 |
 | Function it runs | medium | 10–30 |
 | Reads what the workflow writes | medium | 10–30 |
 

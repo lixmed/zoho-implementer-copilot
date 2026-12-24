@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -19,7 +20,14 @@ from copilot.apps.creator_app import App
 from copilot.apps.setup import ds_dir, ds_files
 from copilot.impact import collect
 from copilot.impact.code_refs import Code
-from copilot.impact.creator_refs import Finder, Place, function_place, workflow_place
+from copilot.impact.creator_refs import (
+    Finder,
+    Place,
+    function_place,
+    report_place,
+    scripts,
+    workflow_place,
+)
 from copilot.impact.resolve import UnresolvedError, norm, pick_one
 from copilot.impact.rules import (
     CREATOR_NOT_CHECKED,
@@ -45,8 +53,8 @@ from copilot.projects.workspace import Project
 
 _RANK = {"high": 0, "medium": 1, "low": 2}
 # What the export states itself. The rest is found by reading code.
-_EXACT = {"lookup", "lookup_shows", "two_way", "default", "report_of", "filter", "column", "sort",
-          "workflow_of", "trigger", "hides", "permission"}  # fmt: skip
+_EXACT = {"lookup", "lookup_shows", "lookup_filter", "two_way", "default", "report_of", "filter", "column",
+          "sort", "workflow_of", "trigger", "hides", "permission"}  # fmt: skip
 _READS = ("filter", "trigger", "condition", "code")
 _PLACE = "the Creator app"
 
@@ -295,6 +303,13 @@ def _switched_off(app: App, t: Target) -> tuple[list[Finding], list[str]]:
         text = [f"also run by: {', '.join(others)}" if others else "nothing else that was read runs it"]  # fmt: skip
         f = _finding(app, t, "deactivate_workflow", place, "runs", severity, rule, text, False)
         out[f.id] = f
+    severity, rule = CREATOR_WORKFLOW_RULES["button"]
+    for r in app.reports:
+        starts = re.finditer(rf"^\s*(workflow\s*=\s*{re.escape(w.link)})\b", app.code.bare[r.node.start : r.node.end], re.M)  # fmt: skip
+        if hits := {r.node.start + m.start(1) for m in starts}:
+            text = app.code.evidence(hits, t, _known(app))
+            f = _finding(app, t, "deactivate_workflow", report_place(r), "button", severity, rule, text, True)  # fmt: skip
+            out[f.id] = f
     severity, rule = CREATOR_WORKFLOW_RULES["downstream"]
     hits: dict[Place, list[str]] = defaultdict(list)
     for form, name in sorted(finder.writes(w)):
@@ -363,8 +378,10 @@ def _code_elsewhere(project, apps, mine: _Apps, app: App, reader, org_wide, chec
     for own, rows in (("CRM", crm), ("Books", books)):
         out += [_Outside(Place(f"{own.casefold()}:{f.id}", f"{own} function '{f.api_name}'"), f.code) for f in rows if f.code]  # fmt: skip
     for x in mine.exports:
-        name = "this app's own calls to Creator's API" if x is app else f"Creator app '{x.name}'"
-        out.append(_Outside(Place(f"app:{norm(x.name)}", name), x.text, by_line=True))
+        key, of = ("", "") if x is app else (f"app:{norm(x.name)}/", f" in the app '{x.name}'")
+        for place, part in scripts(x):  # one by one, so the lines shown are of the right script
+            place = Place(f"{key}{place.id}", place.label + of, place.active)
+            out.append(_Outside(place, x.text[part.node.start : part.node.end], by_line=True))
     if not mine.connected:
         not_checked.append(NotChecked(area="Other Creator apps", why="Creator is not connected to this project"))  # fmt: skip
     elif missing := [a.name for a in mine.connected if norm(a.name) not in {norm(x.name) for x in (*mine.exports, app)}]:  # fmt: skip

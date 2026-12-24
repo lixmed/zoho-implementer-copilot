@@ -53,6 +53,8 @@ class Finder:
         self.app, self.t, self.kind = app, target, kind
         self.code, self.bare, self.text = app.code, app.code.bare, app.text
         self.values = {v.casefold() for v in target.value_names} if kind in VALUE_KINDS else set()
+        own = app.forms[target.module].fields if target.module in app.forms else {}
+        self.names = {target.field, *(own[target.field].parts if target.field in own else ())}
         self._literal_at = [p for p, _ in self.code.literals]
 
     # ------------------------------------------------------------ everything in the app
@@ -70,7 +72,7 @@ class Finder:
         if self.app.root is None:
             return
         for r in self.app.reports:
-            yield Place(f"report:{r.link}", f"report '{r.label}' ({r.form})"), self.report(r)
+            yield report_place(r), self.report(r)
         for w in self.app.workflows:
             yield workflow_place(w), self.workflow(w)
         for f in self.app.functions:
@@ -93,31 +95,44 @@ class Finder:
                 uses: Uses = defaultdict(set)
                 at = f.node.start if f.node else -1
                 me = (form.link, f.link) == (self.t.module, self.t.field)
-                if self.kind == "delete_form":
-                    if f.ref == self.t.module and not f.ref_app and not self._inside(form.link):
-                        uses["lookup"].add(at)
+                if self.kind == "delete_form" and self._inside(form.link):
+                    continue
+                if self.kind == "delete_form" and f.ref == self.t.module and not f.ref_app:
+                    uses["lookup"].add(at)
                 elif me:
                     if f.default and f.default.casefold() in self.values:
                         uses["default"].add(at)
-                elif self.t.field:
-                    if f.ref == self.t.module and f.two_way == self.t.field:
+                elif self.kind != "delete_report":
+                    if self.t.field and f.ref == self.t.module and f.two_way == self.t.field:
                         uses["two_way"].add(at)
                     if f.node:
                         self._in_field(f, form.link, uses)
                 yield place, uses
 
     def _in_field(self, f, form: str, uses: Uses) -> None:
+        here = _Scope(form.split(".")[0], form if "." in form else None)
         for pos in self._words(f.node):
             block = self.app.root.at(pos)
-            if any(n in f.node.children and re.match(r"values|displayformat", n.header) for n in block.up()):  # fmt: skip
-                if self._owned(pos, _Scope(f.ref)) == "yes":
-                    uses["lookup_shows"].add(pos)
-            elif next((n for n in block.up() if n.kind == "(" and self._has_type(n)), f.node) is not f.node:  # fmt: skip
+            top = next((n for n in block.up() if n in f.node.children), None)
+            if next((n for n in block.up() if n.kind == "(" and self._has_type(n)), f.node) is not f.node:  # fmt: skip
                 continue  # a column of a subform, which is a field of its own
-            elif re.match(r"\s*(value|formula)\s*=", self._line(pos)):
-                row = form if "." in form else None
-                if self._owned(pos, _Scope(form.split(".")[0], row)) == "yes":
-                    uses["formula"].add(pos)
+            if top and re.match(r"displayformat\s*=", top.header):
+                cls, scope = "lookup_shows", _Scope(f.ref)
+            elif top and top.kind == "[" and re.match(r"values\s*=", top.header):
+                if f.ref_app and not re.search(r"\binput\.(\w+\.)*$", self.bare[top.start : pos]):
+                    continue  # a field of the other app
+                cls, scope = "lookup_filter", here
+            elif self._setting(f.node.start, pos) in ("value", "formula"):
+                cls, scope = "formula", here
+            else:
+                continue
+            if self._owned(pos, scope) == "yes" and (not self.values or self._compared(pos) == "yes"):  # fmt: skip
+                uses[cls].add(pos)
+
+    def _setting(self, start: int, pos: int) -> str:
+        """The `name = ...` that a position belongs to. A value can go over several lines."""
+        names = re.findall(r"^[ \t]*(\w[\w ]*?)[ \t]*=(?!=)", self.bare[start:pos], re.M)
+        return names[-1].casefold() if names else ""
 
     def _has_type(self, n: Node) -> bool:
         return bool(re.search(r"^\s*type\s*=", self.bare[n.start : n.end], re.M)) and bool(n.header)
@@ -178,16 +193,21 @@ class Finder:
                 uses[cls] |= hits
         if self.kind == "delete_report":
             return uses
+        named = False
         for pos in self._words(w.node):
-            if any(n.start <= pos < n.end for n in scripts) or self._is_setting(pos):
+            if any(n.start <= pos < n.end for n in scripts):
+                continue
+            block, line = self.app.root.at(pos), self._line(pos)
+            does = any(re.match(r"actions\b", n.header) for n in block.up())
+            if self._is_setting(pos) and not does:  # Status = "Done" is one, if it's an action
                 continue
             if self._owned(pos, _Scope(w.form)) != "yes":
                 continue
-            block, line = self.app.root.at(pos), self._line(pos)
             if re.match(r"\s*(on [a-z ]+ of |start\s*=)", line):
                 uses["trigger"].add(pos)
                 continue
             if self.values and self._compared(pos) != "yes":
+                named = True
                 continue
             if re.match(r"(form\s*=|actions\b)", block.header) and block.kind in "([":
                 uses["condition"].add(pos)
@@ -195,7 +215,25 @@ class Finder:
             uses["step"].add(pos)
             if re.match(r"\s*(hide|disable)\b", line):
                 uses["hides"].add(pos)
+        texts = [x for x in self._literals(w.node) if not any(n.start <= x[0] < n.end for n in scripts)]  # fmt: skip
+        if self.values:
+            seen = uses["step"] or uses["condition"] or uses["code"]
+            if named and not seen:
+                uses["near"] = {pos for pos, text in texts if text.casefold() in self.values}
+            return uses
+        for pos, text in texts:  # subject : "Your order ${Order_No}"
+            if self._merged_in(text, _Scope(w.form)):
+                uses["step"].add(pos)
         return uses
+
+    def _merged_in(self, text: str, scope: _Scope) -> bool:
+        """Is the target one of the merge fields in a text?"""
+        for m in _TEMPLATE.finditer(text):
+            *chain, last = m.group(1).split(".")
+            fits = last in self.names if self.t.field else bool(chain)
+            if fits and self._is_target(self._form_of(chain, scope) or set()):
+                return True
+        return False
 
     def _rows_of(self, n: Node, w: Part) -> str | None:
         for up in n.up():
@@ -216,7 +254,9 @@ class Finder:
         for pos, text in self._literals(n):
             if self.kind in ("delete_form", "delete_report"):
                 name = self.t.module if self.kind == "delete_form" else self.t.report
-                if re.search(rf"#\w+:{re.escape(name)}(?!\w)", text):
+                if re.search(rf"#\w+:{re.escape(name)}(?!\w)", text) or (
+                    self.kind == "delete_form" and self._merged_in(text, scope)
+                ):
                     uses["code"].add(pos)
                 elif text == name:
                     uses["code_weak"].add(pos)
@@ -225,10 +265,8 @@ class Finder:
                 values.add(pos)
             if text == self.t.field:
                 uses["code_weak"].add(pos)
-            for m in _TEMPLATE.finditer(text):
-                *chain, last = m.group(1).split(".")
-                if last == self.t.field and self._form_of(chain, scope) == {self.t.module}:
-                    uses["code"].add(pos)
+            if self._merged_in(text, scope):
+                uses["code"].add(pos)
         if self.kind == "require_field":
             return {"adds": self._adds_without(n)}
         if self.values:
@@ -440,9 +478,7 @@ class Finder:
     def runs(self) -> dict[str, set[Place]]:
         """Function -> what calls it."""
         out: dict[str, set[Place]] = defaultdict(set)
-        rows = [(workflow_place(w), w) for w in self.app.workflows]
-        rows += [(function_place(f), f) for f in self.app.functions]
-        for place, part in rows:
+        for place, part in scripts(self.app):
             for name in self.calls(part):
                 out[f"function:{name}"].add(place)
         return out
@@ -473,6 +509,15 @@ class Finder:
 
 def _has(text: str, name: str) -> bool:
     return bool(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text))
+
+
+def scripts(app: App) -> list[tuple[Place, Part]]:
+    rows = [(workflow_place(w), w) for w in app.workflows]
+    return rows + [(function_place(f), f) for f in app.functions]
+
+
+def report_place(r: Part) -> Place:
+    return Place(f"report:{r.link}", f"report '{r.label}' ({r.form})")
 
 
 def workflow_place(w: Part) -> Place:

@@ -280,7 +280,7 @@ def _from_browser(project: Project, plan: Plan, checks: list[ItemCheck]) -> None
 def _impact_modules(project: Project) -> set[str]:
     from copilot.impact.service import latest_reports
 
-    return {r.target.module for r in latest_reports(project) if r.target.module}
+    return {r.target.module for r in latest_reports(project) if r.target.module and not r.target.creator_app}  # fmt: skip
 
 
 def _requirements(plan: Plan, units: dict, checks: list[ItemCheck]) -> list[Requirement]:

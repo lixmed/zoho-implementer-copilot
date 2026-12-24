@@ -70,6 +70,7 @@ class FieldDef:
     ref: str | None = None  # the form a lookup or subform points to
     ref_app: str | None = None  # only if that form is in another app
     two_way: str | None = None  # the field on the other form
+    parts: list[str] = field(default_factory=list)  # of a name or an address: first_name, ...
     node: Node | None = None
 
 
@@ -245,6 +246,8 @@ class _Reader:
             for x in c.children:
                 if x.kind == "{" and re.match(r"values\s*=", x.header):
                     f.options = _TEXT.findall(self.app.text[x.start : x.end])
+            if f.type != "grid":
+                f.parts = [x.header.split()[-1] for x in c.children if x.header and self.prop(x, "type")]  # fmt: skip
             if m := re.fullmatch(r"(?:([\w-]+)\.)?(\w+)\.(\w+)", (self.prop(c, "values") or "").replace(" ", "")):  # fmt: skip
                 f.ref_app, f.ref = m.group(1), m.group(2)
             elif f.type == "grid":
