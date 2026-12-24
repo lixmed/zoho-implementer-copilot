@@ -49,7 +49,11 @@ python -m uv run copilot connect-app creator --name "Paid Creator"
 ```powershell
 python -m uv run copilot project link test/real --app paid-books --app paid-creator
 ```
-Export a Creator app that uses CRM (Settings > Application IDE > Export) and put the `.ds` file into the project's `apps` folder.
+Export a Creator app that uses CRM (Settings > Application IDE > Export) and put the `.ds` file into the project's `apps` folder. With the same file you can try a change in that app. It only reads:
+```powershell
+python -m uv run copilot impact test/real --creator-app "<app name>" --kind delete_form --module <form> --sources mail:1
+```
+Compare the report with what you know about the app: what is missing, and what is wrong?
 ```powershell
 python -m uv run copilot links test/real
 ```

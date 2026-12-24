@@ -904,8 +904,8 @@ def cmd_impact(args: argparse.Namespace) -> int:
     from copilot.projects.workspace import open_project
 
     p = open_project(args.project)
-    given = {k: getattr(args, k) for k in ("kind", "module", "field", "value", "workflow", "new_name",
-                                           "new_type", "sources") if getattr(args, k)}  # fmt: skip
+    given = {k: getattr(args, k) for k in ("kind", "creator_app", "module", "field", "value", "workflow",
+                                           "report", "new_name", "new_type", "sources") if getattr(args, k)}  # fmt: skip
     if given:
         intents = [ChangeIntent.model_validate(given)]
     else:
@@ -915,7 +915,9 @@ def cmd_impact(args: argparse.Namespace) -> int:
                              f"copilot impact {p.slug} --kind remove_picklist_value --module Deals "
                              "--field Stage --value Negotiation --sources <unit id>")  # fmt: skip
     _utf8_output()
-    org, reader = open_read_client(service.org_for(p))
+    org = reader = None
+    if any(not i.creator_app for i in intents):
+        org, reader = open_read_client(service.org_for(p))
     code = 0
     for intent in intents:
         result = service.run(p, intent, org, reader)
@@ -1533,10 +1535,15 @@ def build_parser() -> argparse.ArgumentParser:
     li = sub.add_parser("links", help="which code connects CRM, Creator, Books and other services")
     li.add_argument("project")
     li.set_defaults(func=cmd_links)
-    im = sub.add_parser("impact", help="what in the org depends on something you want to change")
+    im = sub.add_parser(
+        "impact", help="what depends on something you want to change in CRM or a Creator app"
+    )
     im.add_argument("project")
-    im.add_argument("--kind", help="e.g. remove_picklist_value, delete_field, deactivate_workflow")
-    for option in ("module", "field", "value", "workflow", "new-name", "new-type"):
+    im.add_argument(
+        "--kind", help="e.g. remove_picklist_value, delete_field, deactivate_workflow, delete_form"
+    )
+    im.add_argument("--creator-app", help="the Creator app that changes; --module is then the form")
+    for option in ("module", "field", "value", "workflow", "report", "new-name", "new-type"):
         im.add_argument(f"--{option}")
     im.add_argument("--sources", nargs="+", help="requirement unit ids that ask for the change")
     im.set_defaults(func=cmd_impact)

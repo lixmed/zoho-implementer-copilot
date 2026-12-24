@@ -2,7 +2,7 @@
 
 A client writes: *"Please remove the Negotiation stage from deals."* Before anyone touches it, this shows what in the org depends on that stage, including things nobody remembers.
 
-**Status:** tested only against a fake Zoho built from the v8 docs. Not yet run on a real org.
+**Status:** CRM changes are tested only against a fake Zoho built from the v8 docs. Creator changes are tested on an invented export, and the reader was tried on published exports. Neither has run on a real org yet.
 
 ## Who does what
 - **The model** turns the sentence into a `ChangeIntent` and explains the result. It can't add, remove or re-rank findings: they are computed and saved by code before the model sees them.
@@ -17,11 +17,31 @@ copilot impact acme/crm
 ```
 The second form repeats the project's analyses against the org as it is now. If the project has a production org, that one is read. Reports are saved as `impact/impact.vN.md` and `.json`.
 
-**Kinds:** `hide_field`, `delete_field`, `rename_field`, `change_field_type`, `require_field`, `rename_picklist_value`, `remove_picklist_value`, `deactivate_workflow`.
+**Kinds in CRM:** `hide_field`, `delete_field`, `rename_field`, `change_field_type`, `require_field`, `rename_picklist_value`, `remove_picklist_value`, `deactivate_workflow`.
 
 **Names:** a name counts only if it is the same apart from case, spaces and punctuation, and fits one thing. "Negotiation" doesn't silently become "Negotiation/Review". You get the candidates and a question for the client instead.
 
-## What is read
+## Changes in a Creator app
+The same check works for a change that starts in Zoho Creator. It follows names through linked forms, so `input.Customer.Email` in a workflow of Orders counts as a use of Customers.Email, and a field called Status on another form doesn't count.
+```powershell
+copilot impact acme/crm --creator-app "Service Desk" --kind delete_field --module Orders --field Status --sources mail:1
+copilot impact acme/crm --creator-app "Service Desk" --kind delete_form --module Customers --sources mail:1
+```
+`--module` is the form. For the rows of a subform it is `Orders.Items`. Two more kinds work only here: `delete_form`, and `delete_report` with `--report`. No CRM org is needed.
+
+**First export the app:** in Creator, Settings > Application IDE > Export, and put the `.ds` file into the project's `apps` folder. Creator has no API for reports' content, workflows, scripts and pages, so this file is the only source. Without it the report is **INCOMPLETE** and shows only the lookups that a connection can see.
+
+| Read from | What |
+|---|---|
+| Exported file | forms, subforms, lookups and what they show, formulas, default options, report columns, conditions and grouping, workflows, field rules, schedules, approvals, buttons, functions, pages, permission sets |
+| Creator connection (optional) | forms and fields as they are now, and lookups from other Creator apps. If the app has a form or field that the file lacks, the report asks for a new export |
+| CRM and Books functions (if linked), other exported Creator apps | code that uses this app through Creator's API |
+
+**The file's layout isn't documented by Zoho.** The reader was written from exports that people have published, and tried on eight of them (up to 16 forms). There, more than 99% of the places in reports, workflows and functions that name a field end up in a finding for some form. That shows little is skipped. Whether each one went to the right form was only checked by reading a sample. A part it doesn't know is named in the report and searched only for the name. It has not been tried on a client's app yet.
+
+What a name in a script belongs to is worked out from the code: `rec = Orders[...]` makes `rec.Status` a field of Orders. If that can't be told, for example for a value handed to a function, the finding is a weak match.
+
+## What is read in CRM
 | Source | Used for | Cost |
 |---|---|---|
 | Fields, options and layouts of the changed module | the target, layouts, formulas | 3-4 calls |
@@ -68,6 +88,40 @@ Both come from this table. The severity says what happens if nobody deals with t
 | Action that stops | medium | 10–20 |
 | Function that nothing else starts | high | 15–45 |
 | Automation that reacts to what the rule writes | medium | 10–30 |
+
+For a change in a Creator app:
+
+| Reference | hide field | delete field | rename field | change field type | require field | rename picklist value | remove picklist value | delete form | delete report | Minutes |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Lookup or subform in another form | – | – | – | – | – | – | – | high | – | 30–90 |
+| Lookup that shows the field | low | high | – | medium | – | – | – | – | – | 5–15 |
+| Two-way lookup | – | high | – | high | – | – | – | – | – | 15–45 |
+| Formula field | low | high | low | high | – | – | – | – | – | 10–30 |
+| Default value of the field | – | – | – | – | – | medium | high | – | – | 2–5 |
+| Report on the form | – | – | – | – | – | – | – | high | – | 15–45 |
+| Report condition | medium | high | low | high | – | medium | high | high | – | 10–20 |
+| Report column | low | medium | low | low | – | – | – | medium | – | 5–10 |
+| Report grouping, sorting or filter | low | medium | low | medium | – | – | – | medium | – | 5–10 |
+| Workflow of the form | – | – | – | – | – | – | – | medium | – | 10–30 |
+| Workflow trigger | medium | high | low | high | – | – | – | high | – | 10–20 |
+| Workflow condition | medium | high | low | high | – | medium | high | high | – | 10–20 |
+| Workflow step that uses the field | medium | high | low | high | – | medium | high | high | – | 5–15 |
+| Field rule that hides or locks the field | – | – | – | – | high | – | – | – | – | 5–15 |
+| Script | medium | high | low | high | – | medium | high | high | high | 30–90 |
+| Script (weak match) | low | low | low | low | – | low | medium | low | medium | 10–30 |
+| Script that uses the field | – | – | – | – | – | low | low | – | – | 10–20 |
+| Script that adds records without the field | – | – | – | – | high | – | – | – | – | 15–45 |
+| Page | medium | medium | low | medium | – | low | medium | medium | medium | 15–45 |
+| Code in another app | medium | high | low | high | – | medium | high | high | high | 30–90 |
+| Code in another app that uses the form | low | low | low | low | – | low | low | – | low | 10–20 |
+| Code in another app that adds records without the field | – | – | – | – | high | – | – | – | – | 30–60 |
+| Permission set | low | low | low | low | – | – | – | low | low | 2–5 |
+| Part of the export this tool doesn't know | low | medium | low | medium | low | low | medium | medium | medium | 10–30 |
+
+| When a workflow is deactivated | Severity | Minutes |
+|---|---|---|
+| Function it runs | medium | 10–30 |
+| Reads what the workflow writes | medium | 10–30 |
 
 Two things change a severity:
 - A rule or blueprint that is inactive is **low**. So is a field update that only inactive automation runs, if everything could be read and Zoho doesn't say that something else uses it.

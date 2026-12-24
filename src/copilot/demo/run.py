@@ -437,6 +437,17 @@ def _apps_step(p, units) -> None:
         print(f"     [{f.severity}] {f.where}: {f.evidence[0]}")
     print(f"     writes to Books or Creator: {sum(q.method != 'GET' for q in suite.seen)}")
 
+    from copilot.demo.creator_export import SERVICE_DS
+
+    (ds_dir(p) / "service-desk.ds").write_text(SERVICE_DS, encoding="utf-8")
+    change = ChangeIntent(kind="delete_form", creator_app="Service Desk", module="Customers", sources=[source])  # fmt: skip
+    desk = impact.run(p, change, reader=reader, apps=linked.load(p, http))
+    print(
+        f"[ok] a change inside a Creator app with 5 linked forms, delete Customers: {desk.headline}"
+    )
+    for f in desk.high():
+        print(f"     [{f.severity}] {f.what}: {f.where}")
+
     from copilot.apps import integrate, profiles
     from copilot.planner.schema import IntegrationItem
 

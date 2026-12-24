@@ -47,7 +47,9 @@ def norm(text: object) -> str:
     return " ".join(re.sub(r"[\W_]+", " ", str(text or "")).casefold().split())
 
 
-def _pick(wanted: str, rows: list[dict], names: tuple[str, ...], what: str) -> dict:
+def pick_one(
+    wanted: str, rows: list[dict], names: tuple[str, ...], what: str, place: str = "your CRM"
+) -> dict:
     by_id = [r for r in rows if str(r.get("id")) == wanted.strip()]
     if len(by_id) == 1:
         return by_id[0]
@@ -73,18 +75,18 @@ def _pick(wanted: str, rows: list[dict], names: tuple[str, ...], what: str) -> d
     raise UnresolvedError(Unresolved(
         why=f"there is no {what} called {wanted!r}", candidates=_show(near or rows, names),
         question_for_client=f"We found no {what} called \"{wanted}\"."
-        + (f" Do you mean {options}?" if near else " What is it called in your CRM?")))  # fmt: skip
+        + (f" Do you mean {options}?" if near else f" What is it called in {place}?")))  # fmt: skip
 
 
 def _show(rows: list[dict], names: tuple[str, ...]) -> list[dict]:
-    keys = ("id", *names, "module", "field")
+    keys = tuple(dict.fromkeys(("id", *names, "module", "field")))
     return [{k: r[k] for k in keys if r.get(k) is not None} for r in rows[:20]]
 
 
 def module_of(intent: ChangeIntent, modules: list[dict]) -> str:
     rows = [m for m in modules if m.get("api_supported") is not False]
     names = ("api_name", "singular_label", "plural_label")
-    return _pick(intent.module or "", rows, names, "module")["api_name"]
+    return pick_one(intent.module or "", rows, names, "module")["api_name"]
 
 
 def field_target(
@@ -96,15 +98,17 @@ def field_target(
     """The target, and its field row. `values_of` loads the options of one picklist field."""
     names = ("api_name", "field_label")
     if intent.kind not in VALUE_KINDS:
-        f = _pick(intent.field or "", fields, names, f"field in {module}")
+        f = pick_one(intent.field or "", fields, names, f"field in {module}")
         return _field(module, f), f
     if intent.field:
-        picklists = [_pick(intent.field, fields, names, f"field in {module}")]
+        picklists = [pick_one(intent.field, fields, names, f"field in {module}")]
     else:
         picklists = [f for f in fields if "picklist" in str(f.get("data_type"))]
     options = [{**v, "field": f["api_name"], "_row": f} for f in picklists for v in values_of(f)]
     where = f"{module}.{picklists[0]['api_name']}" if intent.field else module
-    v = _pick(intent.value or "", options, ("actual_value", "display_value"), f"value in {where}")
+    v = pick_one(
+        intent.value or "", options, ("actual_value", "display_value"), f"value in {where}"
+    )
     f = v["_row"]
     actual = str(v.get("actual_value") or v.get("display_value"))
     shown = str(v.get("display_value") or actual)
@@ -124,6 +128,6 @@ def workflow_target(intent: ChangeIntent, workflows: list[dict], names: ModuleNa
             for w in workflows]  # fmt: skip
     if intent.module:
         rows = [r for r in rows if norm(r["module"]) == norm(intent.module)]
-    w = _pick(intent.workflow or "", rows, ("name",), "workflow rule")
+    w = pick_one(intent.workflow or "", rows, ("name",), "workflow rule")
     return Target(node=f"workflow:{w['id']}", label=f"workflow rule '{w['name']}' ({w['module']})",
                   module=w["module"], workflow_id=str(w["id"]))  # fmt: skip
