@@ -28,16 +28,17 @@
     ],
     "function_steps": [
       "Open the app '{app}' in the Creator builder, in the Development environment, and go to Workflow > Functions (or the workflow of the form).",
-      "Paste nothing: type the code, or copy only the part below the header.",
+      "For a new function, choose the name, return type and arguments of the first line of the code. Then replace everything in the editor with the code.",
       "Save, reload the page, and check that the saved code is the one from this pack.",
       "Make it run: {runs_when}.",
       "Connections it needs: {connections}."
     ],
     "hints": [
-      "The live app and Development are separate. Development pages have /environment/development/ in their address.",
-      "Pasting into the script editor may not work. Select everything in the editor and type the code without indentation; Creator formats it.",
+      "The live app and Development are separate. The running app has /environment/development/ in its address and a Development badge. The builder's address doesn't: there, look for the button 'Access Development Live'.",
+      "Typing code of several lines into the script editor breaks it: at a line break, autocomplete inserts its own text. Put in the whole text at once (the editor is CodeMirror: setValue), then look for error marks before saving.",
       "Creator reformats code when saving (for example extra spaces), so compare it without any white space.",
-      "The Execute button of a function runs the SAVED version, not what is in the editor.",
+      "Never press Escape in the script editor: it asks to close it and lose the changes.",
+   "The Execute button of a function runs the SAVED version, not what is in the editor. It may show nothing, so check the records to see whether it ran.",
       "After Save, wait until the request is finished before leaving the page.",
       "A new form or page can be added to the app's menu automatically. Check the menu.",
       "Nothing here is visible to users until a person publishes it."

@@ -48,6 +48,9 @@ UI_HINTS = [
     "After every navigation take a new screenshot before clicking by position.",
     "If typed text does not appear, the click did not focus the field. Click its label or use the element itself.",
     "Prefer reading the page as text over screenshots when checking a result.",
+    "Zoho pages can take 20 seconds or more to load. Wait and look again before clicking a second time.",
+    "Go through the menus. A guessed address can end on an error page or load forever.",
+    "If a run button shows no result, check whether it had an effect before pressing it again.",
 ]
 
 
@@ -273,7 +276,7 @@ def record(project: Project, app: str, item_id: str, status: str, seen: str, sav
             raise ValueError("read the saved code back from the page and pass it as saved_code")
         checked = fingerprint(saved_code) == s.code[item.name]
         if not checked:
-            return {"recorded": False, "problem": "the code on the page is not the approved code. Type it again, save, reload, and read it back"}  # fmt: skip
+            return {"recorded": False, "problem": "the code on the page is not the approved code. Replace everything in the editor with the approved code in one go (don't type it), save, reload, and read it back"}  # fmt: skip
     row = {"at": datetime.now(UTC).isoformat(timespec="seconds"), "app": app, "account": s.account, "item_id": item_id,
            "status": status, "seen": seen.strip()[:500], "code_matched": checked, "plan_version": s.plan_version}  # fmt: skip
     with _log_path(project).open("a", encoding="utf-8") as f:

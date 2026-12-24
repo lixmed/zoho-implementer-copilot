@@ -471,3 +471,15 @@ def test_handoff_pack_covers_every_app(approved):
     md = render_app_handoff(approved, store.load_plan(approved, 1))
     assert "## Zoho Creator" in md and "## Zoho Desk" in md and "copilot build start" in md
     assert "Setup > Customization" in md
+
+
+def test_code_changed_by_autocomplete_is_refused(approved):
+    """Seen in the real Creator editor: typing a line break accepted a suggestion."""
+    begin(approved)
+    mangled = REMIND.replace("zoho.adminuserid\n", "zoho.adminuseridid")
+    assert mangled != REMIND
+    out = mcp.record_build_step(approved.slug, "creator", "P-006", "done", "saved", mangled)
+    assert out["recorded"] is False and "don't type it" in out["problem"]
+    assert "Typing code of several lines" in " ".join(
+        mcp.get_build_session(approved.slug, "creator")["hints"]
+    )

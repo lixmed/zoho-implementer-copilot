@@ -2,7 +2,7 @@
 
 Creator, People, Desk and most other Zoho apps have no API for adding fields or functions. CRM has none for validation rules, buttons and blueprints. For those, an AI agent can do the steps in a browser you are signed in to, the way a person would.
 
-**Status:** the session, the steps and the checks are tested against fakes. The guide for Creator comes from real work in the Creator builder. The menu paths for the other apps come from Zoho's help pages and haven't been tried.
+**Status:** the session itself is tested only against fakes. The Creator steps were tried by hand in a real Creator account (December 2026): a form, a field and a function were created in Development, and the saved code read back with the same fingerprint. Running the function with Execute showed no result and created no record; the reason isn't known. The menu paths for the other apps come from Zoho's help pages and haven't been tried.
 
 ## How it goes
 1. You approve the plan as usual.
