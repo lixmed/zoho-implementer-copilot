@@ -705,7 +705,7 @@ def cmd_project_new(args: argparse.Namespace) -> int:
     if args.app:
         link_orgs(p, None, None, args.app)
     print(f"Created {p.slug} at {p.path}")
-    print(f"Drop the client's files (.md .txt .eml .docx .pdf) into {p.requirements_dir}")
+    print(f"Put everything the client sent into {p.requirements_dir}")
     return 0
 
 
@@ -742,14 +742,32 @@ def cmd_project_list(args: argparse.Namespace) -> int:
 
 def cmd_project_ingest(args: argparse.Namespace) -> int:
     from copilot.privacy.untrusted import suspicious
-    from copilot.projects.requirements import load_units
+    from copilot.projects.requirements import read_files
     from copilot.projects.workspace import open_project
 
-    units = load_units(open_project(args.project).requirements_dir)
+    p = open_project(args.project)
+    files = read_files(p.requirements_dir)
+    units = [u for f in files for u in f.units]
     for u in units:
         where = f" p{u.page}" if u.page else ""
         print(f"{u.id:28}{where} {u.text[:100]}")
-    print(f"\n{len(units)} requirement units")
+    if not files:
+        print(f"No files yet. Put what the client sent into {p.requirements_dir}")
+        return 0
+    unread = [u for u in units if u.unread]
+    print(
+        f"\n{len(units) - len(unread)} requirement units from {len(files)} files, {len(unread)} not read"
+    )
+    for f in files:
+        read = sum(not u.unread for u in f.units)
+        print(f"  {f.path}: {f'its content is in {f.typed_in}' if f.typed_in else f'{read} units'}")
+        for u in f.units:
+            if u.unread:
+                print(f"    {u.text.strip('[]')}")
+        if f.left_out:
+            words = ", ".join(repr(" ".join(x.split())[:40]) for x in f.left_out[:8])
+            more = f" and {len(f.left_out) - 8} more" if len(f.left_out) > 8 else ""
+            print(f"    left out (greetings, signatures, single words): {words}{more}")
     flagged = [(u.id, hit) for u in units if (hit := suspicious(u.text))]
     if flagged:
         print("\nLook at these: they read like instructions to an AI, not like requirements:")

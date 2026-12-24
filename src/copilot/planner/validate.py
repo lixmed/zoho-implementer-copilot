@@ -5,6 +5,7 @@ Errors block saving. Warnings are saved with the plan and shown in plan.md.
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -13,6 +14,7 @@ from typing import TYPE_CHECKING
 from copilot.planner.schema import (
     AppFieldItem,
     AppFunctionItem,
+    ClientQuestion,
     ConnectionItem,
     CoverageEntry,
     Delivery,
@@ -22,6 +24,7 @@ from copilot.planner.schema import (
     Issue,
     LayoutItem,
     ModuleItem,
+    OutOfScope,
     PicklistChangeItem,
     PlanDraft,
     UiOnlyItem,
@@ -48,6 +51,25 @@ class OrgMetadata:
 
     def has_field(self, module: str, field_api: str) -> bool:
         return field_api in self.fields_by_module.get(module, set())
+
+
+def expand_ranges(entries: list[OutOfScope], units: list[Unit]) -> list[OutOfScope]:
+    """'chat:12-57' as one entry per unit. A file nobody has read is never covered by a range: it
+    has to be named."""
+    out = []
+    for e in entries:
+        m = re.fullmatch(r"(.+):(\d+)-(\d+)", e.unit_id)
+        inside = [
+            u.id for u in units
+            if m and u.doc == m[1] and not u.unread and int(m[2]) <= int(u.id.rsplit(":", 1)[1]) <= int(m[3])
+        ]  # fmt: skip
+        out += [e.model_copy(update={"unit_id": i}) for i in inside] or [e]
+    return out
+
+
+def unread_error(unit_id: str, instead: str) -> str:
+    return (f"{unit_id} is a file that has not been read, so nothing can be built from it. "
+            f"Ask about it in a question, or list it in {instead} with a reason")  # fmt: skip
 
 
 def delivery_for(item) -> Delivery:
@@ -78,7 +100,7 @@ def compute_coverage(draft: PlanDraft, units: list[Unit]) -> list[CoverageEntry]
     for q in draft.questions:
         for s in q.sources:
             by_unit_questions[s].append(q.id)
-    oos = {o.unit_id: o.reason for o in draft.out_of_scope}
+    oos = {o.unit_id: o for o in draft.out_of_scope}
 
     out = []
     for u in units:
@@ -91,7 +113,9 @@ def compute_coverage(draft: PlanDraft, units: list[Unit]) -> list[CoverageEntry]
         elif questions:
             out.append(CoverageEntry(unit_id=u.id, status="needs_clarification", refs=questions))
         elif u.id in oos:
-            out.append(CoverageEntry(unit_id=u.id, status="out_of_scope", note=oos[u.id]))
+            o = oos[u.id]
+            out.append(CoverageEntry(unit_id=u.id, status="out_of_scope", note=o.reason,
+                                     nothing_asked=o.nothing_asked))  # fmt: skip
         else:
             out.append(CoverageEntry(unit_id=u.id, status="not_addressed"))
     return out
@@ -273,7 +297,10 @@ def validate(
         issues.append(Issue(level="warning", ref=ref, message=msg))
 
     unit_ids = {u.id for u in units}
+    unread = {u.id for u in units if u.unread}
     for u in units:
+        if u.unread:
+            warn(u.id, f"a client file was not read, so the plan may miss something. {u.text.strip('[]')}")  # fmt: skip
         if hit := suspicious(u.text):
             warn(u.id, f"this client text reads like instructions to an AI ({hit!r}). Check that "
                  "nothing in the plan was done because of it")  # fmt: skip
@@ -292,6 +319,8 @@ def validate(
         for s in obj.sources:
             if s not in unit_ids:
                 err(obj.id, f"source {s!r} is not a requirement unit id")
+            elif s in unread and not isinstance(obj, ClientQuestion):
+                err(obj.id, unread_error(s, "out_of_scope"))
     for o in draft.out_of_scope:
         if o.unit_id not in unit_ids:
             err(None, f"out_of_scope cites unknown unit {o.unit_id!r}")

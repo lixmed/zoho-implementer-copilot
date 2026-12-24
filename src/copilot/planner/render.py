@@ -209,7 +209,7 @@ def render_signoff(plan: Plan, units: list[Unit], client: str) -> str:
                 out.append(f"- ❓ To confirm: {questions[ref].question}")
         out.append("")
 
-    oos = [c for c in plan.coverage if c.status == "out_of_scope"]
+    oos = [c for c in plan.coverage if c.status == "out_of_scope" and not c.nothing_asked]
     if oos:
         out += ["## Not included", ""]
         out += [

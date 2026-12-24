@@ -22,7 +22,7 @@ copilot demo
 
 ```mermaid
 flowchart LR
-    R["Requirements<br/>.md .eml .docx .pdf"] --> P["Plan<br/>every item cites the<br/>client's sentence"]
+    R["Whatever the client sent<br/>mails, Word, Excel, PDF,<br/>WhatsApp chats"] --> P["Plan<br/>every item cites the<br/>client's sentence"]
     O[("Client org<br/>metadata only")] --> P
     P --> A{"You approve<br/>(signed with your passphrase)"}
     A --> D["Deluge<br/>live docs + static checks"]
@@ -35,20 +35,21 @@ flowchart LR
 ```
 
 1. **See what a change would break.** Asked to remove, rename or hide something, it follows references through workflow rules, field updates, blueprints, layouts, formulas and Deluge code. In a Creator app it follows them across linked forms, subforms, reports, workflows, scripts and pages, from the app's export. Code finds them and sets the severity from a published table. The AI only explains them. → [impact analysis](docs/impact.md)
-2. **Plan with traceability.** Requirements are split into addressable sentences, and every plan item must cite the ones it comes from. The server *computes* coverage, and a plan that silently drops a requirement can't be saved. → [planner](docs/planner.md)
-3. **Validate against the real org.** Field and module names are checked against live metadata, so a workflow on a made-up field is an error, not a surprise in production.
-4. **Write Deluge with live docs.** The agent looks up the exact syntax in Zoho's official docs for each app, ranked locally so queries never leave the machine. Static checks block hard-coded secrets, missing connections and unknown fields. → [deluge](docs/deluge.md)
-5. **Apply as a change set.** It previews every API call and its credits, applies after you confirm and enter your passphrase, stops at the first failure, and rolls back softly (hide or deactivate, never delete data). → [builder](docs/builder.md)
-6. **Prove it.** `copilot verify` compares the org with the approved plan and gives each requirement a status with evidence. Handoff items stay open until you sign for them. `copilot drift` shows what changed since, and which requirements it touches. → [verify](docs/verify.md)
-7. **Test in the sandbox.** Automation logic is written as a testable core function. Fake test records are created, checked and always cleaned up. The agent fixes failures, and you confirm each re-push. → [test loop](docs/test-loop.md)
-8. **Work across Zoho apps.** One plan can cover CRM, Books, Creator, People, Desk, Recruit, Inventory, Bigin, and any other Zoho app you describe in a small file. Integrations between them create or update records, are checked on both sides, and their Deluge is generated. Where Zoho has no API for building, an AI agent can do the approved steps in your browser, in a development or test account, after you start a session. You publish. → [apps](docs/apps.md), [browser builds](docs/browser-build.md)
-9. **Hand off the rest.** Anything Zoho has no API for (connections, validation rules, blueprints…) becomes a ready-to-place package: code with a placement header, scopes with reasons, a sign-off doc and a UAT script.
+2. **Read what clients really send.** Mails with attachments (also Outlook's), Word, Excel, PowerPoint, PDF, WhatsApp exports and meeting transcripts, in English and Arabic. A photo, a voice message or a scan can't be read, so it is named, and the plan has to say what happens with it. → [client files](docs/client-files.md)
+3. **Plan with traceability.** Requirements are split into addressable sentences, and every plan item must cite the ones it comes from. The server *computes* coverage, and a plan that silently drops a requirement can't be saved. → [planner](docs/planner.md)
+4. **Validate against the real org.** Field and module names are checked against live metadata, so a workflow on a made-up field is an error, not a surprise in production.
+5. **Write Deluge with live docs.** The agent looks up the exact syntax in Zoho's official docs for each app, ranked locally so queries never leave the machine. Static checks block hard-coded secrets, missing connections and unknown fields. → [deluge](docs/deluge.md)
+6. **Apply as a change set.** It previews every API call and its credits, applies after you confirm and enter your passphrase, stops at the first failure, and rolls back softly (hide or deactivate, never delete data). → [builder](docs/builder.md)
+7. **Prove it.** `copilot verify` compares the org with the approved plan and gives each requirement a status with evidence. Handoff items stay open until you sign for them. `copilot drift` shows what changed since, and which requirements it touches. → [verify](docs/verify.md)
+8. **Test in the sandbox.** Automation logic is written as a testable core function. Fake test records are created, checked and always cleaned up. The agent fixes failures, and you confirm each re-push. → [test loop](docs/test-loop.md)
+9. **Work across Zoho apps.** One plan can cover CRM, Books, Creator, People, Desk, Recruit, Inventory, Bigin, and any other Zoho app you describe in a small file. Integrations between them create or update records, are checked on both sides, and their Deluge is generated. Where Zoho has no API for building, an AI agent can do the approved steps in your browser, in a development or test account, after you start a session. You publish. → [apps](docs/apps.md), [browser builds](docs/browser-build.md)
+10. **Hand off the rest.** Anything Zoho has no API for (connections, validation rules, blueprints…) becomes a ready-to-place package: code with a placement header, scopes with reasons, a sign-off doc and a UAT script.
 
 ## Safety model: rules in the server, not in the prompt
 
 | Risk | What stops it |
 |---|---|
-| The AI reads customer data | Planning requests **no record permissions at all**: metadata only. Users are masked with an allowlist. Contact details in requirements are masked. |
+| The AI reads customer data | Planning requests **no record permissions at all**: metadata only. Users are masked with an allowlist. Contact details in requirements are masked, people in a chat become "person 1", and the rows of a customer list are not shown. |
 | The AI changes the org on its own | There are **no write, approve, push or apply tools over MCP**, and the MCP server only has a read-only token. Approving and writing are CLI commands that need **a passphrase only you know**, typed at a real console. An agent with a shell can't pipe its way through. [What this doesn't protect against](docs/security-model.md#residual-risk). |
 | Forged approval, or a plan edited afterwards | An approval is a digital signature over the plan and the client's requirements. If either changes, it no longer counts. |
 | Writing to production | A live org can only be connected read-only. Writes are refused outside developer, sandbox or test orgs. The environment is detected from Zoho's own response, and a mismatch revokes the token. |

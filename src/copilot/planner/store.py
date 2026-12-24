@@ -25,6 +25,7 @@ from copilot.planner.schema import ImpactRef, Plan, PlanDraft
 from copilot.planner.validate import (
     OrgMetadata,
     app_item_name,
+    expand_ranges,
     impact_issues,
     reports_in_scope,
     validate,
@@ -65,7 +66,12 @@ def load_plan(project: Project, version: int | None = None) -> Plan:
     return Plan.model_validate_json(path.read_text(encoding="utf-8"))
 
 
+def _expanded(draft: PlanDraft, units: list[Unit]) -> PlanDraft:
+    return draft.model_copy(update={"out_of_scope": expand_ranges(draft.out_of_scope, units)})
+
+
 def check_draft(project: Project, draft: PlanDraft, units: list[Unit], org: OrgMetadata):
+    draft = _expanded(draft, units)
     return validate(draft, units, org, latest_reports(project), _planned_before(project))
 
 
@@ -84,6 +90,7 @@ def _planned_before(project: Project) -> frozenset[tuple[str, str]]:
 
 def save_plan(project: Project, draft: PlanDraft, units: list[Unit], org: OrgMetadata) -> Plan:
     reports = latest_reports(project)
+    draft = _expanded(draft, units)
     issues, delivery, coverage = validate(draft, units, org, reports, _planned_before(project))
     if any(i.level == "error" for i in issues):
         raise PlanRejectedError(issues)

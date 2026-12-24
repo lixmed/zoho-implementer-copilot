@@ -349,8 +349,13 @@ class DevTicket(BaseModel):
 
 class OutOfScope(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    unit_id: str
+    unit_id: str = Field(description="one unit, or several in a row of one document: 'chat:12-57'")
     reason: str = Field(description="e.g. 'greeting', 'already exists in org', 'not a CRM need'")
+    nothing_asked: bool = Field(
+        default=False,
+        description="true if the client asks for nothing here (small talk, thanks, an explanation). "
+        "It is then not listed under 'Not included' in the document for the client",
+    )
 
 
 class AcceptedRisk(BaseModel):
@@ -382,6 +387,7 @@ class CoverageEntry(BaseModel):
     status: CoverageStatus
     refs: list[str] = Field(default_factory=list)
     note: str | None = None
+    nothing_asked: bool = False
 
 
 class Issue(BaseModel):

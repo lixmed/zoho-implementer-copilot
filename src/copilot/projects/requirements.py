@@ -3,34 +3,28 @@
 Every unit gets a stable id like ``kickoff-notes:12``. Plan items cite these ids, so
 each item can be traced back to the exact sentence the client wrote.
 
-Supported: .md .txt .eml .docx .pdf
+Which files can be read is decided in copilot.projects.files. A file that can't be is a unit too
+(``unread``): the plan has to say what happens with it, and nothing can be built from it.
+
 Contact details (emails, phone numbers) are masked in unit text before anything is
 shown to the LLM: they are never needed to design a CRM.
 """
 
 from __future__ import annotations
 
-import email
-import email.policy
 import hashlib
 import json
-import re
-from pathlib import Path
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
 
 from pydantic import BaseModel
 
 from copilot.orgs.registry import slugify
+from copilot.projects import files
+from copilot.projects.text import SENTENCE_SPLIT_RE, Block, mask_contacts, same
 
-SUPPORTED = {".md", ".txt", ".eml", ".docx", ".pdf"}
-
-EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(\.[\w-]+)+")
-PHONE_RE = re.compile(r"(?<![\w])\+?\d[\d\s().-]{7,}\d(?![\w])")
-BULLET_RE = re.compile(r"^\s*(?:[-*•]|\d+[.)]|[a-z][.)])\s+")
-SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(])")
-MD_HEADING_RE = re.compile(r"^\s*#{1,6}\s+(.*)$")
-GREETING_RE = re.compile(
-    r"^(hi|hello|hey|dear|good (morning|afternoon|evening))\b[^.!?]{0,30},?$", re.IGNORECASE
-)
+__all__ = ["Block", "FileUnits", "Unit", "blocks_to_units", "load_units", "mask_contacts",
+           "read_blocks", "read_files", "requirements_hash"]  # fmt: skip
 
 
 class Unit(BaseModel):
@@ -39,157 +33,116 @@ class Unit(BaseModel):
     text: str
     section: str | None = None
     page: int | None = None
+    unread: bool = False  # not a requirement: it names something nobody has read
 
 
-class Block(BaseModel):
-    """A paragraph-ish chunk before sentence splitting."""
+@dataclass
+class FileUnits:
+    """What came out of one file. `project ingest` shows it, so nothing is dropped unseen."""
 
-    text: str
-    is_heading: bool = False
-    page: int | None = None
-
-
-def mask_contacts(text: str) -> str:
-    return PHONE_RE.sub("[phone]", EMAIL_RE.sub("[email]", text))
-
-
-# ---------- readers: file -> blocks ----------
-
-
-def _text_blocks(text: str, page: int | None = None) -> list[Block]:
-    blocks: list[Block] = []
-    para: list[str] = []
-
-    def flush():
-        if para:
-            blocks.append(Block(text=" ".join(para), page=page))
-            para.clear()
-
-    for raw in text.splitlines():
-        line = raw.strip()
-        if not line:
-            flush()
-        elif m := MD_HEADING_RE.match(line):
-            flush()
-            blocks.append(Block(text=m.group(1).strip(), is_heading=True, page=page))
-        elif BULLET_RE.match(line):
-            flush()  # each bullet is its own requirement-sized block
-            para.append(BULLET_RE.sub("", line))
-            flush()
-        else:
-            para.append(line)
-    flush()
-    return blocks
-
-
-def _eml_blocks(path: Path) -> list[Block]:
-    msg = email.message_from_bytes(path.read_bytes(), policy=email.policy.default)
-    body_part = msg.get_body(preferencelist=("plain",))
-    body = body_part.get_content() if body_part else ""
-    kept = []
-    for line in body.splitlines():
-        if line.strip() == "--":  # signature delimiter
-            break
-        if line.lstrip().startswith(">"):  # quoted reply
-            continue
-        if re.match(r"^On .+ wrote:$", line.strip()):
-            break
-        if GREETING_RE.match(line.strip()):
-            continue
-        kept.append(line)
-    blocks = []
-    if subject := msg.get("subject"):
-        blocks.append(Block(text=str(subject), is_heading=True))
-    return blocks + _text_blocks("\n".join(kept))
-
-
-def _docx_blocks(path: Path) -> list[Block]:
-    import docx  # python-docx
-
-    doc = docx.Document(str(path))
-    blocks = []
-    for p in doc.paragraphs:
-        text = p.text.strip()
-        if not text:
-            continue
-        style = (p.style.name or "").lower() if p.style is not None else ""
-        blocks.append(Block(text=text, is_heading=style.startswith(("heading", "title"))))
-    for table in doc.tables:  # requirement matrices are often tables
-        for row in table.rows:
-            cells = [c.text.strip() for c in row.cells if c.text.strip()]
-            if cells:
-                blocks.append(Block(text=" | ".join(dict.fromkeys(cells))))
-    return blocks
-
-
-def _pdf_blocks(path: Path) -> list[Block]:
-    from pypdf import PdfReader
-
-    blocks = []
-    for i, page in enumerate(PdfReader(str(path)).pages, start=1):
-        blocks.extend(_text_blocks(page.extract_text() or "", page=i))
-    return blocks
+    path: str
+    units: list[Unit] = field(default_factory=list)
+    left_out: list[str] = field(default_factory=list)  # greetings, signatures, single words
+    typed_in: str | None = None  # not readable, but its content was typed into this file
 
 
 def read_blocks(path: Path) -> list[Block]:
-    suffix = path.suffix.lower()
-    if suffix in (".md", ".txt"):
-        return _text_blocks(path.read_text(encoding="utf-8", errors="replace"))
-    if suffix == ".eml":
-        return _eml_blocks(path)
-    if suffix == ".docx":
-        return _docx_blocks(path)
-    if suffix == ".pdf":
-        return _pdf_blocks(path)
-    raise ValueError(f"unsupported requirement file type: {path.name}")
+    if files.suffix(path.name) not in files._READERS:
+        raise ValueError(f"unsupported requirement file type: {path.name}")
+    return [b for d in files.read(path.name, path.read_bytes()) for b in d.blocks]
 
 
-# ---------- blocks -> units ----------
+def _nothing_below(blocks: list[Block], i: int) -> bool:
+    """A heading with no text under it is all the client wrote about it."""
+    after = blocks[i + 1] if i + 1 < len(blocks) else None
+    return after is None or (after.is_heading and after.level <= blocks[i].level)
+
+
+def _units(doc_id: str, blocks: list[Block]) -> tuple[list[tuple[Unit, bool]], list[str]]:
+    """(unit, quoted from an older mail), and the single words that were left out."""
+    units: list[tuple[Unit, bool]] = []
+    left_out: list[str] = []
+    section: str | None = None
+
+    def add(text: str, b: Block) -> None:
+        unit = Unit(id=f"{doc_id}:{len(units) + 1}", doc=doc_id, text=mask_contacts(text), page=b.page,
+                    section=mask_contacts(b.section) if b.section else section, unread=b.unread)  # fmt: skip
+        units.append((unit, b.quoted))
+
+    i = 0
+    while i < len(blocks):
+        b = blocks[i]
+        i += 1
+        if b.is_heading:
+            if _nothing_below(blocks, i - 1):
+                add(b.text, b)
+            section = mask_contacts(b.text)
+        elif b.whole:
+            add(b.text, b)
+        elif b.bullet and len(b.text.split()) < 2:
+            words = [b.text]  # a list of single words, e.g. the stages: one unit
+            while i < len(blocks) and blocks[i].bullet and len(blocks[i].text.split()) < 2 \
+                    and blocks[i].section == b.section:  # fmt: skip
+                words.append(blocks[i].text)
+                i += 1
+            add(", ".join(words), b)
+        else:
+            for sentence in SENTENCE_SPLIT_RE.split(b.text):
+                sentence = sentence.strip()
+                if len(sentence.split()) < 2:  # stray fragments like "Thanks"
+                    left_out += [sentence] if sentence else []
+                    continue
+                add(sentence, b)
+    return units, left_out
 
 
 def blocks_to_units(doc_id: str, blocks: list[Block]) -> list[Unit]:
-    units: list[Unit] = []
-    section: str | None = None
-    for b in blocks:
-        if b.is_heading:
-            section = mask_contacts(b.text)
-            continue
-        for sentence in SENTENCE_SPLIT_RE.split(b.text):
-            sentence = sentence.strip()
-            if len(sentence.split()) < 2:  # skip stray fragments like "Thanks"
-                continue
-            units.append(
-                Unit(
-                    id=f"{doc_id}:{len(units) + 1}",
-                    doc=doc_id,
-                    text=mask_contacts(sentence),
-                    section=section,
-                    page=b.page,
-                )
-            )
-    return units
+    return [u for u, _ in _units(doc_id, blocks)[0]]
 
 
-def load_units(requirements_dir: Path) -> list[Unit]:
-    """Extract the units from the client's files (sorted, so ids are stable).
+def read_files(requirements_dir: Path) -> list[FileUnits]:
+    """The units of every file (sorted, so ids are stable).
 
     Always from the files. There used to be a .units.json cache, but it missed deleted files, and
     being an ordinary file it could say something else than the client did.
     """
-    units: list[Unit] = []
+    out: list[FileUnits] = []
+    quoted: list[tuple[FileUnits, Unit]] = []
     seen: set[str] = set()
-    for path in sorted(requirements_dir.iterdir()):
-        if path.name.startswith(".") or path.suffix.lower() not in SUPPORTED:
-            continue
-        doc_id = slugify(path.stem)
-        if doc_id in seen:
-            doc_id = slugify(f"{path.stem}-{path.suffix[1:]}")
-        seen.add(doc_id)
-        units.extend(blocks_to_units(doc_id, read_blocks(path)))
-    return units
+    for f in files.read_folder(requirements_dir):
+        found = FileUnits(f.path, typed_in=f.typed_in)
+        people = [p for d in f.docs for p in d.people]
+        folder = "/".join(PurePosixPath(f.path).parts[:-1])
+        for d in f.docs:
+            base = doc_id = files.doc_id(d, folder, people)
+            if doc_id in seen:
+                base = doc_id = slugify(f"{base}{files.suffix(d.name)}")
+            n = 1
+            while doc_id in seen:
+                n += 1
+                doc_id = f"{base}-{n}"
+            seen.add(doc_id)
+            units, words = _units(doc_id, d.blocks)
+            found.units += [u for u, _ in units]
+            quoted += [(found, u) for u, q in units if q]
+            found.left_out += [*d.left_out, *words]
+        out.append(found)
+    # a quoted mail that is also there itself, or quoted twice, counts once
+    ids = {u.id for _, u in quoted}
+    said = {same(u.text) for f in out for u in f.units if u.id not in ids}
+    for f, u in quoted:
+        if same(u.text) in said:
+            f.units.remove(u)
+        said.add(same(u.text))
+    return out
+
+
+def load_units(requirements_dir: Path) -> list[Unit]:
+    return [u for f in read_files(requirements_dir) for u in f.units]
 
 
 def requirements_hash(units: list[Unit]) -> str:
     """Hash of what the client asked for, as the planner sees it."""
-    canonical = json.dumps([u.model_dump() for u in units], sort_keys=True)
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    # `unread` came later: without it, plans approved before stay approved
+    rows = [u.model_dump(exclude=None if u.unread else {"unread"}) for u in units]
+    return hashlib.sha256(json.dumps(rows, sort_keys=True).encode("utf-8")).hexdigest()

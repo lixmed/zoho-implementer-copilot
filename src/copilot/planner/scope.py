@@ -16,6 +16,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from copilot.planner.schema import OutOfScope, SourceIds
+from copilot.planner.validate import expand_ranges, unread_error
 from copilot.privacy.untrusted import suspicious
 from copilot.projects.requirements import Unit, load_units, requirements_hash
 from copilot.projects.workspace import Project
@@ -107,7 +108,10 @@ def check(raw: dict, units: list[Unit]) -> tuple[ScopeDraft | None, list[str]]:
         d = ScopeDraft.model_validate(raw)
     except ValidationError as exc:
         return None, [f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors(include_url=False)]  # fmt: skip
+    d.not_a_requirement = expand_ranges(d.not_a_requirement, units)
     errors, known = [], {u.id for u in units}
+    unread = {u.id for u in units if u.unread}
+    errors += [f"{i.id}: {unread_error(s, 'not_a_requirement')}" for i in d.items for s in i.sources if s in unread]  # fmt: skip
     ids = [i.id for i in d.items]
     errors += [f"duplicate id {x}" for x in sorted({x for x in ids if ids.count(x) > 1})]
     cited = [(i.id, s) for i in d.items for s in i.sources]
@@ -221,6 +225,7 @@ def render_scope(s: Scope, units: list[Unit], rate: float | None = None, currenc
     if s.not_a_requirement:
         text = {u.id: u.text for u in units}
         out += ["## Read, but not part of the scope", ""]
-        out += [f"- \"{_line(text.get(o.unit_id, o.unit_id))}\": {_line(o.reason)}" for o in s.not_a_requirement]  # fmt: skip
+        out += [f"- \"{_line(text.get(o.unit_id, o.unit_id))}\": {_line(o.reason)}" for o in s.not_a_requirement
+                if not o.nothing_asked]  # fmt: skip
         out.append("")
     return "\n".join(out)

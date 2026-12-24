@@ -5,8 +5,10 @@ Stored as JSON in the user data dir (override with COPILOT_HOME, e.g. for tests)
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
+import unicodedata
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -50,11 +52,25 @@ def home_dir() -> Path:
     return path
 
 
+# Arabic letters by sound, only so that "طلبات العميل" and "محضر الاجتماع" get different slugs
+_ARABIC = str.maketrans({
+    **dict(zip("ابتثجحخدذرزسشصضطظعغفقكلمنهويىةءأإآؤئ", ["a", "b", "t", "th", "j", "h", "kh", "d", "dh", "r", "z", "s", "sh", "s", "d", "t", "z", "a", "gh", "f", "q", "k", "l", "m", "n", "h", "w", "y", "a", "h", "a", "a", "a", "a", "w", "y"], strict=True)),
+    **{chr(0x660 + n): str(n) for n in range(10)}, "\u0640": None,
+})  # fmt: skip
+
+
 def slugify(name: str) -> str:
-    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
-    if not slug:
+    # accents and vowel marks are characters of their own after NFKD
+    plain = unicodedata.normalize(
+        "NFKD", unicodedata.normalize("NFC", name.lower()).translate(_ARABIC)
+    )
+    plain = "".join(c for c in plain if not unicodedata.combining(c))
+    slug = re.sub(r"[^a-z0-9]+", "-", plain).strip("-")
+    if slug:
+        return slug
+    if not any(c.isalnum() for c in name):
         raise ValueError(f"cannot make a slug from {name!r}")
-    return slug
+    return "x" + hashlib.sha256(name.encode()).hexdigest()[:8]  # a script not handled above
 
 
 def environment_from_api_domain(api_domain: str) -> Environment:

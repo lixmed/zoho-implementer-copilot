@@ -2,7 +2,7 @@
 
 <root>/<client>/<project>/
     project.json          client, project, linked org slug
-    requirements/         raw files from the client (.md .txt .eml .docx .pdf)
+    requirements/         whatever the client sent (docs/client-files.md)
     plans/plan.vN.json    machine-readable plan versions
     plans/plan.vN.md      human-readable rendering
     plans/approvals.json  who approved which version, signed

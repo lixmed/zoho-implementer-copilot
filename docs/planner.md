@@ -6,9 +6,11 @@ Turns client requirements into a versioned, traceable implementation plan. Nothi
 ```powershell
 uv run copilot workspace set C:/Users/you/ZohoProjects
 uv run copilot project new "Acme Realty" "Phase 1" --org my-dev-org
-# drop the client's .md / .txt / .eml / .docx / .pdf files into the project's requirements/ folder
+# put everything the client sent into the project's requirements/ folder
 uv run copilot project ingest acme-realty/phase-1
 ```
+`project ingest` shows the sentences it found, what was left out, and which files nobody could read. Which files it reads, and how, is in [client files](client-files.md).
+
 Then in Claude Code (with the MCP server added, see setup.md), use the **`plan_project`** prompt, or just say:
 > "Draft the implementation plan for acme-realty/phase-1."
 
@@ -33,6 +35,8 @@ This compares the latest version against the last version you signed and writes 
 - Every plan item, client question and developer ticket must cite unit ids in `sources`.
 - **The server computes coverage** from those citations: covered / needs clarification / out of scope (with a reason) / not addressed.
   The LLM can't claim coverage; it has to cite. "Not addressed" is an **error**, so a plan that silently drops a requirement can't be saved.
+- A file that can't be read is a unit too. It can be cited in a question or listed as out of scope, but nothing can be built from it.
+- Small talk in a long chat can be listed as a range (`chat:12-57`) with `nothing_asked`. It then doesn't show up as "Not included" in the client's document. A range never covers a file nobody has read.
 - `delivery` (api / handoff / decision) is derived from the Phase 0 API coverage table, so the plan can't promise automation Zoho doesn't offer. An item blocked by an open client question becomes `decision`.
 
 ## Before the sale: a scope from documents
