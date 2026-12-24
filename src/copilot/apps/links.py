@@ -16,11 +16,11 @@ from pydantic import BaseModel, Field
 
 from copilot.apps import profiles
 from copilot.apps.setup import BOOKS_ENTITIES, AppSetup
-from copilot.deluge.checks import _line_of
+from copilot.deluge.checks import VERSION, _line_of
 from copilot.impact.code_refs import Code
 from copilot.impact.schema import FunctionSource
 
-_TASK = re.compile(r"\bzoho\.(\w+)\.(\w+)\s*\(")
+_TASK = re.compile(rf"\bzoho\.(\w+)\.{VERSION}(\w+)\s*\(")
 _URL = re.compile(r"https?://[^\s\"'<>]+")
 _READS = ("get", "fetch", "search", "list")
 NOT_SERVICES = {"currentdate", "currenttime", "loginuser", "adminuserid", "encryption", "map", "string"}  # fmt: skip
@@ -142,8 +142,12 @@ def find(sources: Iterable[FunctionSource], setups: list[AppSetup], own: str) ->
                 _books(link, call, code, setups)
             elif profile is not None:
                 _by_profile(link, call, code, setups, profile)
-            elif app == "CRM" and call.args and call.args[0][0] == "text":
-                link.target = call.args[0][1]
+            elif app == "CRM":
+                at = (
+                    1 if call.task.lower() == "getrelatedrecords" else 0
+                )  # the related list is first
+                if len(call.args) > at and call.args[at][0] == "text":
+                    link.target = call.args[at][1]
             out.append(link)
         out += _urls(code, label, f.id, own)
     unique = {(x.source_id, x.app, x.target, x.action, x.line): x for x in out}
