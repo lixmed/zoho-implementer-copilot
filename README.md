@@ -34,7 +34,7 @@ flowchart LR
     P -.client changes their mind.-> C["Change request<br/>diff + effort delta"]
 ```
 
-1. **See what a change would break.** Asked to remove, rename or hide something, it follows references through workflow rules, field updates, blueprints, layouts, formulas and Deluge code. In a Creator app it follows them across linked forms, subforms, reports, workflows, scripts and pages, from the app's export. Code finds them and sets the severity from a published table. The AI only explains them. → [impact analysis](docs/impact.md)
+1. **See what a change would break.** Asked to remove, rename or hide something, it follows references through workflow rules, field updates, blueprints, layouts, formulas and Deluge code. In a Creator app it follows them across linked forms, subforms, reports, workflows, scripts and pages, from the app's export. A change in Books, Inventory, People or another app is followed into the code and integrations that use it. Code finds them and sets the severity from a published table. The AI only explains them. → [impact analysis](docs/impact.md)
 2. **Read what clients really send.** Mails with attachments (also Outlook's), Word, Excel, PowerPoint, PDF, WhatsApp exports and meeting transcripts, in English and Arabic. A photo, a voice message or a scan can't be read, so it is named, and the plan has to say what happens with it. → [client files](docs/client-files.md)
 3. **Plan with traceability.** Requirements are split into addressable sentences, and every plan item must cite the ones it comes from. The server *computes* coverage, and a plan that silently drops a requirement can't be saved. → [planner](docs/planner.md)
 4. **Validate against the real org.** Field and module names are checked against live metadata, so a workflow on a made-up field is an error, not a surprise in production.
@@ -142,11 +142,12 @@ Step-by-step guide: [docs/setup.md](docs/setup.md). Testing for free: [docs/test
 | 8 | One-command install, offline demo, docs | ✅ |
 | – | Change-impact analysis in CRM | ✅ (fake only) |
 | – | Change-impact analysis in Creator apps with several forms | ✅ (invented app; the reader was also tried on published exports) |
+| – | Change-impact analysis in Books, Inventory, People and other apps, and for planned integrations | ✅ (fake only) |
 | 6 | Evaluation: [engine numbers](docs/evals.md) in CI, model evals opt-in | engine ✅, model evals not run yet |
 | – | Proof of delivery, drift, pre-sale scope | ✅ (fake only) |
 | 7 | Read-only production connections ✅, credit budgets | partly |
 
-**Tests:** 500+ tests including a full end-to-end "story" (connect → plan → approve → Deluge → test loop → apply → rollback → change request → revoke). They run on Windows and Linux in CI.
+**Tests:** 800+ tests including a full end-to-end "story" (connect → plan → approve → Deluge → test loop → apply → rollback → change request → revoke). They run on Windows and Linux in CI.
 
 **Stack:** Python 3.12 · MCP Python SDK 2.x · httpx · pydantic · keyring · SQLite · pytest + respx · ruff · uv · GitHub Actions.
 

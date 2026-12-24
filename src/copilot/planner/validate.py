@@ -263,7 +263,7 @@ def impact_issues(draft: PlanDraft, units: list[Unit], reports: list[ImpactRepor
     analyzed = {
         (r.intent.kind, r.target.module, r.target.field, name.casefold())
         for r in reports
-        if not r.target.creator_app
+        if not (r.target.creator_app or r.target.app)
         for name in r.target.value_names
     }
     for i in draft.items:

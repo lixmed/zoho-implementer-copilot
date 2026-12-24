@@ -296,7 +296,8 @@ def _books_functions(out: AppSetup, client: AppClient) -> None:
                 problems.append(f"the code of '{name}' was not checked ({reason(exc)})")
         state = "" if f.get("is_active", True) else ", inactive"
         out.functions.append(FunctionSource(
-            id=f"books:{fid}", api_name=name, category=f"Books function on {f.get('entity')}{state}", code=code))  # fmt: skip
+            id=f"books:{fid}", api_name=name, category=f"Books function on {f.get('entity')}{state}", code=code,
+            where=f.get("entity"), active=not state))  # fmt: skip
     out.sources.append(_status(area, len(rows), problems))
 
 

@@ -32,14 +32,15 @@ _INPUTS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "rename_picklist_value": (("module", "value", "new_name"), ("field",)),
     "remove_picklist_value": (("module", "value"), ("field",)),
     "deactivate_workflow": (("workflow",), ("module",)),
-    "delete_form": (("creator_app", "module"), ()),
+    "delete_form": (("module",), ()),
     "delete_report": (("creator_app", "report"), ()),
 }
 
 
 class ChangeIntent(BaseModel):
-    """One requested change to existing setup in CRM, or in a Creator app if `creator_app` is set. Use the client's own words for names when the
-    exact api_name is unknown: the server looks them up and asks back if more than one fits."""
+    """One requested change to existing setup in CRM, in a Creator app if `creator_app` is set, or in
+    another Zoho app if `app` is set. Use the client's own words for names when the exact api_name is
+    unknown: the server looks them up and asks back if more than one fits."""
 
     model_config = ConfigDict(extra="forbid")
     kind: ChangeKind
@@ -47,9 +48,13 @@ class ChangeIntent(BaseModel):
     creator_app: str | None = Field(
         default=None, description="Creator app that changes. Leave it out for a change in CRM"
     )
+    app: str | None = Field(
+        default=None, description="books, inventory, people, desk, ...: the app that changes (list_apps). "
+        "Leave it out for CRM and Creator",
+    )  # fmt: skip
     module: str | None = Field(
-        default=None, description="module name, e.g. 'Deals'. In Creator: the form"
-    )
+        default=None, description="module name, e.g. 'Deals' or 'invoices'. In Creator and People: the form"
+    )  # fmt: skip
     field: str | None = Field(default=None, description="field api_name, label or id")
     value: str | None = Field(default=None, description="picklist value or its id")
     workflow: str | None = Field(default=None, description="workflow rule name or id")
@@ -59,11 +64,23 @@ class ChangeIntent(BaseModel):
 
     @model_validator(mode="after")
     def _right_inputs(self) -> ChangeIntent:
+        self.app = None if (self.app or "").strip().lower() in ("", "crm") else self.app.strip().lower()  # fmt: skip
+        if self.app == "creator" and not self.creator_app:
+            raise ValueError("for a change in Zoho Creator give the app's name in creator_app")
+        if self.app == "creator":
+            self.app = None
+        if self.app and self.creator_app:
+            raise ValueError("give one of `app` and `creator_app`, not both")
+        if self.app and self.kind == "deactivate_workflow":
+            raise ValueError(f"for {self.app} this tool can read at most the names of its workflows, not what they do")  # fmt: skip
         needed, optional = _INPUTS[self.kind]
         given = {k for k in ("module", "field", "value", "workflow", "report", "new_name",
                              "new_type", "creator_app")
                  if (getattr(self, k) or "").strip()}  # fmt: skip
-        if missing := [k for k in needed if k not in given]:
+        missing = [k for k in needed if k not in given]
+        if self.kind == "delete_form" and not (self.app or self.creator_app):
+            missing.append("app or creator_app")
+        if missing:
             raise ValueError(f"{self.kind} needs: {', '.join(missing)}")
         if extra := sorted(given - {"creator_app"} - set(needed) - set(optional)):
             raise ValueError(f"{self.kind} does not use: {', '.join(extra)}")
@@ -81,7 +98,8 @@ class Target(BaseModel):
     value: str | None = None  # actual_value
     value_names: list[str] = Field(default_factory=list)  # display and actual
     workflow_id: str | None = None
-    creator_app: str | None = None  # None: the change is in CRM
+    creator_app: str | None = None
+    app: str | None = None  # neither this nor creator_app: the change is in CRM
     report: str | None = None
 
 
@@ -126,6 +144,8 @@ class FunctionSource(BaseModel):
     api_name: str
     category: str | None = None
     code: str | None = None
+    where: str | None = None  # the module or form it belongs to, if the app says so
+    active: bool = True
     by_line: bool = (
         False  # not pure Deluge (a Creator export): a stray quote must not hide the rest
     )

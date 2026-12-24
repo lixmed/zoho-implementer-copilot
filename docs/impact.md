@@ -2,7 +2,7 @@
 
 A client writes: *"Please remove the Negotiation stage from deals."* Before anyone touches it, this shows what in the org depends on that stage, including things nobody remembers.
 
-**Status:** CRM changes are tested only against a fake Zoho built from the v8 docs. Creator changes are tested on an invented export, and the reader was tried on published exports. Neither has run on a real org yet.
+**Status:** CRM changes are tested only against a fake Zoho built from the v8 docs. Creator changes are tested on an invented export, and the reader was tried on published exports. Changes in Books, Inventory, People and other apps are tested with invented setups. None of it has run on a real org yet.
 
 ## Who does what
 - **The model** turns the sentence into a `ChangeIntent` and explains the result. It can't add, remove or re-rank findings: they are computed and saved by code before the model sees them.
@@ -41,6 +41,27 @@ copilot impact acme/crm --creator-app "Service Desk" --kind delete_form --module
 
 What a name in a script belongs to is worked out from the code: `rec = Orders[...]` makes `rec.Status` a field of Orders. If that can't be told, for example for a value handed to a function, the finding is a weak match.
 
+## Changes in Books, Inventory, People and other apps
+The same check for a change in any other connected app. A typical case: somebody makes a field required on invoices, and the integration that creates invoices from CRM stops working.
+```powershell
+copilot impact acme/crm --app books --kind require_field --module Invoices --field "PO Number" --sources mail:1
+copilot impact acme/crm --app people --kind delete_form --module Asset --sources mail:1
+```
+`--app` is a name from `copilot app-profile list`. `--module` is the module or form, as people call it or as code does. `delete_form` also works for a custom module. `deactivate_workflow` isn't available for these apps, because they show at most a workflow's name.
+
+| Read from | What |
+|---|---|
+| The app's connection | modules, forms and fields. People: which form a lookup points to and which field it shows. Books: options of custom fields, functions |
+| CRM and Books functions, exported Creator apps | code that uses the module, by task or by URL. A Books custom field counts under its API name, its id and its label |
+| This project's own files | functions it wrote for apps that have no API to read them back, as last saved |
+| Zoho's API docs | the fields that Books and Inventory come with, because their settings list only custom fields |
+
+- **Not connected:** the names are taken as written, the report is **INCOMPLETE** and says so. The same goes for the options of apps other than Books, which this tool doesn't read.
+- **To look at by hand:** Books workflows, webhooks and buttons on the module are listed by name, because the API gives nothing more.
+
+## Integrations of the plan
+Every report, also for CRM and Creator, includes the integrations of the project's plan. The mapping says exactly what an integration reads, fills, searches by and keeps ids in, on both sides, for lines and looked-up records too, so this is not guessed from code. The approved plan counts because it may be running, and the newest plan counts because it may be built next.
+
 ## What is read in CRM
 | Source | Used for | Cost |
 |---|---|---|
@@ -56,7 +77,7 @@ An org with hundreds of functions needs hundreds of calls, which takes a while a
 **Permissions:** settings only, no records. Field update actions need `ZohoCRM.settings.automation_actions.READ`, which older connections lack. Connect the org again to add it. Until then the report is incomplete and says why.
 
 ## How sure is it?
-- **exact:** Zoho's metadata names the field or value.
+- **exact:** Zoho's metadata, the exported app or the plan names the field or value.
 - **heuristic:** text was matched, as in all Deluge code. Code can build a value at run time, so this can miss references and can also be wrong.
 
 If an area fails to load, can't be read completely, or has a format the tool doesn't know, the report is marked **INCOMPLETE** and names it. Every report also ends with a list of what is never checked, such as validation rules, reports, templates and approval processes. With no findings it says "No references found in the areas checked", and nothing stronger.
@@ -125,6 +146,29 @@ For a change in a Creator app:
 | Button in a report | medium | 5–10 |
 | Function it runs | medium | 10–30 |
 | Reads what the workflow writes | medium | 10–30 |
+
+For a change in Books, Inventory, People or another app:
+
+| Reference | hide field | delete field | rename field | change field type | require field | rename picklist value | remove picklist value | delete form | Minutes |
+|---|---|---|---|---|---|---|---|---|---|
+| Function inside the app | medium | high | low | high | – | medium | high | high | 30–90 |
+| Function that uses the field | – | – | – | – | – | low | low | – | 10–20 |
+| Code in another app that uses it | medium | high | low | high | – | medium | high | high | 30–90 |
+| Code in another app that uses the module | low | low | low | low | – | low | low | – | 10–20 |
+| Code that finds the field by its label | – | – | high | – | – | – | – | – | 15–45 |
+| Code that adds records without the field | – | – | – | – | high | – | – | – | 30–60 |
+| Lookup in another form | – | – | – | – | – | – | – | high | 30–90 |
+| Lookup that shows the field | low | high | – | medium | – | – | – | – | 5–15 |
+
+For an integration of the plan, in whichever app the change is:
+
+| Reference | hide field | delete field | rename field | change field type | require field | rename picklist value | remove picklist value | delete form | delete report | Minutes |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Integration in the plan | medium | high | low | high | – | – | – | high | high | 15–45 |
+| Integration that creates records without the field | – | – | – | – | high | – | – | – | – | 10–30 |
+| Integration that writes the option | – | – | – | – | – | medium | high | – | – | 5–15 |
+| Integration that copies the option | – | – | – | – | – | medium | low | – | – | 5–15 |
+| Integration that may start with it | low | medium | low | medium | – | medium | medium | – | – | 10–20 |
 
 Two things change a severity:
 - A rule or blueprint that is inactive is **low**. So is a field update that only inactive automation runs, if everything could be read and Zoho doesn't say that something else uses it.

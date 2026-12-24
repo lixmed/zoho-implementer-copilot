@@ -942,7 +942,7 @@ def cmd_impact(args: argparse.Namespace) -> int:
     from copilot.projects.workspace import open_project
 
     p = open_project(args.project)
-    given = {k: getattr(args, k) for k in ("kind", "creator_app", "module", "field", "value", "workflow",
+    given = {k: getattr(args, k) for k in ("kind", "app", "creator_app", "module", "field", "value", "workflow",
                                            "report", "new_name", "new_type", "sources") if getattr(args, k)}  # fmt: skip
     if given:
         intents = [ChangeIntent.model_validate(given)]
@@ -954,7 +954,7 @@ def cmd_impact(args: argparse.Namespace) -> int:
                              "--field Stage --value Negotiation --sources <unit id>")  # fmt: skip
     _utf8_output()
     org = reader = None
-    if any(not i.creator_app for i in intents):
+    if any(not (i.creator_app or i.app) for i in intents):
         org, reader = open_read_client(service.org_for(p))
     code = 0
     for intent in intents:
@@ -1578,11 +1578,14 @@ def build_parser() -> argparse.ArgumentParser:
     li.add_argument("project")
     li.set_defaults(func=cmd_links)
     im = sub.add_parser(
-        "impact", help="what depends on something you want to change in CRM or a Creator app"
+        "impact", help="what depends on something you want to change in CRM or another Zoho app"
     )
     im.add_argument("project")
     im.add_argument(
         "--kind", help="e.g. remove_picklist_value, delete_field, deactivate_workflow, delete_form"
+    )
+    im.add_argument(
+        "--app", help="books, inventory, people, desk, ...: the app that changes, if not CRM"
     )
     im.add_argument("--creator-app", help="the Creator app that changes; --module is then the form")
     for option in ("module", "field", "value", "workflow", "report", "new-name", "new-type"):

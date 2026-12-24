@@ -47,6 +47,10 @@ def norm(text: object) -> str:
     return " ".join(re.sub(r"[\W_]+", " ", str(text or "")).casefold().split())
 
 
+def squash(text: object) -> str:
+    return norm(text).replace(" ", "")
+
+
 def pick_one(
     wanted: str, rows: list[dict], names: tuple[str, ...], what: str, place: str = "your CRM"
 ) -> dict:
@@ -54,7 +58,7 @@ def pick_one(
     if len(by_id) == 1:
         return by_id[0]
     key = norm(wanted)
-    same = [r for r in rows if key and key in {norm(r.get(n)) for n in names}]
+    same = [r for r in rows if key and squash(key) in {squash(r.get(n)) for n in names}]
     if len(same) == 1:
         return same[0]
     if same:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 from copilot.apps import links, profiles, setup
@@ -12,6 +13,7 @@ from copilot.impact.schema import FunctionSource, NotChecked, SourceStatus
 from copilot.projects.workspace import Project
 from copilot.zoho import metadata
 
+SAVED = "Functions for apps without an API, as saved in this project"
 BUILT_IN = NotChecked(
     area="Built-in links between Zoho apps (for example the CRM integration in Zoho Books)",
     why="settings without a public API that this tool could find. Look at the field mapping yourself",
@@ -22,12 +24,14 @@ BUILT_IN = NotChecked(
 class ProjectApps:
     setups: list[setup.AppSetup] = field(default_factory=list)
     scripts: list[FunctionSource] = field(default_factory=list)  # Creator, from exported files
+    saved: dict[str, list[FunctionSource]] = field(default_factory=dict)  # app -> functions
     sources: list[SourceStatus] = field(default_factory=list)
     not_checked: list[NotChecked] = field(default_factory=list)
 
     def code_using_crm(self) -> list[FunctionSource]:
         books = [f for s in self.setups for f in s.functions]
-        return [f for f in (*books, *self.scripts) if setup.uses_crm(f)]
+        saved = [f for rows in self.saved.values() for f in rows]
+        return [f for f in (*books, *self.scripts, *saved) if setup.uses_crm(f)]
 
 
 def load(project: Project, http=None, cached: dict | None = None) -> ProjectApps:
@@ -45,6 +49,11 @@ def load(project: Project, http=None, cached: dict | None = None) -> ProjectApps
     out.scripts, status = setup.ds_scripts(project)
     if status:
         out.sources.append(status)
+    out.saved = _saved(project)
+    if out.saved:
+        count = sum(len(rows) for rows in out.saved.values())
+        out.sources.append(SourceStatus(area=SAVED, status="checked", count=count,
+                                        detail="what was changed in the app since then can't be seen"))  # fmt: skip
     kinds = {s.connection.app for s in out.setups}
     missing = [n for n in ("books", "people") if n not in kinds]
     if missing:
@@ -62,9 +71,33 @@ def load(project: Project, http=None, cached: dict | None = None) -> ProjectApps
     return out
 
 
+def _saved(project: Project) -> dict[str, list[FunctionSource]]:
+    """The functions this project wrote for People, Creator, Desk... Nothing can read them back from
+    there, so the code in the handoff folder is the only copy. An exported Creator app is newer."""
+    from copilot.deluge import handoff
+    from copilot.planner import store
+    from copilot.planner.schema import AppFunctionItem
+
+    have = store.versions(project)
+    wanted = {i.name: i for v in dict.fromkeys(x for x in (store.last_signed_version(project), have[-1] if have else None) if x)
+              for i in store.load_plan(project, v).items if isinstance(i, AppFunctionItem) and i.app != "books"}  # fmt: skip
+    exported = " ".join(p.read_text("utf-8-sig", errors="replace") for p in setup.ds_files(project)) if wanted else ""  # fmt: skip
+    out: dict[str, list[FunctionSource]] = {}
+    for i in wanted.values():
+        if i.app == "creator" and re.search(rf"\b{re.escape(i.name)}\b", exported):
+            continue
+        try:
+            code = handoff.load_function_code(project, i.name)
+        except LookupError:
+            continue  # not written yet
+        category = f"{profiles.short(i.app)} function, as saved in this project"
+        out.setdefault(i.app, []).append(FunctionSource(id=f"saved:{i.name}", api_name=i.name, category=category, code=code, where=i.where))  # fmt: skip
+    return out
+
+
 def relevant(sources: list[SourceStatus]) -> list[SourceStatus]:
     """What matters for a change in CRM: code in the other apps. Their other setup does not."""
-    return [s for s in sources if s.area in ("Books functions", "Creator scripts (exported files)")]
+    return [s for s in sources if s.area in ("Books functions", "Creator scripts (exported files)", SAVED)]  # fmt: skip
 
 
 @dataclass
@@ -93,6 +126,8 @@ def link_report(project: Project, reader, http=None, cached: dict | None = None)
     found = links.find(crm, apps.setups, "CRM")
     found += links.find([f for s in apps.setups for f in s.functions], apps.setups, "Books")
     incoming = links.find(apps.scripts, apps.setups, "Creator")
+    for app, rows in apps.saved.items():
+        incoming += links.find(rows, apps.setups, profiles.short(app))
     _check_crm(reader, found + incoming, sources)
     crm_fields = [
         f"{link}/{form}: {f['display_name']} ({f['type']})"

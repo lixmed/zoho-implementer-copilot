@@ -146,6 +146,50 @@ CREATOR_NOT_CHECKED = (
     ("Zoho Flow, Zoho Analytics and other services that use the app", "outside Zoho Creator"),
 )  # fmt: skip
 
+# ---------------------------------------------------------------- changes in any other app
+
+APP_KINDS = (*KINDS, "delete_form")
+APP_RULES: dict[str, Rule] = {
+    #                                         hide del name type req renV remV form
+    "own_code": Rule("Function inside the app", (M, H, L, H, _, M, H, H),
+        "the code uses this by name", "Change and test the function.", (30, 90)),
+    "own_field": Rule("Function that uses the field", (_, _, _, _, _, L, L, _),
+        "the function uses the field but this option was not found in it. It could build the text at run time", "Read the function and check which options it expects.", (10, 20)),
+    "outside": Rule("Code in another app that uses it", (M, H, L, H, _, M, H, H),
+        "the code reads or writes it through the app's API", "Change and test that code together with the app.", (30, 90)),
+    "outside_weak": Rule("Code in another app that uses the module", (L, L, L, L, _, L, L, _),
+        "it works with the module, but this name was not found in it", "Read it and check what it expects.", (10, 20)),
+    "label": Rule("Code that finds the field by its label", (_, _, H, _, _, _, _, _),
+        "the code uses the name that people see, which is about to change", "Make the code use the field's id or API name first.", (15, 45)),
+    "adds": Rule("Code that adds records without the field", (_, _, _, _, H, _, _, _),
+        "records without a required field may be rejected", "Make the code fill the field.", (30, 60)),
+    "lookup": Rule("Lookup in another form", (_, _, _, _, _, _, _, H),
+        "another form gets its records from this one", "Decide what the other form should point to, and move its data first.", (30, 90)),
+    "lookup_shows": Rule("Lookup that shows the field", (L, H, _, M, _, _, _, _),
+        "people pick records in another form by what this field says", "Choose another field for the lookup.", (5, 15)),
+}  # fmt: skip
+APP_NOT_CHECKED = (
+    ("Records", "this tool has no permission to read records, so it can't count the ones affected"),
+    ("Layouts, reports, templates, validation rules and approvals of the app", "not read by this tool"),
+    ("Zoho Flow, Zoho Analytics and other services that use the app", "can't be seen from here"),
+)  # fmt: skip
+
+# ---------------------------------------------------------------- integrations of the plan, for a change in any app
+
+PLAN_RULES: dict[str, Rule] = {
+    #                                         hide del name type req renV remV form report
+    "uses": Rule("Integration in the plan", (M, H, L, H, _, _, _, H, H),
+        "the integration reads it, fills it, or finds records with it", "Change the mapping in the plan. The code is generated from it again.", (15, 45)),
+    "adds": Rule("Integration that creates records without the field", (_, _, _, _, H, _, _, _, _),
+        "records without a required field may be rejected", "Add the field to the integration's mapping.", (10, 30)),
+    "writes": Rule("Integration that writes the option", (_, _, _, _, _, M, H, _, _),
+        "it puts exactly this option into the field", "Choose another option in the integration's mapping.", (5, 15)),
+    "passes": Rule("Integration that copies the option", (_, _, _, _, _, M, L, _, _),
+        "the other app gets the option as text, and may not know a new one", "Check that the other app accepts the new option.", (5, 15)),
+    "starts": Rule("Integration that may start with it", (L, M, L, M, _, M, M, _, _),
+        "what starts the integration mentions this", "Check the condition that starts the integration.", (10, 20)),
+}  # fmt: skip
+
 INACTIVE = "inactive or not attached to anything active: nothing runs it now, but it would break if switched on again"
 INACTIVE_MINUTES = (5, 10)
 
@@ -182,6 +226,14 @@ def creator_severity(cls: str, kind: str) -> str | None:
     return CREATOR_RULES[cls].severity[CREATOR_KINDS.index(kind)]
 
 
+def app_severity(cls: str, kind: str) -> str | None:
+    return APP_RULES[cls].severity[APP_KINDS.index(kind)]
+
+
+def plan_severity(cls: str, kind: str) -> str | None:
+    return PLAN_RULES[cls].severity[CREATOR_KINDS.index(kind)]
+
+
 def tables_md() -> str:
     """The tables for CRM as shown in docs/impact.md."""
     return _tables(KINDS, RULES, "When a workflow rule is deactivated", WORKFLOW_RULES)
@@ -191,12 +243,22 @@ def creator_tables_md() -> str:
     return _tables(CREATOR_KINDS, CREATOR_RULES, "When a workflow is deactivated", CREATOR_WORKFLOW_RULES)  # fmt: skip
 
 
-def _tables(kinds, rules, title: str, workflow_rules) -> str:
+def app_tables_md() -> str:
+    return _tables(APP_KINDS, APP_RULES)
+
+
+def plan_tables_md() -> str:
+    return _tables(CREATOR_KINDS, PLAN_RULES)
+
+
+def _tables(kinds, rules, title: str = "", workflow_rules=None) -> str:
     out = ["| Reference | " + " | ".join(k.replace("_", " ") for k in kinds) + " | Minutes |",
            "|---" * (len(kinds) + 2) + "|"]  # fmt: skip
     for rule in rules.values():
         cells = " | ".join(s or "–" for s in rule.severity)
         out.append(f"| {rule.title} | {cells} | {rule.minutes[0]}–{rule.minutes[1]} |")
+    if not workflow_rules:
+        return "\n".join(out)
     out += ["", f"| {title} | Severity | Minutes |", "|---|---|---|"]
     for severity, rule in workflow_rules.values():
         out.append(f"| {rule.title} | {severity} | {rule.minutes[0]}–{rule.minutes[1]} |")

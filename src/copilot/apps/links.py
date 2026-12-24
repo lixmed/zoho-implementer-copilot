@@ -23,6 +23,7 @@ from copilot.impact.schema import FunctionSource
 _TASK = re.compile(rf"\bzoho\.(\w+)\.{VERSION}(\w+)\s*\(")
 _URL = re.compile(r"https?://[^\s\"'<>]+")
 _READS = ("get", "fetch", "search", "list")
+_ADDS = ("create", "add", "insert", "upsert", "bulkcreate")
 NOT_SERVICES = {"currentdate", "currenttime", "loginuser", "adminuserid", "encryption", "map", "string"}  # fmt: skip
 
 
@@ -35,6 +36,7 @@ class Link(BaseModel):
     )
     action: str
     line: int
+    adds: bool = False  # it makes new records there
     checked: bool = False  # the target was compared with the connected app
     problems: list[str] = Field(default_factory=list)
 
@@ -135,7 +137,8 @@ def find(sources: Iterable[FunctionSource], setups: list[AppSetup], own: str) ->
             if app == own:
                 continue
             action = "reads from" if call.task.lower().startswith(_READS) else "writes to"
-            link = Link(source=label, source_id=f.id, app=app, action=action, line=call.line)
+            link = Link(source=label, source_id=f.id, app=app, action=action, line=call.line,
+                        adds=call.task.lower().startswith(_ADDS))  # fmt: skip
             if app == "Creator":
                 _creator(link, call, code, setups)
             elif app == "Books":
@@ -149,12 +152,34 @@ def find(sources: Iterable[FunctionSource], setups: list[AppSetup], own: str) ->
                 if len(call.args) > at and call.args[at][0] == "text":
                     link.target = call.args[at][1]
             out.append(link)
-        out += _urls(code, label, f.id, own)
+        out += _urls(code, label, f.id, own, setups)
     unique = {(x.source_id, x.app, x.target, x.action, x.line): x for x in out}
     return sorted(unique.values(), key=lambda x: (x.source, x.line, x.app))
 
 
-def _urls(code: Code, label: str, source_id: str, own: str) -> list[Link]:
+def _method(code: Code, at: int) -> str:
+    """GET, POST, ... of the call that a URL is in. "" if the URL is only put into a variable."""
+    before = code.bare[: at - 1]  # without the quote
+    if re.search(r"\bpostUrl\s*\(\s*$", before, re.I):
+        return "POST"
+    start = before.lower().rfind("invokeurl")
+    if start == -1 or "]" in before[start:]:
+        return ""
+    end = code.bare.find("]", at)
+    m = re.search(r"\btype\s*:\s*(\w+)", code.bare[start : None if end == -1 else end], re.I)
+    return m.group(1).upper() if m else "GET"
+
+
+def _module_in(path: str, p: profiles.Profile, setups: list[AppSetup]) -> str | None:
+    """The first part of a path that is a module or form of this app."""
+    d = p.deluge.modules if p.deluge else {}
+    names = {*(p.containers.names if p.containers else ()), *p.records, *d, *d.values()}
+    names |= {n for s in setups if s.connection.app == p.app for n in s.forms}
+    known = {n.casefold() for n in names} | {f"{n.casefold()}s" for n in names}
+    return next((x for x in path.split("/") if x.casefold() in known), None)
+
+
+def _urls(code: Code, label: str, source_id: str, own: str, setups: list[AppSetup]) -> list[Link]:  # fmt: skip
     """Calls by URL. Only the host and a module name are kept: the rest can hold keys or data."""
     out = []
     for pos, text in code.literals:
@@ -174,10 +199,14 @@ def _urls(code: Code, label: str, source_id: str, own: str) -> list[Link]:
                 app, target = profiles.short(m.group(1)), m.group(2)
             elif own_host := next((p for p in profiles.all_profiles().values() if p.host != "api"
                                    and host.startswith(f"{p.host}.zoho.")), None):  # fmt: skip
-                app = own_host.short
+                app, target = own_host.short, _module_in(path, own_host, setups)
+            elif same_host := next((p for p in profiles.all_profiles().values() if p.host == "api"
+                                    and ".zohoapis." in f".{host}" and path.startswith(f"/{p.app}/")), None):  # fmt: skip
+                app, target = same_host.short, _module_in(path, same_host, setups)
             if app != own:
-                line = _line_of(code.source, pos)
-                out.append(Link(source=label, source_id=source_id, app=app, target=target, action="calls", line=line))  # fmt: skip
+                line, part = _line_of(code.source, pos), (target or "").split("/")[-1]
+                adds = bool(part) and path.rstrip("/").endswith(part) and _method(code, pos) == "POST"  # fmt: skip
+                out.append(Link(source=label, source_id=source_id, app=app, target=target, action="calls", line=line, adds=adds))  # fmt: skip
     return out
 
 
