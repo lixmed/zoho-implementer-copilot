@@ -18,6 +18,7 @@ from copilot.deluge import handoff
 from copilot.deluge.testloop import TestRun
 from copilot.orgs.registry import OrgProfile, OrgRegistry
 from copilot.planner import store
+from copilot.planner.click_list import SANDBOX
 from copilot.planner.schema import Plan
 from copilot.projects.requirements import (
     FileUnits,
@@ -426,8 +427,8 @@ def _build(s: ProjectStatus) -> list[Step]:
     for app in dict.fromkeys(i.app for i in hand):
         mine = [i for i in hand if i.app == app and i not in links and i not in connections]
         if mine:
-            pack = f"copilot plan export {slug} apps" if app != "crm" else None  # step by step
-            step("you", f"Do by hand in {profiles.title(app)}: {_named(mine)}", mine, pack)
+            step("you", f"Do by hand in {profiles.title(app)}: {_named(mine)}. The list says where to click",
+                 mine, f"copilot plan export {slug} steps")  # fmt: skip
     if links:
         step("you", f"Try with one test record each: {_named(links)}", links)
     if not s.org:
@@ -449,12 +450,14 @@ def _deliver(project: Project, s: ProjectStatus) -> list[Step]:
     if s.live_checked:
         bad = [i for i in s.items if i.item_id in s.live_checked.problems]
         steps.append(Step(who="you", what=f"The live org is not as approved: {_named(bad)}", items=s.live_checked.problems))  # fmt: skip
-    elif not (project.exports_dir / f"uat-v{s.approved}.md").exists():
+    elif not any(project.exports_dir.glob(f"uat-v{s.approved}*.md")):  # in any language
         steps.append(Step(who="client", what="It is built and checked. Let the client try it, with the test script",
                           command=f"copilot plan export {slug} uat"))  # fmt: skip
-    if s.org and not s.live_checked:
-        steps.append(Step(who="you", what="When the client agrees, deploy the sandbox in Zoho" if s.environment == "sandbox" else
-                          f"When the client agrees, do the same in the live org. There is no deploy from a {s.environment} org"))  # fmt: skip
+    if s.org and not s.live_checked and s.environment == "sandbox":
+        steps.append(Step(who="you", what=f"When the client agrees, deploy it. {SANDBOX}"))
+    elif s.org and not s.live_checked:
+        steps.append(Step(who="you", what="When the client agrees, do the same in the live org, step by step. "
+                          f"A {s.environment} org can't be deployed", command=f"copilot plan export {slug} live"))  # fmt: skip
     if s.live_org:
         steps.append(Step(who="you", what="Compare the live org with the plan", command=f"copilot verify {slug} --live"))  # fmt: skip
     elif s.org:

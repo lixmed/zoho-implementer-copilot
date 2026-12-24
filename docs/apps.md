@@ -12,7 +12,7 @@
 | Desk, Recruit, Inventory, Bigin | modules and fields | in the browser, or by hand |
 | Any other Zoho app | what its profile says | in the browser, or by hand |
 
-One plan can hold work for all of them, and you approve it once. `copilot apply` builds the CRM and Books parts. For the others, start a [browser session](browser-build.md) or follow `copilot plan export <project> apps`. Afterwards, `copilot verify` checks the fields in every connected app.
+One plan can hold work for all of them, and you approve it once. `copilot apply` builds the CRM and Books parts. For the others, start a [browser session](browser-build.md) or follow the [click list](planner.md#click-lists-for-you). Afterwards, `copilot verify` checks the fields in every connected app.
 
 ## Integrations between apps
 An `integration` item in the plan says: when this happens in one app, create or update a record in another, with this field mapping. Any app can be the source or the target.

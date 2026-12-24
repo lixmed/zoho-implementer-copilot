@@ -37,7 +37,7 @@
     ],
     "function_steps": [
       "In Zoho People open Settings > Automation > Custom Functions, or the custom function of a workflow on '{where}'. Under Edit Params, add the arguments the code lists at its top.",
-      "Paste nothing: type the code, or copy only the part below the header.",
+      "Put in the code, only the part below the header. It has to be exactly the same.",
       "Save, reload the page, and check that the saved code is the one from this pack.",
       "Make it run: {runs_when}.",
       "Connections it needs: {connections}."

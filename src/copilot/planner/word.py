@@ -191,7 +191,12 @@ class _Writer:
         # by the longest text, or by the headings alone if they are padded with spaces
         padded = any(c.endswith("  ") for c in raw[0])
         need = [max(8, *(min(len(r[c]), 60) for r in raw[: 1 if padded else None] if c < len(r)), 0) for c in range(columns)]  # fmt: skip
-        widths = [int(room * n / sum(need)) for n in need]
+        # no word is broken in two, as long as there is room for all of them
+        word = [max(len(w) for r in cells if c < len(r) for w in [*r[c].split(), ""]) for c in range(columns)]  # fmt: skip
+        least = [Cm(0.4 + 0.2 * min(n, 30)) for n in word]
+        spare = max(0, room - sum(least))
+        widths = [int(room / sum(least) * w) if not spare else int(w + spare * n / sum(need))
+                  for w, n in zip(least, need, strict=True)]  # fmt: skip
         for col, width in zip(t.columns, widths, strict=True):
             col.width = width
         for n, row in enumerate(cells):

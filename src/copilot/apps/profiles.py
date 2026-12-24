@@ -131,6 +131,7 @@ class BuildSpec(_Spec):
     )  # code without a header: a workflow's script
     code_editor: Literal["codemirror"] | None = None  # the editor the place/read scripts work with
     hints: list[str] = Field(default_factory=list)
+    type_names: dict[str, str] = Field(default_factory=dict, description="type in the plan -> on the screen")  # fmt: skip
     has_development: bool = False  # the app has its own development environment
 
 

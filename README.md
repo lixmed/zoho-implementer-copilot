@@ -43,7 +43,8 @@ flowchart LR
 7. **Prove it.** `copilot verify` compares the org with the approved plan and gives each requirement a status with evidence. Handoff items stay open until you sign for them. `copilot drift` shows what changed since, and which requirements it touches. → [verify](docs/verify.md)
 8. **Test in the sandbox.** Automation logic is written as a testable core function. Fake test records are created, checked and always cleaned up. The agent fixes failures, and you confirm each re-push. → [test loop](docs/test-loop.md)
 9. **Work across Zoho apps.** One plan can cover CRM, Books, Creator, People, Desk, Recruit, Inventory, Bigin, and any other Zoho app you describe in a small file. Integrations between them create or update records, look up the customer and the items, and copy the lines of an order. They are checked on both sides, and their Deluge is generated. Where Zoho has no API for building, an AI agent can do the approved steps in your browser, in a development or test account, after you start a session. You publish. → [apps](docs/apps.md), [browser builds](docs/browser-build.md)
-10. **Hand off the rest.** Anything Zoho has no API for (connections, validation rules, blueprints…) becomes a ready-to-place package: code with a placement header, scopes with reasons, a sign-off doc and a UAT script.
+10. **Hand off the rest.** What Zoho has no API for (connections, validation rules, blueprints…) becomes a click list: where to click, what to enter, in an order that works. A second one covers going live without a sandbox. → [click lists](docs/planner.md#click-lists-for-you)
+11. **Write to the client.** The scope to sign, a test script and change requests come as Word files, in English or Arabic, with your letterhead. They quote the client's own sentences and say what each one gets. → [documents](docs/planner.md#documents-for-the-client)
 
 ## Safety model: rules in the server, not in the prompt
 

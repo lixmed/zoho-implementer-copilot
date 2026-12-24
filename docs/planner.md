@@ -21,8 +21,9 @@ Claude reads the requirements and org metadata, drafts the plan, runs `check_pla
 ```powershell
 uv run copilot plan approve acme-realty/phase-1
 uv run copilot plan export acme-realty/phase-1 signoff uat
+uv run copilot plan export acme-realty/phase-1 steps
 ```
-The last command writes [documents for the client](#documents-for-the-client).
+The last two write [documents for the client](#documents-for-the-client) and a [click list for you](#click-lists-for-you).
 
 You type the project slug and your passphrase (`copilot keys init` creates the key). The prompt shows the plan's hash, and the same hash is at the top of the plan you read. If `plan.vN.md` doesn't match the JSON, approval is refused: run `copilot plan render`, then read it again. Changing the plan, or adding or editing a requirements file, cancels the approval.
 
@@ -47,6 +48,14 @@ This compares the latest version against the last version you signed. The change
 - **Your letterhead:** put a Word file named `template.docx` into the workspace folder, or into a client's or project's folder. Its styles, header and footer are used, its text isn't.
 - **Your changes are kept:** if somebody has edited a Word file, the next export writes a new one next to it.
 - The Arabic sentences and the layout were checked in Word, but no native speaker has proofread them yet.
+
+## Click lists for you
+`copilot plan export <project> steps` lists everything no API can do, in all the apps of the plan. For each part it says where to click, what to enter, why, and how the client will test it.
+
+- **In an order that works:** connections, then fields, functions, buttons, rules and at last a try of each integration. `depends_on` in the plan changes the order.
+- **Nothing is left out:** what waits for a client's answer is at the end, with the question.
+- **`live` instead of `steps`** lists the whole plan, for a live org without a sandbox to deploy from. Rules stay off until everything they use is there. Creator apps are published from Development, not built twice.
+- The menu names come from Zoho's help pages (December 2026) and can change. Only the Creator steps were tried in a real account.
 
 ## How traceability works
 - Every sentence or bullet of every requirement file becomes a **unit** with an id like `kickoff:4`.

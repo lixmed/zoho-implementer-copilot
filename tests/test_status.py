@@ -363,10 +363,13 @@ def test_a_finished_build_goes_to_the_client(built):
 
 def test_going_live_depends_on_where_it_was_built(built):
     finish(built)
-    assert "no deploy" in steps(built)  # a developer org can't be deployed
+    assert "can't be deployed" in steps(built)  # a developer org
+    assert f"copilot plan export {built.slug} live" in steps(built)
     reg = OrgRegistry()
     reg.upsert(reg.get("dev").model_copy(update={"environment": "sandbox"}))
-    assert "deploy the sandbox" in steps(built).lower()
+    assert "Deploy Changes to Production" in steps(built) and f"{built.slug} live" not in steps(
+        built
+    )
 
 
 def test_live_and_checked_means_done(built, monkeypatch):

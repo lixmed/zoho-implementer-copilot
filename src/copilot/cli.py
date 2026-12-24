@@ -1488,10 +1488,14 @@ def build_parser() -> argparse.ArgumentParser:
     pd.add_argument("--new", type=int, help="default: latest version")
     pd.add_argument("--lang", choices=["ar", "en"], help="default: the language of the plan")
     pd.set_defaults(func=cmd_plan_diff)
-    pe = pl_sub.add_parser("export", help="documents for the client, as Word files")
+    pe = pl_sub.add_parser("export", help="Word files: for the client, and click lists for you")
     pe.add_argument("project")
     pe.add_argument(
-        "what", nargs="+", choices=["signoff", "uat"], help="scope to sign, test script"
+        "what",
+        nargs="+",
+        choices=["signoff", "uat", "steps", "live"],
+        help="signoff: the scope to sign. uat: the client's test script. steps: what you do by hand "
+        "in Zoho. live: all of it, for a live org without a sandbox to deploy from",
     )
     pe.add_argument("--version", type=int)
     pe.add_argument("--lang", choices=["ar", "en"], help="default: the language of the plan")

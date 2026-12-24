@@ -126,7 +126,7 @@
   "build": {
     "editor_url": "https://inventory.zoho.{tld}/app/{account}",
     "field_steps": [
-      "In Zoho Inventory open Settings > Preferences > '{where}' > Field Customization.",
+      "In Zoho Inventory open Settings > Module Settings (older accounts: Preferences) > '{where}' > Field Customization > New Custom Field.",
       "Add a field of type {type}.",
       "Give it exactly this label: {label}. The tool finds the field by it.",
       "Mandatory: {required}.",
@@ -135,7 +135,7 @@
     ],
     "function_steps": [
       "In Zoho Inventory open Settings > Automation > Custom Functions > New (entity: {where}).",
-      "Paste nothing: type the code, or copy only the part below the header.",
+      "Put in the code, only the part below the header. It has to be exactly the same.",
       "Save, reload the page, and check that the saved code is the one from this pack.",
       "Make it run: {runs_when}.",
       "Connections it needs: {connections}."

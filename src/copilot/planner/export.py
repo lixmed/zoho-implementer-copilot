@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from copilot.planner import store, word
+from copilot.planner.click_list import render_click_list
 from copilot.planner.client_docs import (
     render_change_request,
     render_signoff,
@@ -30,6 +31,7 @@ from copilot.projects.requirements import load_units
 from copilot.projects.workspace import Project
 
 FOR_CLIENT = {"signoff": render_signoff, "uat": render_uat_script}
+FOR_YOU = {"steps": False, "live": True}  # click lists, in English like the menus they name
 
 
 class NotTranslatedError(ValueError):
@@ -86,10 +88,20 @@ def export(project: Project, kinds: list[str], version: int | None = None, lang:
     plan = store.load_plan(project, version)
     units = load_units(project.requirements_dir)
     say, out = _say(project, plan, lang), Exported()
-    texts = {k: FOR_CLIENT[k](plan, units, project.info.client, say) for k in kinds}
+    texts = {k: FOR_CLIENT[k](plan, units, project.info.client, say) for k in kinds if k in FOR_CLIENT}  # fmt: skip
     _complete(project, say)
     for kind, md in texts.items():
         _write(project, plan, f"{kind}-v{plan.version}", md, say.lang, out)
+    for kind in [k for k in kinds if k in FOR_YOU]:
+        name = f"{kind}-v{plan.version}"
+        md = render_click_list(project, plan, FOR_YOU[kind])
+        (project.exports_dir / f"{name}.md").write_text(md, encoding="utf-8")
+        write_word(project, name, md, f"{project.slug}, plan v{plan.version}", out)
+        out.files.append(project.exports_dir / f"{name}.md")
+    if say.lang != "en" and set(kinds) & set(FOR_YOU):
+        out.notes.append("The click lists are in English, like the menus in Zoho they name.")
+    if store.approved_version(project) != plan.version and set(kinds) & set(FOR_YOU):
+        out.notes.append(f"Plan v{plan.version} is not approved. Build nothing from this list yet.")
     if "uat" in kinds and (ids := untested(plan)):
         out.notes.append(f"{', '.join(ids)}: no acceptance test. The test script says that you will show it to the client.")  # fmt: skip
     return out
