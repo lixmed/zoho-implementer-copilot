@@ -1,3 +1,5 @@
+import socket
+
 import keyring
 import pytest
 from keyring.backend import KeyringBackend
@@ -20,6 +22,19 @@ class MemoryKeyring(KeyringBackend):
         if (service, username) not in self.store:
             raise keyring.errors.PasswordDeleteError(username)
         del self.store[(service, username)]
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    """A test that forgot its fake must fail, not talk to the real Zoho."""
+    real = socket.getaddrinfo
+
+    def local_only(host, *args, **kwargs):
+        if host not in ("127.0.0.1", "localhost", "::1", None):
+            raise AssertionError(f"test tried to reach the network: {host}")
+        return real(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", local_only)
 
 
 @pytest.fixture(autouse=True)

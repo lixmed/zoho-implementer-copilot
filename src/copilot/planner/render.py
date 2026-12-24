@@ -33,8 +33,18 @@ def _cell(text: str, limit: int = 110) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+def short_hash(sha256: str) -> str:
+    return sha256[:16]
+
+
 def _hours(minutes: int) -> str:
     return f"{minutes / 60:.1f} h"
+
+
+def _app(app: str) -> str:
+    from copilot.apps import profiles
+
+    return profiles.title(app)
 
 
 def _item_detail(item) -> str:
@@ -49,10 +59,20 @@ def _item_detail(item) -> str:
         return f"`{item.name}` ({item.category}): {item.purpose}"
     if isinstance(item, ConnectionItem):
         return f"{item.service}, link name `{item.link_name}`"
+    if item.kind == "integration":
+        return (f"{_app(item.source_app)} `{item.source_where}` → {_app(item.target_app)} `{item.target_where}` "
+                f"when {item.event}: {len(item.mapping)} field(s), code in `{item.function}`")  # fmt: skip
+    if item.kind == "app_field":
+        extra = f", options: {', '.join(item.options)}" if item.options else ""
+        return f"{_app(item.app)} `{item.where}`: {item.label} ({item.data_type}{extra})"
+    if item.kind == "app_function":
+        return f"{_app(item.app)} `{item.name}` on {item.where}: {item.purpose}. Runs: {item.runs_when}"
     return item.kind
 
 
-def render_plan_md(plan: Plan, units: list[Unit]) -> str:
+def render_plan_md(plan: Plan, units: list[Unit], plan_sha256: str) -> str:
+    """`plan_sha256` is the hash of plan.vN.json. `plan approve` shows the same short hash, so
+    the reader can tell that what they approve is what they read."""
     unit_text = {u.id: u.text for u in units}
     counts = Counter(c.status for c in plan.coverage)
     total_min = sum(i.estimate_minutes for i in plan.items)
@@ -63,6 +83,8 @@ def render_plan_md(plan: Plan, units: list[Unit]) -> str:
         "",
         f"_Org: {plan.org or 'not linked'} · created {plan.created_at:%Y-%m-%d %H:%M} UTC"
         + (f" · revises v{plan.based_on_version}_" if plan.based_on_version else "_"),
+        "",
+        f"**Plan hash:** `{short_hash(plan_sha256)}` (`copilot plan approve` must show the same)",
         "",
         plan.summary,
         "",
@@ -113,6 +135,24 @@ def render_plan_md(plan: Plan, units: list[Unit]) -> str:
             if q.options:
                 out.append(f"Options: {' / '.join(q.options)}")
             out.append("")
+
+    if plan.impact:
+        handled: dict[str, list[str]] = {}
+        for obj in (*plan.items, *plan.questions, *plan.tickets):
+            for fid in obj.addresses:
+                handled.setdefault(fid, []).append(obj.id)
+        out += ["## Impact on what is already in the org", ""]
+        for r in plan.impact:
+            state = "" if r.complete else " **INCOMPLETE**"
+            out.append(
+                f"- {_cell(r.change)}: {r.headline}{state} (details: impact.v{r.version}.md)"
+            )
+        out += [f"- {fid}: handled by {', '.join(ids)}" for fid, ids in sorted(handled.items())]
+        out += [
+            f"- {a.finding_id}: **accepted risk**: {_cell(a.reason, 300)}"
+            for a in plan.accepted_risks
+        ]
+        out.append("")
 
     if plan.tickets:
         out += ["## Developer tickets", ""]

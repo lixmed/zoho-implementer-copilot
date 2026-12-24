@@ -3,10 +3,9 @@
 <root>/<client>/<project>/
     project.json          client, project, linked org slug
     requirements/         raw files from the client (.md .txt .eml .docx .pdf)
-    requirements/.units.json   extracted, addressable requirement units (generated)
     plans/plan.vN.json    machine-readable plan versions
     plans/plan.vN.md      human-readable rendering
-    plans/approvals.json  who approved which version, with a content hash
+    plans/approvals.json  who approved which version, signed
     exports/              sign-off doc, UAT script, change requests
 """
 
@@ -16,16 +15,22 @@ import json
 import os
 from pathlib import Path
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from copilot.orgs.registry import home_dir, slugify
+from copilot.orgs.registry import WRITABLE_ENVS, OrgRegistry, home_dir, slugify
 
 
 class ProjectInfo(BaseModel):
     client: str
     project: str
     slug: str  # "<client-slug>/<project-slug>"
-    org: str | None = None
+    org: str | None = None  # developer/sandbox/test org: plans are checked and applied here
+    production_org: str | None = None  # the client's live org: read-only
+    apps: list[str] = Field(default_factory=list)  # connected Creator / Books, read-only
+
+
+class OrgRoleError(ValueError):
+    pass
 
 
 class WorkspaceNotConfiguredError(LookupError):
@@ -83,14 +88,44 @@ class Project:
         return self.info.slug
 
 
-def create_project(client: str, project: str, org: str | None = None) -> Project:
+def check_org_roles(org: str | None, production_org: str | None) -> None:
+    """A sandbox cannot stand in for the live org, and the live org is never applied to."""
+    registry = OrgRegistry()
+    if org and registry.get(org).environment not in WRITABLE_ENVS:
+        raise OrgRoleError(
+            f"'{org}' is a {registry.get(org).environment} org, which is never written to. "
+            "Link it with --production-org, and use --org for a sandbox"
+        )
+    if production_org and registry.get(production_org).environment != "production":
+        raise OrgRoleError(f"'{production_org}' is not a production org. Link it with --org")
+
+
+def link_orgs(
+    project: Project, org: str | None, production_org: str | None, apps: list[str] | None = None
+) -> None:
+    """Change the given links, keep the others. Apps are added to the ones already there."""
+    check_org_roles(org, production_org)
+    given: dict = {k: v for k, v in (("org", org), ("production_org", production_org)) if v}
+    if apps:
+        given["apps"] = list(dict.fromkeys([*project.info.apps, *apps]))
+    project.info = project.info.model_copy(update=given)
+    (project.path / "project.json").write_text(
+        project.info.model_dump_json(indent=2), encoding="utf-8"
+    )
+
+
+def create_project(
+    client: str, project: str, org: str | None = None, production_org: str | None = None
+) -> Project:
     slug = f"{slugify(client)}/{slugify(project)}"
     path = workspace_root() / slug
     if (path / "project.json").exists():
         raise FileExistsError(f"project {slug} already exists at {path}")
     for sub in ("requirements", "plans", "exports"):
         (path / sub).mkdir(parents=True, exist_ok=True)
-    info = ProjectInfo(client=client, project=project, slug=slug, org=org)
+    info = ProjectInfo(
+        client=client, project=project, slug=slug, org=org, production_org=production_org
+    )
     (path / "project.json").write_text(info.model_dump_json(indent=2), encoding="utf-8")
     return Project(path, info)
 

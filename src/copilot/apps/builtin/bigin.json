@@ -1,0 +1,47 @@
+{
+  "app": "bigin",
+  "title": "Bigin",
+  "host": "api",
+  "scopes": [
+    "ZohoBigin.settings.modules.READ",
+    "ZohoBigin.settings.fields.READ"
+  ],
+  "containers": {
+    "path": "/bigin/v2/settings/modules",
+    "rows": "modules",
+    "id": "api_name",
+    "name": "plural_label"
+  },
+  "fields": {
+    "path": "/bigin/v2/settings/fields",
+    "params": {
+      "module": "{container}"
+    },
+    "rows": "fields",
+    "id": "api_name",
+    "name": "field_label",
+    "type": "data_type",
+    "required": "system_mandatory"
+  },
+  "build": {
+    "field_steps": [
+      "In Bigin open Setup > Fields (or the pipeline) for '{where}'.",
+      "Add a field of type {type}.",
+      "Give it exactly this label: {label}. The tool finds the field by it.",
+      "Mandatory: {required}.",
+      "Options, in this order: {options}.",
+      "Save."
+    ],
+    "function_steps": [
+      "In Bigin open Setup > Automation > Workflows and add a custom function for '{where}'.",
+      "Paste nothing: type the code, or copy only the part below the header.",
+      "Save, reload the page, and check that the saved code is the one from this pack.",
+      "Make it run: {runs_when}.",
+      "Connections it needs: {connections}."
+    ]
+  },
+  "docs": "https://www.bigin.com/developer/docs/apis/v2/",
+  "unverified": [
+    "Zoho's Deluge help has no page of tasks for Bigin, so code that uses it is not checked and not generated."
+  ]
+}

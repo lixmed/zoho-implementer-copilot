@@ -95,6 +95,34 @@ def _line_of(code: str, pos: int) -> int:
     return code.count("\n", 0, pos) + 1
 
 
+def check_function(code: str, item, catalog: FieldCatalog) -> list[Issue]:
+    """CRM functions get every check. Functions for Books, Creator and People the ones that apply
+    to any Deluge: their declaration and inputs work differently, and are not checked."""
+    if getattr(item, "kind", "") != "app_function":
+        return check_deluge(code, item, catalog)
+    issues: list[Issue] = []
+    bare = _strip_comments_and_strings(code)
+    if bare.count("{") != bare.count("}") or bare.count("(") != bare.count(")"):
+        issues.append(Issue(level="error", ref=item.name, message="brackets do not match"))
+    for rx, what in SECRET_PATTERNS:
+        for hit in rx.finditer(code):
+            issues.append(
+                Issue(level="error", ref=f"line {_line_of(code, hit.start())}", message=what)
+            )
+    for block in INVOKEURL_RE.finditer(code):
+        conn = CONNECTION_PARAM_RE.search(block.group(1))
+        line = f"line {_line_of(code, block.start())}"
+        if not conn:
+            issues.append(Issue(level="error", ref=line, message="invokeurl without a connection"))
+        elif conn.group(1) not in item.connections:
+            issues.append(Issue(level="error", ref=line, message=f"connection {conn.group(1)!r} is not declared on the plan item"))  # fmt: skip
+    for hit in LONG_ID_RE.finditer(bare):
+        issues.append(Issue(level="warning", ref=f"line {_line_of(code, hit.start())}", message="hard-coded record or org id"))  # fmt: skip
+    if not re.search(r"\binfo\b", bare):
+        issues.append(Issue(level="warning", ref=item.name, message="no info statements"))
+    return issues
+
+
 def check_deluge(code: str, fn: FunctionItem, catalog: FieldCatalog) -> list[Issue]:
     issues: list[Issue] = []
 

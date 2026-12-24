@@ -1,0 +1,60 @@
+{
+  "app": "recruit",
+  "title": "Zoho Recruit",
+  "host": "recruit",
+  "scopes": [
+    "ZohoRecruit.setup.operation.READ",
+    "ZohoRecruit.settings.fields.READ"
+  ],
+  "containers": {
+    "path": "/recruit/v2/settings/modules",
+    "rows": "modules",
+    "id": "api_name",
+    "name": "plural_label"
+  },
+  "fields": {
+    "path": "/recruit/v2/settings/fields",
+    "params": {
+      "module": "{container}"
+    },
+    "rows": "fields",
+    "id": "api_name",
+    "name": "field_label",
+    "type": "data_type",
+    "required": "system_mandatory"
+  },
+  "deluge": {
+    "service": "recruit",
+    "container_at": 0,
+    "create": {
+      "addRecord": 1
+    },
+    "update": {
+      "updateRecord": 2
+    },
+    "create_call": "zoho.recruit.addRecord(\"{where}\", {values}, 1, false, \"{connection}\")",
+    "new_id": "response.get(\"Id\")"
+  },
+  "build": {
+    "editor_url": "https://recruit.zoho.{tld}/",
+    "field_steps": [
+      "In Zoho Recruit open Setup > Customization > Modules > '{where}' and its layout.",
+      "Add a field of type {type}.",
+      "Give it exactly this label: {label}. The tool finds the field by it.",
+      "Mandatory: {required}.",
+      "Options, in this order: {options}.",
+      "Save the layout."
+    ],
+    "function_steps": [
+      "In Zoho Recruit open Setup > Automation > Actions > Custom Functions (module: {where}). Add the arguments the code lists at its top.",
+      "Paste nothing: type the code, or copy only the part below the header.",
+      "Save, reload the page, and check that the saved code is the one from this pack.",
+      "Make it run: {runs_when}.",
+      "Connections it needs: {connections}."
+    ]
+  },
+  "docs": "https://www.zoho.com/recruit/developer-guide/apiv2/",
+  "unverified": [
+    "Deluge examples use module labels in places, the API uses api names. Check the module name in generated code."
+  ]
+}

@@ -3,6 +3,7 @@ import copy
 import json
 
 import fake_zoho
+import human
 import pytest
 import respx
 from test_requirements import MD
@@ -155,7 +156,7 @@ def test_save_versions_approve_and_tamper_detection(project):
         store.save_plan(project, mutate(lambda d: d["out_of_scope"].clear()), units, ORG)
     assert store.versions(project) == [1]
 
-    store.approve(project, 1, note="ok from client call")
+    human.approve(project, 1, note="ok from client call")
     assert store.approved_version(project) == 1
     path = project.plans_dir / "plan.v1.json"
     path.write_text(path.read_text(encoding="utf-8").replace("Budget ranges", "Edited"), "utf-8")
@@ -203,7 +204,7 @@ def test_signoff_quotes_client_words(project):
 @respx.mock
 def test_mcp_planner_flow_against_fake_org(project):
     secrets.save_client(secrets.ClientCredentials("cid", {"us": "sec"}))
-    secrets.save_refresh_token("demo-dev-org", "rt")
+    secrets.save_read_token("demo-dev-org", "rt")
     OrgRegistry().upsert(
         OrgProfile(
             slug="demo-dev-org",
@@ -224,7 +225,8 @@ def test_mcp_planner_flow_against_fake_org(project):
         assert not r.is_error, r
         if r.structured_content is not None:
             return r.structured_content
-        return json.loads(r.content[0].text)
+        out = json.loads(r.content[0].text)
+        return out["data"] if "untrusted" in out else out
 
     reqs = call("get_requirements", project=project.slug)
     assert "kickoff:4" in json.dumps(reqs)

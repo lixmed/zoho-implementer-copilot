@@ -1,0 +1,60 @@
+{
+  "app": "creator",
+  "title": "Zoho Creator",
+  "host": "api",
+  "built_in_reader": true,
+  "deluge": {
+    "service": "creator",
+    "container_at": 2,
+    "create": {
+      "createRecord": 3
+    },
+    "update": {
+      "updateRecord": 4
+    },
+    "create_call": "zoho.creator.createRecord(\"{org}\", \"{app}\", \"{form}\", {values}, Map(), \"{connection}\")",
+    "new_id": "response.get(\"data\").get(\"ID\")"
+  },
+  "build": {
+    "editor_url": "https://creator.zoho.{tld}/appbuilder/{account}/{app}/edit",
+    "has_development": true,
+    "field_steps": [
+      "Open the app '{app}' in the Creator builder, in the Development environment, and edit the form '{form}'.",
+      "Add a field of type {type}.",
+      "Give it exactly this label: {label}. The tool finds the field by it.",
+      "Mandatory: {required}.",
+      "Options, in this order: {options}.",
+      "Save the form."
+    ],
+    "function_steps": [
+      "Open the app '{app}' in the Creator builder, in the Development environment, and go to Workflow > Functions > New Function.",
+      "Choose the name, return type and arguments of the first line of the code. If the namespace shows -Select-, choose Default. Then Create Function. Wait until the editor shows that first line.",
+      "Replace everything in the editor with the code, in one go. No error marks may be left. Then Save.",
+      "Reload the page and check that the saved code is the one from this pack.",
+      "Make it run: {runs_when}. A workflow calls it with a Deluge script such as thisapp.name();",
+      "Connections it needs: {connections}."
+    ],
+    "hints": [
+      "The live app and Development are separate. The running app has /environment/development/ in its address and a Development badge. The builder's address doesn't: there, look for the button 'Access Development Live'.",
+      "Typing code of several lines into the script editor breaks it: at a line break, autocomplete inserts its own text. Put in the whole text at once (the editor is CodeMirror: setValue), then look for error marks before saving.",
+      "Creator reformats code when saving (for example extra spaces), so compare it without any white space.",
+      "Never press Escape in the script editor: it asks to close it and lose the changes.",
+      "The Execute button of a function runs the SAVED version and really changes data. It opens a box with the result and the log. If no box appears, check the records before pressing it again.",
+      "After Save, wait until the request is finished before leaving the page.",
+      "A new form or page can be added to the app's menu automatically. Check the menu.",
+      "Nothing here is visible to users until a person publishes it.",
+      "A new field has to be dropped right on the lower edge of an existing one. Anywhere else, nothing is added."
+    ],
+    "code_editor": "codemirror",
+    "script_steps": [
+      "Open the app '{app}' in the Creator builder, in the Development environment, and go to Workflow > Form workflows > New Workflow.",
+      "It has to run: {runs_when}. Choose the form, the record event (Created, Edited, Deleted) and the form event that fit. For 'after a record is saved' that is Successful form submission.",
+      "Name it and choose Create Workflow, then Add New Action > Deluge script. Never choose Notification or Integrations.",
+      "Wait until the empty editor is there. Put in the code in one go. No error marks may be left. Then Save (the button changes to Update).",
+      "Reload the page, click the script to open it, and check that it is the one from this pack. Leave with Cancel.",
+      "Connections it needs: {connections}."
+    ]
+  },
+  "docs": "https://www.zoho.com/creator/help/api/v2.1/",
+  "unverified": []
+}

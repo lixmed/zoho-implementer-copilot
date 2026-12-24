@@ -32,6 +32,7 @@ LEVEL1_SCOPES: tuple[str, ...] = (
     "ZohoCRM.settings.layouts.READ",
     "ZohoCRM.settings.related_lists.READ",
     "ZohoCRM.settings.workflow_rules.READ",
+    "ZohoCRM.settings.automation_actions.READ",  # what field-update actions write
     "ZohoCRM.settings.blueprint.READ",
     "ZohoCRM.settings.functions.READ",
     "ZohoCRM.settings.roles.READ",

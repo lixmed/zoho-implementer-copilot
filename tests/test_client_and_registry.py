@@ -132,7 +132,7 @@ def test_registry_roundtrip_and_no_secrets_on_disk(tmp_path):
         scopes=["ZohoCRM.settings.modules.READ"],
     )
     reg.upsert(profile)
-    secrets.save_refresh_token(profile.slug, "super-secret-refresh")
+    secrets.save_read_token(profile.slug, "super-secret-refresh")
     assert reg.get("my-dev-org").name == "My Dev Org!"
     assert "super-secret-refresh" not in (tmp_path / "orgs.json").read_text()
     reg.remove("my-dev-org")

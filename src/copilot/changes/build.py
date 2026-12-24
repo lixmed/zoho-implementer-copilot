@@ -26,7 +26,9 @@ from copilot.planner.schema import (
 OpKind = Literal[
     "create_module", "create_field", "picklist_add", "picklist_rename", "picklist_retire",
     "place_field", "create_field_update", "create_task", "create_workflow",
+    "books_field", "books_function",
 ]  # fmt: skip
+APP_KINDS = ("books_field", "books_function")
 OpStatus = Literal[
     "pending", "applied", "failed", "not_run", "rolled_back", "rollback_failed", "manual"
 ]
@@ -78,13 +80,19 @@ class ChangeSet(BaseModel):
     skipped: list[Skipped] = Field(default_factory=list)
     handoff: list[Skipped] = Field(default_factory=list)
     errors: list[str] = Field(default_factory=list)
+    zoho_org_id: str | None = None
+    signature: str | None = None  # by the human's key, from the moment something was applied
 
     @property
     def credits(self) -> int:
         return sum(o.credits for o in self.operations)
 
     def scopes_needed(self) -> set[str]:
-        return {SCOPE_FOR[o.kind] for o in self.operations}
+        """CRM scopes. Books operations are checked against their own connection."""
+        return {SCOPE_FOR[o.kind] for o in self.operations if o.kind in SCOPE_FOR}
+
+    def apps_needed(self) -> set[str]:
+        return {o.request["app"] for o in self.operations if o.kind in APP_KINDS}
 
 
 def _ref(op_id: str) -> str:
@@ -240,6 +248,7 @@ class _Builder:
                 "display_value": v.get("display_value"),
                 "actual_value": v.get("actual_value"),
                 "id": str(v.get("id")),
+                "unused": v.get("type") == "unused",
             }
             for v in values
         ]
@@ -272,19 +281,15 @@ class _Builder:
             self.add(it.id, "picklist_rename", it.module, f"rename {list(it.rename_values.items())} in {it.module}.{it.field_api_name}",
                      {"module": it.module, "field_id": str(f["id"]), "changes": {"pick_list_values": renames}}, undo)  # fmt: skip
         if it.retire_values:
-            keep = [
-                v
-                for v in before
-                if v["display_value"] not in it.retire_values
-                and v["actual_value"] not in it.retire_values
-            ]
             for lid in layouts:
                 lay = next(x for x in self.live.layouts(it.module) if str(x["id"]) == lid)
                 sec, _ = self.live.find_field_in_layout(lay, str(f["id"]))
-                layout = {"id": lid, "sections": [{"id": str(sec["id"]), "fields": [{"id": str(f["id"]),
-                          "pick_list_values": [{"display_value": v["display_value"], "id": v["id"]} for v in keep]}]}]}  # fmt: skip
+                # Zoho marks every option unused that the request leaves out. Which ones to keep
+                # is read right before the write: an earlier step may have added or retired some.
+                request = {"module": it.module, "layout_id": lid, "section_id": str(sec["id"]),
+                           "field_id": str(f["id"]), "retire": it.retire_values}  # fmt: skip
                 self.add(it.id, "picklist_retire", it.module, f"mark {it.retire_values} unused in {it.module}.{it.field_api_name} (layout {lay.get('name')})",
-                         {"module": it.module, "layout_id": lid, "layout": layout}, undo | {"section_id": str(sec["id"])})  # fmt: skip
+                         request, undo | {"section_id": str(sec["id"])})  # fmt: skip
 
     def layout(self, it: LayoutItem) -> None:
         for p in it.field_placements:
@@ -363,8 +368,62 @@ class _Builder:
         )
 
 
+def _books(b: _Builder, items: list, apps: list | None, code_of) -> None:
+    """Books fields and functions, after everything in CRM. Already there by name: skipped."""
+    setups = [s for s in apps or [] if s.connection.app == "books"]
+    for it in items:
+        if it.kind not in ("app_field", "app_function") or it.app != "books":
+            continue
+        if not setups:
+            b.error(
+                it.id, "no Zoho Books connected to this project (copilot project link --app ...)"
+            )
+            continue
+        s = setups[0]
+        req = {"app": s.connection.slug, "entity": it.where}
+        if it.kind == "app_field":
+            if any(
+                f.get("label", "").strip().casefold() == it.label.strip().casefold()
+                for f in s.fields.get(it.where, [])
+            ):
+                b.skip(it.id, f"Books already has a field '{it.label}' on {it.where}")
+                continue
+            body = {"label": it.label, "data_type": it.data_type, "entity": it.where, "show_on_pdf": False,
+                    "is_mandatory": it.required}  # fmt: skip
+            if it.options:
+                body["values"] = [
+                    {"name": o, "order": n, "is_active": True} for n, o in enumerate(it.options, 1)
+                ]
+            b.add(it.id, "books_field", f"books:{it.where}", f"Books ({s.connection.name}): create field {it.where}.{it.label} ({it.data_type})",
+                  req | {"body": body})  # fmt: skip
+        else:
+            if any(f.api_name == it.name for f in s.functions):
+                b.skip(it.id, f"Books already has a function '{it.name}'")
+                continue
+            code = code_of(it.name)
+            if code is None:
+                b.error(it.id, f"no saved code for {it.name}: save it first (save_deluge)")
+                continue
+            body = {
+                "function_name": it.name,
+                "entity": it.where,
+                "language": "deluge",
+                "script": code,
+                "description": it.purpose[:100],
+                "is_execute": False,
+            }  # never run it on saving
+            b.add(it.id, "books_function", f"books:{it.where}", f"Books ({s.connection.name}): create function {it.name} on {it.where} (not attached)",
+                  req | {"body": body})  # fmt: skip
+
+
 def build_changeset(
-    plan: Plan, live: LiveOrg, project: str, org: str, environment: str
+    plan: Plan,
+    live: LiveOrg,
+    project: str,
+    org: str,
+    environment: str,
+    apps: list | None = None,
+    code_of=lambda name: None,
 ) -> ChangeSet:
     cs = ChangeSet(
         id=datetime.now(UTC).strftime("cs-%Y%m%d-%H%M%S"),
@@ -387,8 +446,9 @@ def build_changeset(
         for it in api_items:
             if type(it) is cls:
                 handlers[cls](it)
+    _books(b, api_items, apps, code_of)
     for it in api_items:
-        if not isinstance(it, order):
+        if not isinstance(it, order) and it.kind not in ("app_field", "app_function"):
             cs.handoff.append(
                 Skipped(
                     item_id=it.id, reason=f"{it.kind}: applied elsewhere (e.g. copilot deluge push)"

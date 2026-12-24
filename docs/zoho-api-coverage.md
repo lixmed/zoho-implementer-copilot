@@ -20,10 +20,14 @@ _Base URL pattern: `{api_domain}/crm/v8/...`. Scope strings are copied from the 
 | Picklist values | ✅ | `GET /settings/fields/{field_id}/pick_list_values?module=X` | `ZohoCRM.settings.fields.READ` | Returns used and unused options |
 | Layouts | ✅ | `GET /settings/layouts?module=X` | `ZohoCRM.settings.layouts.READ` | Sections, fields, required flags, status |
 | Related lists | ✅ | `GET /settings/related_lists?module=X` | `ZohoCRM.settings.related_lists.READ` | Read-only |
-| Workflow rules | ✅ | `GET /settings/automation/workflow_rules` | `ZohoCRM.settings.workflow_rules.READ` | Max 200 per page |
+| Workflow rules | ✅ | `GET /settings/automation/workflow_rules[/{id}]` | `ZohoCRM.settings.workflow_rules.READ` | Max 200 per page. Conditions and actions come only with `module` plus the complete `include_inner_details` list. ❓ That "summary view" has no sample, so rules without details are read one by one. |
+| Workflow usage | ✅ | `GET /settings/automation/workflow_rules/{id}/actions/usage` | `ZohoCRM.settings.workflow_rules.READ` | `executed_from` and `executed_till` are required, at most 90 days back. `trigger_count` is `-` for some triggers. ❓ The key list and the sample differ in the wrapper, so both are accepted. |
+| Field update actions | ✅ | `GET /settings/automation/field_updates[/{id}]` | `ZohoCRM.settings.automation_actions.READ` | Field, value, and whether anything uses it |
 | Workflow capabilities | ✅ | `GET /workflow_configurations?module=X` (no `/settings` prefix) | `ZohoCRM.settings.workflow_rules.READ` | Lists the triggers, action types and per-action limits available in this org |
-| Blueprints (config) | ✅ | `GET /settings/blueprints` | `ZohoCRM.settings.blueprint.READ` | States and transitions |
-| Custom functions | ✅ | `GET /settings/functions` | `ZohoCRM.settings.functions.READ` | Shows `category` and `rest_api_mode` (Oauth / ZAPI / None). Returns `FEATURE_NOT_SUPPORTED` if the edition lacks Functions. |
+| Blueprints (config) | ✅ | `GET /settings/blueprints[/{id}]` | `ZohoCRM.settings.blueprint.READ` | The list has no states or transitions. ❓ `/{id}` takes `include=state` or `include=transition`, but the docs show no sample of either. Deals appears as `Potentials`. |
+| Pipelines | ✅ | `GET /settings/pipeline?layout_id=X` | `ZohoCRM.settings.pipeline.READ` | Not used yet, so listed as "not checked" in impact reports |
+| Custom functions | ✅ | `GET /settings/functions` | `ZohoCRM.settings.functions.READ` | Shows `category` and `rest_api_mode` (Oauth / ZAPI / None). Returns `FEATURE_NOT_SUPPORTED` if the edition lacks Functions. Max 200 per page; `page` reaches the first 2,000, after that `page_token`. |
+| Function source code | ❓ | `GET /settings/functions/{id_or_api_name}/code` | `ZohoCRM.settings.functions.READ` | Deluge: a `.ds` file (max 2 MB). Java, Node.js, Python: a ZIP. The docs show the response only as a picture, so the exact body is unverified. |
 | Connections | ❌ | — | — | No list endpoint. We find link names by parsing function code, or the user enters them. |
 | Roles | ✅ | `GET /settings/roles` | `ZohoCRM.settings.roles.READ` | 1 credit |
 | Profiles | ✅ | `GET /settings/profiles[/{id}]` | `ZohoCRM.settings.profiles.READ` | Permission details only on single-profile GET |
@@ -32,11 +36,29 @@ _Base URL pattern: `{api_domain}/crm/v8/...`. Scope strings are copied from the 
 | Custom buttons / links | ❌ | — | — | |
 
 **Minimum Level 1 scope set** (metadata only, no record access):
-`ZohoCRM.settings.modules.READ, ZohoCRM.settings.fields.READ, ZohoCRM.settings.layouts.READ, ZohoCRM.settings.related_lists.READ, ZohoCRM.settings.workflow_rules.READ, ZohoCRM.settings.blueprint.READ, ZohoCRM.settings.functions.READ, ZohoCRM.settings.roles.READ, ZohoCRM.settings.profiles.READ, ZohoCRM.users.READ`
+`ZohoCRM.settings.modules.READ, ZohoCRM.settings.fields.READ, ZohoCRM.settings.layouts.READ, ZohoCRM.settings.related_lists.READ, ZohoCRM.settings.workflow_rules.READ, ZohoCRM.settings.automation_actions.READ, ZohoCRM.settings.blueprint.READ, ZohoCRM.settings.functions.READ, ZohoCRM.settings.roles.READ, ZohoCRM.settings.profiles.READ, ZohoCRM.users.READ`
 
 Level 1 deliberately requests **no `ZohoCRM.modules.*` scope**, so the tool cannot read customer records. This enforces constraint #6 (no PII to the LLM) through OAuth, not just through our code.
 
 ---
+
+## 1b. Zoho Creator and Zoho Books (read-only, checked 2026-12-18)
+| What | Status | Endpoint | Scope | Notes |
+|---|---|---|---|---|
+| Creator apps | ✅ | `GET /creator/v2.1/meta/applications` | `ZohoCreator.dashboard.READ` | Includes apps of other workspaces the user can open |
+| Creator forms, reports, pages | ✅ | `GET /creator/v2.1/meta/{owner}/{app}/forms`, `/reports`, `/pages` | `ZohoCreator.meta.application.READ` | 50 calls per minute per endpoint |
+| Creator fields | ✅ | `GET /creator/v2.1/meta/{owner}/{app}/form/{form}/fields` | `ZohoCreator.meta.form.READ` | Types are numbers (12 dropdown, 31 integration, ...) |
+| Creator scripts | ❌ | none | | Only the app's .ds export from the UI |
+| Books custom fields | ❓ | `GET /books/v3/settings/fields?entity=` | `ZohoBooks.settings.READ` | Published OpenAPI file, not in the docs menu |
+| Books functions | ❓ | `GET /books/v3/integrations/customfunctions[/{id}]` | `ZohoBooks.settings.READ` | Same. The answer for one function is described only as "object" |
+| Books workflows, webhooks, buttons, schedulers, custom modules | ❓ | `/settings/workflows`, `/settings/webhooks`, `/settings/custombuttons`, `/customschedulers`, `/settings/modules` | `ZohoBooks.settings.READ` | Same |
+| Books CRM integration settings | ❌ | none found | | |
+| Books: create custom field | ❓ | `POST /books/v3/settings/fields` | `ZohoBooks.settings.CREATE` | Unlisted spec file. Rollback: `PUT /settings/fields/{api_name}/status?active=false`, or `DELETE /settings/fields/{id}` |
+| Books: create custom function | ❓ | `POST /books/v3/integrations/customfunctions` | `ZohoBooks.settings.CREATE` | Unlisted spec file. Sent with `is_execute: false`. The answer is described only as "object" |
+| People forms | ✅ | `GET https://people.zoho.com/people/api/forms` | `ZOHOPEOPLE.forms.READ` (the page says `form.READ`) | 30 calls per minute |
+| People fields | ✅ | `GET .../people/api/forms/{formLinkName}/components` | same | Lookups include record values (dropped by the tool) |
+| People: create fields or functions | ❌ | none found | | Handoff steps only |
+| Creator: create forms or fields | ❌ | none | | Handoff steps only |
 
 ## 2. Create / update (Level 2, Builder)
 
@@ -120,9 +142,9 @@ Level 1 deliberately requests **no `ZohoCRM.modules.*` scope**, so the tool cann
 | API to create / refresh / deploy a sandbox | ❌ Not found. Create, refresh and "deploy to production" are UI only. |
 | Developer edition | Zoho still advertises a free "developer edition" and a developer environment domain `developer.zohoapis.{dc}`. Its limits page dates from 2018 (10 users, 10k records, Functions 100 calls/day, 10 workflow rules per module). ❓ Whether it has a sandbox is unclear. |
 
-**Implication for "sandbox first":** each environment is a **separate org profile** with its own token (`sandbox` / `production` / `developer`). Writes default to the sandbox profile. Promotion to production has two possible routes, a decision for Phase 7:
-- (A) the client uses Zoho's own sandbox deploy UI (we generate the checklist), or
-- (B) we replay the approved change set against the production profile (production flag plus typed confirmation).
+**Implication for "sandbox first":** each environment is a **separate org profile** with its own token (`sandbox` / `production` / `developer`). Writes go to the sandbox profile only. The production profile is read-only, with no override. To move changes to production, the client uses Zoho's own sandbox deploy UI.
+
+**Granted scopes:** the documented token response (checked 2026-12-17) has `access_token`, `refresh_token`, `api_domain`, `token_type` and `expires_in`, but no `scope`. ❓ Whether real responses include it is unverified, so the tool handles both.
 
 For development we use the free developer org as the "sandbox" target.
 
@@ -177,15 +199,17 @@ For development we use the free developer org as the "sandbox" target.
 
 | Zoho offering | What it does | Gap we fill |
 |---|---|---|
-| **Zoho CRM MCP servers** (Zoho-hosted, 4 servers): Data Insights (read-only records), Data Operations (record CRUD), **Module Customization** (create modules and fields, update layouts), **Workflow & Process Automation** (create/update workflow rules and task actions) | Lets Claude, Cursor and similar clients change CRM config from prompts, using the user's permissions. Calls consume API credits. | No plan or approval step, no diff, snapshot or rollback, no audit log, no sandbox-first policy. Choosing which servers to install is the only permission control. One org per connection (you must re-authenticate to switch). Deluge functions, connections and handoff are not covered. The record servers expose customer data to the LLM. |
+| **Zoho CRM MCP servers** (Zoho-hosted, checked 2026-12-17): one **global server** with the complete CRM tool set, four **quick-start servers** (automation, module customization, data operations, and a fourth for data insights), and **custom servers** with the tools you choose | Let Claude, VS Code and other clients act on a CRM org from prompts, with the user's permissions. Each server's tools and access can be configured. Zoho CRM records all activity through a server in its logs. | We add what surrounds the action: which client sentence asked for it, what else depends on it, a signed approval of an exact plan, and a local log that ties each write to that plan with before and after values. We did not test Zoho's servers or compare their tool lists one by one. |
 | **Zoho MCP** (zoho.com/mcp) | A builder for custom MCP servers across 15+ Zoho apps | Generic tool exposure, not an implementation workflow |
 | **Zia Agents / Agent Studio** | No-code agents inside Zoho with 700+ actions. Ask Zia can create workflows. | Lives inside one org and is aimed at end users. It is not a partner's multi-client delivery tool. |
 | **Zia in the Deluge editor** | AI code generation, refinement and analysis inside the editor | One function at a time, inside the UI. It is not tied to a requirements plan, offers no checks against live API names, and has no test loop. |
 
-**Positioning:** this is not "AI that can edit Zoho". Zoho now ships that itself. It is an **implementation copilot for Zoho partners**:
+**Positioning:** Zoho MCP gives an agent tools to act on an org. This project adds requirements traceability, impact analysis, a signed human approval, and verification around the change.
+
+It is an **implementation copilot for Zoho partners**:
 1. **Requirements → reviewable plan** (plan.json / plan.md with client questions, scopes and tickets) before anything is touched.
 2. **Multi-client org registry, entirely local**: one machine, many client orgs, each revocable, tokens in the keychain.
-3. **Change-set safety**: approval gates, sandbox default, typed production confirmation, diff, snapshot, rollback and an audit log.
+3. **Change-set safety**: approval gates, writes to sandboxes only, diff, snapshot, rollback and an audit log.
 4. **Metadata-only by design**: no record scopes in Level 1, and masking whenever samples are needed.
 5. **Deluge that compiles and passes tests** against real API names, through a deploy → compile → execute → fix loop.
 6. **A handoff pack for everything the API cannot do**: connections, validation rules, blueprints, buttons, layouts and function-to-workflow attachment.
@@ -195,7 +219,7 @@ For development we use the free developer org as the "sandbox" target.
 
 ### Chosen differentiator: requirements traceability and change requests (approved 2026-11-23)
 
-Nothing like this appears among the tools Zoho's CRM MCP servers list. It belongs in the **Planner (Phase 2)**, and its scoring feeds the evals (Phase 6).
+It belongs in the **Planner (Phase 2)**, and its scoring feeds the evals (Phase 6).
 
 1. **Source links:** every plan item (field, workflow, function, connection, ticket, question) carries a `source` reference: the exact sentence or passage in the client's requirements document, with document id and offset or quote.
 2. **Coverage matrix:** every requirement sentence gets a status: covered by plan items / needs clarification / out of scope (with a reason) / not addressed. "Not addressed" is a planner failure and is shown first.

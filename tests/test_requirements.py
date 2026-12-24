@@ -3,7 +3,7 @@ from email.message import EmailMessage
 import docx
 import pytest
 
-from copilot.projects.requirements import blocks_to_units, ingest_dir, load_units, read_blocks
+from copilot.projects.requirements import blocks_to_units, load_units, read_blocks
 
 MD = """# Lead capture
 Leads come from the website and from referrals. We need to know the budget range of each lead.
@@ -39,7 +39,7 @@ def minimal_pdf(text: str) -> bytes:
 
 def test_markdown_sentences_bullets_sections_and_masking(tmp_path):
     (tmp_path / "Kickoff Notes.md").write_text(MD, encoding="utf-8")
-    units = ingest_dir(tmp_path)
+    units = load_units(tmp_path)
     texts = [u.text for u in units]
     assert units[0].id == "kickoff-notes:1"
     assert texts[:4] == [
@@ -55,11 +55,11 @@ def test_markdown_sentences_bullets_sections_and_masking(tmp_path):
     assert "555" not in joined and "acme-realty" not in joined
 
 
-def test_ids_are_stable_and_cache_is_used(tmp_path):
+def test_ids_stay_the_same_when_a_file_is_added(tmp_path):
     (tmp_path / "a.md").write_text(MD, encoding="utf-8")
-    first = [u.id for u in ingest_dir(tmp_path)]
-    assert [u.id for u in load_units(tmp_path)] == first
-    assert (tmp_path / ".units.json").exists()
+    first = [u.id for u in load_units(tmp_path)]
+    (tmp_path / "b.md").write_text("- A later change request.", encoding="utf-8")
+    assert [u.id for u in load_units(tmp_path)] == [*first, "b:1"]
 
 
 def test_email_drops_quotes_and_signature(tmp_path):
@@ -71,7 +71,7 @@ def test_email_drops_quotes_and_signature(tmp_path):
         "> old quoted text that must not appear\n--\nJane, Acme Realty\n"
     )
     (tmp_path / "cr1.eml").write_bytes(msg.as_bytes())
-    units = ingest_dir(tmp_path)
+    units = load_units(tmp_path)
     assert [u.text for u in units] == ["We also need agents to record feedback after each viewing."]
     assert units[0].section == "Change: add viewing feedback"
 
@@ -84,7 +84,7 @@ def test_docx_paragraphs_headings_and_tables(tmp_path):
     table.rows[0].cells[0].text = "REQ-7"
     table.rows[0].cells[1].text = "Managers approve discounts above 5 percent"
     d.save(tmp_path / "scope.docx")
-    units = ingest_dir(tmp_path)
+    units = load_units(tmp_path)
     assert [u.text for u in units] == [
         "Each deal must link to one property.",
         "Commission is 2 percent.",
@@ -95,7 +95,7 @@ def test_docx_paragraphs_headings_and_tables(tmp_path):
 
 def test_pdf_text_with_page_numbers(tmp_path):
     (tmp_path / "rfp.pdf").write_bytes(minimal_pdf("Track every property viewing in the CRM."))
-    units = ingest_dir(tmp_path)
+    units = load_units(tmp_path)
     assert units[0].text == "Track every property viewing in the CRM."
     assert units[0].page == 1
 
@@ -103,7 +103,7 @@ def test_pdf_text_with_page_numbers(tmp_path):
 def test_unsupported_files_are_skipped(tmp_path):
     (tmp_path / "logo.png").write_bytes(b"\x89PNG")
     (tmp_path / "notes.txt").write_text("Two words here.", encoding="utf-8")
-    assert [u.doc for u in ingest_dir(tmp_path)] == ["notes"]
+    assert [u.doc for u in load_units(tmp_path)] == ["notes"]
     with pytest.raises(ValueError):
         read_blocks(tmp_path / "logo.png")
 

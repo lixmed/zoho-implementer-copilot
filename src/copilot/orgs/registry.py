@@ -16,6 +16,8 @@ import platformdirs
 from pydantic import BaseModel, Field
 
 Environment = Literal["production", "sandbox", "developer", "test"]
+# The only environments anything may write to. An allowlist: whatever is not here is refused.
+WRITABLE_ENVS = ("developer", "sandbox", "test")
 
 
 class OrgProfile(BaseModel):
@@ -25,7 +27,8 @@ class OrgProfile(BaseModel):
     dc: str
     accounts_server: str
     api_domain: str
-    scopes: list[str]
+    scopes: list[str]  # of the read token
+    write_scopes: list[str] = Field(default_factory=list)  # of the separate, encrypted write token
     zoho_org_id: str | None = None
     edition: str | None = None
     connected_at: datetime = Field(default_factory=lambda: datetime.now(UTC))

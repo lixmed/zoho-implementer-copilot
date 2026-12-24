@@ -36,10 +36,10 @@ Both are saved with `save_deluge` and pushed with `copilot deluge push`. The cor
 ```powershell
 uv run copilot deluge test  <project> <function>     # one run
 uv run copilot deluge loop  <project> <function>     # run -> agent fixes -> you confirm push -> re-run
-uv run copilot deluge set-url <project> <function>   # API-key URL fallback (hidden input, keychain)
+uv run copilot deluge set-url <project> <function>   # API-key URL fallback (hidden input, encrypted in the keychain)
 uv run copilot deluge metrics <project>              # runs per function, first-placement pass rate
 ```
-The **loop** is started by you. When a run fails it waits (default 10 minutes) for the agent to save a fix (`get_test_results` → fix → `save_deluge`). It notices a fix by **comparing code content, not file timestamps**. Then it shows you the diff, pushes the update only after you type the function name, and runs again (default up to 5 runs).
+`test`, `loop` and `set-url` ask for your passphrase. The **loop** is started by you, and one passphrase covers the whole run. When a run fails it waits (default 10 minutes) for the agent to save a fix (`get_test_results` → fix → `save_deluge`). It notices a fix by **comparing code content, not file timestamps**. Then it shows you the diff, pushes exactly that code only after you type the function name, and runs again (default up to 5 runs).
 
 ## Results and metrics
 - `handoff/functions/<name>.testrun.json`: the latest run (the agent reads it via `get_test_results`)
@@ -47,6 +47,7 @@ The **loop** is started by you. When a run fails it waits (default 10 minutes) f
 - `copilot deluge metrics`: `passed_first_placement` per function and the overall **first-placement pass rate**, used by the eval suite in Phase 6
 
 ## Safety
+- **The function really runs.** Before a run you see which fake records are created and every call in the function that reaches outside: emails, web calls, connections, changes to CRM data, other functions. If there are any, you type the function's name to go ahead. What is checked is the code in the org, because that is what runs. If it can't be read, you are asked as well.
 - Test orgs only (developer, sandbox, test). Production is refused.
 - Every record create and delete and every execute goes to the audit log (argument keys only, not values).
 - Function output shown to the agent is truncated and has contact details masked. Only the compared fields of test records are returned.

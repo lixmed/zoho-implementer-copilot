@@ -10,14 +10,14 @@
    ```powershell
    uv run copilot deluge push acme-realty/onboarding post_hot_lead
    ```
-   You type the function name to confirm. If Zoho's compiler rejects the code, the line number and position are saved. The agent reads them with `get_push_result`, fixes the code, and you push again.
+   You see the full code, or the difference to what is in the org now, and type the function name and your passphrase to confirm. (Reading the current code back is untested on a real org. If it fails, the prompt says so and shows the full code.) If Zoho's compiler rejects the code, the line number and position are saved. The agent reads them with `get_push_result`, fixes the code, and you push again.
 4. The function is now **saved in Zoho but not attached** to any workflow. Attaching it is a separate, approved step from the handoff checklist.
 
 The org must be connected with write scopes for this:
 ```powershell
 uv run copilot connect --name "My Dev Org" --env developer --allow-writes
 ```
-That adds only `ZohoCRM.settings.functions.CREATE` and `ZohoCRM.settings.functions.UPDATE`.
+That adds a second, encrypted token with the write scopes for functions and for the Builder (listed in [builder.md](builder.md)). It gives no access to records.
 
 ## Live docs lookup
 - Search is per app (`crm`, `books`, `creator`, `desk`, `people`, `projects`, …). Deluge tasks differ between apps.

@@ -16,6 +16,7 @@ import json
 import re
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -25,17 +26,18 @@ import keyring
 from pydantic import BaseModel, Field
 
 from copilot.audit.log import AuditLog
+from copilot.auth.keys import UnlockedKey
 from copilot.auth.secrets import SERVICE
-from copilot.deluge import handoff
-from copilot.orgs.registry import OrgProfile, OrgRegistry
+from copilot.deluge import handoff, orgcode
+from copilot.orgs.registry import WRITABLE_ENVS, OrgProfile, OrgRegistry
 from copilot.orgs.session import open_read_client
+from copilot.orgs.write_access import Unlock, binding, open_write_client
 from copilot.planner.store import approved_version
 from copilot.projects.requirements import mask_contacts
 from copilot.projects.workspace import Project
 from copilot.zoho.client import ZohoAPIError, ZohoReadClient
 from copilot.zoho.write import ZohoWriteClient
 
-TEST_ENVS = ("developer", "sandbox", "test")
 MAX_OUTPUT = 2000
 
 
@@ -49,6 +51,15 @@ class CaseResult(BaseModel):
     problems: list[str] = Field(default_factory=list)
     output: str | None = None
     record_after: dict | None = None
+
+
+@dataclass(frozen=True)
+class TestPreview:
+    """Shown to the human before anything runs. `effects` is empty only if the code that will run
+    was read and has no calls that reach outside."""
+
+    text: str
+    effects: tuple[str, ...]
 
 
 class TestRun(BaseModel):
@@ -71,7 +82,11 @@ class TestRun(BaseModel):
 
 
 def _url_key(org: str, name: str) -> str:
-    return f"fnurl:{org}:{name}"
+    return f"fnurl-sealed:{org}:{name}"
+
+
+def _legacy_url_key(org: str, name: str) -> str:
+    return f"fnurl:{org}:{name}"  # plain text, written by older versions
 
 
 def validate_api_key_url(url: str, org: OrgProfile, name: str) -> str:
@@ -90,13 +105,25 @@ def validate_api_key_url(url: str, org: OrgProfile, name: str) -> str:
     return url.strip()
 
 
-def save_api_key_url(org: OrgProfile, name: str, url: str) -> None:
-    keyring.set_password(SERVICE, _url_key(org.slug, name), validate_api_key_url(url, org, name))
+def save_api_key_url(org: OrgProfile, name: str, url: str, key: UnlockedKey) -> None:
+    """Encrypted like a write token: whoever holds this URL can run the function."""
+    sealed = key.seal(validate_api_key_url(url, org, name), binding(org, f"function-url:{name}"))
+    keyring.set_password(SERVICE, _url_key(org.slug, name), sealed)
+    _drop_legacy_url(org, name)
 
 
-def load_api_key_url(org: OrgProfile, name: str) -> str | None:
-    url = keyring.get_password(SERVICE, _url_key(org.slug, name))
-    return validate_api_key_url(url, org, name) if url else None
+def _drop_legacy_url(org: OrgProfile, name: str) -> bool:
+    if not keyring.get_password(SERVICE, _legacy_url_key(org.slug, name)):
+        return False
+    keyring.delete_password(SERVICE, _legacy_url_key(org.slug, name))
+    return True
+
+
+def load_api_key_url(org: OrgProfile, name: str, key: UnlockedKey) -> str | None:
+    sealed = keyring.get_password(SERVICE, _url_key(org.slug, name))
+    if not sealed:
+        return None
+    return validate_api_key_url(key.open(sealed, binding(org, f"function-url:{name}")), org, name)
 
 
 # ---------------------------------------------------------------- comparison helpers
@@ -148,16 +175,47 @@ def _context(project: Project, http):
     if not project.info.org:
         raise TestLoopRefusedError("project has no linked org")
     org = OrgRegistry().get(project.info.org)
-    if org.environment not in TEST_ENVS:
+    if org.environment not in WRITABLE_ENVS:
         raise TestLoopRefusedError(
-            f"org {org.slug} is {org.environment}; tests run only on {', '.join(TEST_ENVS)} orgs"
+            f"org {org.slug} is {org.environment}; tests run only on {', '.join(WRITABLE_ENVS)} orgs"
         )
     _, reader = open_read_client(org.slug, http=http)
     return org, reader
 
 
+def _preview(
+    reader: ZohoReadClient, fn: dict, saved: str, cases: list, org: OrgProfile
+) -> TestPreview:
+    name = fn["api_name"]
+    code, why = orgcode.read_code(reader, str(fn["id"]))
+    lines = [f"Run {name} {len(cases)} time(s) in org '{org.slug}' ({org.environment})."]
+    records = sorted({c.module for c in cases if c.record})
+    if records:
+        lines.append(f"Creates and then deletes one fake record per test in: {', '.join(records)}.")
+    if code is None:
+        effects = [f"the code in the org could not be read ({why}), so what it does is unknown"]
+        effects += [f"(in your saved file) {e}" for e in orgcode.side_effects(saved)]
+    else:
+        effects = orgcode.side_effects(code)
+        if orgcode.normalized(code) != orgcode.normalized(saved):
+            lines.append(
+                "The code in the org is different from your saved file. The org's version runs."
+            )
+    if effects:
+        lines.append("The function really runs, and this is NOT simulated or undone afterwards:")
+        lines += [f"  - {e}" for e in effects]
+    else:
+        lines.append("No calls that reach outside the function were found in its code.")
+    return TestPreview("\n".join(lines), tuple(effects))
+
+
 def run_tests(
-    project: Project, name: str, http: httpx.Client | None = None, audit: AuditLog | None = None
+    project: Project,
+    name: str,
+    confirm: Callable[[TestPreview], bool],
+    unlock: Unlock,
+    http: httpx.Client | None = None,
+    audit: AuditLog | None = None,
 ) -> TestRun:
     org, reader = _context(project, http)
     code = handoff.load_function_code(project, name)
@@ -167,10 +225,7 @@ def run_tests(
         if tests_path.exists()
         else []
     )
-    url = load_api_key_url(org, name)
-    run = TestRun(
-        function=name, org=org.slug, code_sha=code_sha(code), auth="api_key_url" if url else "oauth"
-    )
+    run = TestRun(function=name, org=org.slug, code_sha=code_sha(code), auth="not run")
 
     if not cases:
         run.setup_problem = "no test cases saved (save_deluge with tests)"
@@ -181,22 +236,26 @@ def run_tests(
         run.setup_problem = (f"org connected without test-record access for {missing}. Reconnect with "
                              f"--allow-test-records --test-modules {','.join(record_modules)}")  # fmt: skip
         return _finish(project, run)
-    fn = next(
-        (
-            f
-            for f in reader.get("/settings/functions", use_cache=False).get("functions", [])
-            if f.get("api_name") == name
-        ),
-        None,
-    )
+    fn = orgcode.find(reader, name)
     if not fn:
         run.setup_problem = f"function {name!r} is not in the org yet: push it (copilot deluge push) or paste it from the .dg file"
         return _finish(project, run)
 
-    writer = ZohoWriteClient(org, reader.tokens, audit or AuditLog(), http=http,
-                             project=project.slug, plan_version=approved_version(project))  # fmt: skip
+    if _drop_legacy_url(org, name):
+        run.setup_problem = ("this function's API-key URL was stored without encryption by an older version and has "
+                             "been removed. Regenerate it in Zoho, then: copilot deluge set-url")  # fmt: skip
+        return _finish(project, run)
+
+    if not confirm(_preview(reader, fn, code, cases, org)):
+        run.setup_problem = "not confirmed, so nothing was run"
+        return _finish(project, run)
+    key = unlock()
+    url = load_api_key_url(org, name, key)
+    run.auth = "api_key_url" if url else "oauth"
+    writer = open_write_client(org, key, http, audit, project.slug, approved_version(project))
+    records = ZohoReadClient(org.api_domain, writer.tokens, http=http)
     for case in cases:
-        run.cases.append(_run_case(writer, reader, name, case, url))
+        run.cases.append(_run_case(writer, records, name, case, url))
     run.passed = sum(c.passed for c in run.cases)
     run.failed = len(run.cases) - run.passed
     if run.failed and all(
@@ -208,7 +267,7 @@ def run_tests(
 
 
 def _has_record_scope(org: OrgProfile, module: str) -> bool:
-    s = set(org.scopes)
+    s = set(org.write_scopes)
     return bool({f"ZohoCRM.modules.{module.lower()}.ALL", "ZohoCRM.modules.ALL"} & s)
 
 
@@ -334,17 +393,20 @@ def fix_loop(
     project: Project,
     name: str,
     confirm_push: Callable[[str], bool],
-    push: Callable[[], dict],
+    push: Callable[[str], dict],
     report: Callable[[TestRun], None],
+    confirm_run: Callable[[TestPreview], bool],
+    unlock: Unlock,
     max_iterations: int = 5,
     wait_seconds: float = 600,
     poll: float = 2.0,
     http: httpx.Client | None = None,
 ) -> TestRun:
     """Run tests; on failure wait for the agent to save a fix (the .dg changes), show the diff,
-    push the update only if the human confirms, run again. Stops on pass, timeout or limit."""
+    push the update only if the human confirms, run again. Stops on pass, timeout or limit.
+    `push` receives the exact code that was shown, so a later edit cannot be pushed instead."""
     tested_code = {code_sha(c): c for c in [handoff.load_function_code(project, name)]}
-    run = run_tests(project, name, http=http)
+    run = run_tests(project, name, confirm_run, unlock, http=http)
     report(run)
     for _ in range(max_iterations - 1):
         if run.all_passed or (run.setup_problem and "not in the org" not in run.setup_problem):
@@ -359,11 +421,11 @@ def fix_loop(
             time.sleep(poll)
         if not confirm_push(_diff(before, after)):
             return run
-        outcome = push()
+        outcome = push(after)
         if not outcome.get("pushed"):
             return run
         tested_code[code_sha(after)] = after
-        run = run_tests(project, name, http=http)
+        run = run_tests(project, name, confirm_run, unlock, http=http)
         report(run)
     return run
 

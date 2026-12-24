@@ -8,13 +8,17 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from copilot.planner.schema import (
+    AppFieldItem,
+    AppFunctionItem,
     ConnectionItem,
     CoverageEntry,
     Delivery,
     FieldItem,
     FunctionItem,
+    IntegrationItem,
     Issue,
     LayoutItem,
     ModuleItem,
@@ -23,7 +27,11 @@ from copilot.planner.schema import (
     UiOnlyItem,
     WorkflowItem,
 )
+from copilot.privacy.untrusted import suspicious
 from copilot.projects.requirements import Unit
+
+if TYPE_CHECKING:
+    from copilot.impact.schema import ImpactReport
 
 
 @dataclass
@@ -33,6 +41,7 @@ class OrgMetadata:
     fields_by_module: dict[str, set[str]] = field(default_factory=dict)
     edition: str | None = None
     available: bool = True
+    apps: list | None = None  # copilot.apps.setup.AppSetup of the project's apps; None = not read
 
     def has_module(self, module: str) -> bool:
         return module in self.fields_by_module
@@ -43,8 +52,10 @@ class OrgMetadata:
 
 def delivery_for(item) -> Delivery:
     """Phase 0 coverage table, encoded. See docs/zoho-api-coverage.md section 9."""
-    if isinstance(item, (ConnectionItem, UiOnlyItem)):
+    if isinstance(item, (ConnectionItem, UiOnlyItem, IntegrationItem)):
         return "handoff"
+    if isinstance(item, (AppFieldItem, AppFunctionItem)):
+        return "api" if item.app == "books" else "handoff"
     if isinstance(item, LayoutItem):
         # new layouts have no API; edits need structured placements to be applied by the Builder
         return "api" if (not item.create_new and item.field_placements) else "handoff"
@@ -91,9 +102,167 @@ def _split_ref(ref: str) -> tuple[str, str] | None:
     return (parts[0], parts[1]) if len(parts) == 2 and all(parts) else None
 
 
+BOOKS_TYPES = {"string", "number", "amount", "date", "dropdown", "check_box", "multiline", "email",
+               "url", "phone", "percent", "decimal", "lookup", "autonumber", "formula", "image", "attachment"}  # fmt: skip
+
+
+def app_item_name(i) -> str:
+    return f"{i.app}:{i.where}.{i.label if isinstance(i, AppFieldItem) else i.name}"
+
+
+def check_app_item(i, apps: list | None) -> list[tuple[str, str]]:
+    """Does the place exist in the connected app, and is the field new there?"""
+    from copilot.apps import profiles
+    from copilot.apps.setup import BOOKS_ENTITIES
+
+    if i.app not in profiles.all_profiles():
+        return [
+            (
+                "error",
+                f"unknown app '{i.app}' (known: {', '.join(sorted(profiles.all_profiles()))})",
+            )
+        ]
+    name, out = profiles.short(i.app), []
+    if isinstance(i, AppFieldItem) and i.app == "books" and i.data_type not in BOOKS_TYPES:
+        out.append(
+            (
+                "error",
+                f"Books has no field type {i.data_type!r} (one of: {', '.join(sorted(BOOKS_TYPES))})",
+            )
+        )
+    if isinstance(i, AppFieldItem) and i.data_type in ("dropdown",) and not i.options:
+        out.append(("warning", "a dropdown without options"))
+    mine = [s for s in apps or [] if s.connection.app == i.app]
+    if not mine:
+        return out + [
+            ("warning", f"no {profiles.title(i.app)} connected, so '{i.where}' was not checked")
+        ]
+    if i.app == "books":
+        entities = set(BOOKS_ENTITIES.values()) | {
+            m.get("module_api_name") for s in mine for m in s.modules
+        }
+        if i.where not in entities:
+            out.append(("error", f"Books has no entity '{i.where}' this tool knows"))
+        elif isinstance(i, AppFieldItem):
+            labels = {
+                f.get("label", "").casefold() for s in mine for f in s.fields.get(i.where, [])
+            }
+            if i.label.strip().casefold() in labels:
+                out.append(("error", f"Books already has a field '{i.label}' on {i.where}"))
+        if isinstance(i, AppFunctionItem) and any(
+            f.api_name == i.name for s in mine for f in s.functions
+        ):
+            out.append(("error", f"Books already has a function '{i.name}'"))
+        return out
+    if i.app == "creator":
+        app, _, form = i.where.partition("/")
+        entry = next((s.apps[app] for s in mine if app in s.apps), None)
+        if entry is None:
+            return out + [("error", f"the connected Creator workspace has no app '{app}'")]
+        if isinstance(i, AppFieldItem):
+            forms = entry["forms"] or {}
+            if form not in forms:
+                return out + [("error", f"the Creator app '{app}' has no form '{form}'")]
+            names = {
+                (f.get("display_name") or "").strip().casefold()
+                for f in forms[form]["fields"] or []
+            }
+            if i.label.strip().casefold() in names:
+                out.append(("error", f"the form '{form}' already has a field '{i.label}'"))
+        return out
+    entry = next((s.forms[i.where] for s in mine if i.where in s.forms), None)
+    if entry is None:
+        return out + [("error", f"{name} has no form '{i.where}'")]
+    if isinstance(i, AppFieldItem):
+        names = {(f.get("display_name") or "").strip().casefold() for f in entry["fields"] or []}
+        if i.label.strip().casefold() in names:
+            out.append(("error", f"the {name} form '{i.where}' already has a field '{i.label}'"))
+    return out
+
+
+def reports_in_scope(
+    draft: PlanDraft, units: list[Unit], reports: Iterable[ImpactReport]
+) -> list[ImpactReport]:
+    """Leave out changes the client no longer wants (every sentence asking for them is out of
+    scope or gone)."""
+    wanted = {u.id for u in units} - {o.unit_id for o in draft.out_of_scope}
+    return [r for r in reports if wanted & set(r.intent.sources)]
+
+
+def impact_issues(draft: PlanDraft, units: list[Unit], reports: list[ImpactReport]) -> list[Issue]:
+    """Every high-severity finding needs an answer in the plan. Checked by code, not by the model."""
+    issues = []
+
+    def add(level: str, ref: str | None, message: str) -> None:
+        issues.append(Issue(level=level, ref=ref, message=message))
+
+    known = {f.id for r in reports for f in r.findings}
+    answered = {a.finding_id for a in draft.accepted_risks}
+    for obj in (*draft.items, *draft.questions, *draft.tickets):
+        answered |= set(obj.addresses)
+        for fid in obj.addresses:
+            if fid not in known:
+                add(
+                    "error",
+                    obj.id,
+                    f"addresses {fid!r}, which is not in the latest impact analysis",
+                )
+    for a in draft.accepted_risks:
+        if a.finding_id not in known:
+            add(
+                "error",
+                a.finding_id,
+                "accepted risk for a finding that is not in the latest impact analysis",
+            )
+        if not a.reason.strip():
+            add("error", a.finding_id, "accepted risk without a reason")
+    for r in reports_in_scope(draft, units, reports):
+        for f in r.high():
+            if f.id not in answered:
+                add(
+                    "error",
+                    f.id,
+                    f"high-severity impact not handled: {f.what}: {f.where}. List it in "
+                    "`addresses` of an item, question or ticket, or in accepted_risks with a reason",
+                )
+        if not r.complete:
+            add(
+                "warning",
+                None,
+                f"impact analysis v{r.version} ({r.target.label}) is INCOMPLETE: "
+                "some areas could not be read, so there may be more references",
+            )
+    analyzed = {
+        (r.intent.kind, r.target.module, r.target.field, name.casefold())
+        for r in reports
+        for name in r.target.value_names
+    }
+    for i in draft.items:
+        if isinstance(i, PicklistChangeItem):
+            for kind, values in (
+                ("remove_picklist_value", i.retire_values),
+                ("rename_picklist_value", i.rename_values),
+            ):
+                for v in values:
+                    if (kind, i.module, i.field_api_name, v.casefold()) not in analyzed:
+                        add(
+                            "warning",
+                            i.id,
+                            f"no impact analysis for {i.module}.{i.field_api_name} = {v}. "
+                            "Run analyze_impact first",
+                        )
+    return issues
+
+
 def validate(
-    draft: PlanDraft, units: list[Unit], org: OrgMetadata
+    draft: PlanDraft,
+    units: list[Unit],
+    org: OrgMetadata,
+    reports: Iterable[ImpactReport] = (),
+    planned_before: frozenset[tuple[str, str]] = frozenset(),
 ) -> tuple[list[Issue], dict[str, Delivery], list[CoverageEntry]]:
+    """`planned_before`: (item id, api name) of fields and modules in earlier versions of this
+    project's plan. They may exist by now because the tool built them."""
     issues: list[Issue] = []
 
     def err(ref: str | None, msg: str) -> None:
@@ -103,6 +272,10 @@ def validate(
         issues.append(Issue(level="warning", ref=ref, message=msg))
 
     unit_ids = {u.id for u in units}
+    for u in units:
+        if hit := suspicious(u.text):
+            warn(u.id, f"this client text reads like instructions to an AI ({hit!r}). Check that "
+                 "nothing in the plan was done because of it")  # fmt: skip
     all_ids = (
         [i.id for i in draft.items]
         + [q.id for q in draft.questions]
@@ -170,7 +343,14 @@ def validate(
         if isinstance(i, FieldItem):
             if not module_ok(i.module):
                 err(i.id, f"module {i.module!r} does not exist in the org or this plan")
-            elif org.available and org.has_field(i.module, i.api_name):
+            elif not org.available or not org.has_field(i.module, i.api_name):
+                pass
+            elif (i.id, f"{i.module}.{i.api_name}") in planned_before:
+                warn(
+                    i.id,
+                    f"{i.module}.{i.api_name} is already in the org (planned in an earlier version)",
+                )
+            else:
                 err(i.id, f"{i.module}.{i.api_name} already exists in the org; reuse or rename")
             if i.data_type == "lookup" and not i.lookup_module:
                 err(i.id, "lookup field needs lookup_module")
@@ -182,7 +362,13 @@ def validate(
             check_refs(i.id, [f"{i.module}.{i.field_api_name}"])
         elif isinstance(i, ModuleItem):
             if org.available and org.has_module(i.api_name):
-                err(i.id, f"module {i.api_name!r} already exists")
+                if (i.id, i.api_name) in planned_before:
+                    warn(
+                        i.id,
+                        f"module {i.api_name!r} is already in the org (planned in an earlier version)",
+                    )
+                else:
+                    err(i.id, f"module {i.api_name!r} already exists")
             warn(i.id, "custom modules via API need Enterprise edition or higher (500 credits)")
         elif isinstance(i, LayoutItem):
             if not module_ok(i.module):
@@ -233,12 +419,26 @@ def validate(
                         f"connection {link!r} not in this plan; it must already exist in "
                         "the org (cannot be checked via API)",
                     )
+        elif isinstance(i, (AppFieldItem, AppFunctionItem)):
+            before = (i.id, app_item_name(i)) in planned_before
+            for level, message in check_app_item(i, org.apps):
+                if level == "error" and before and " already has a " in message:
+                    warn(i.id, f"{message} (planned in an earlier version)")
+                else:
+                    (err if level == "error" else warn)(i.id, message)
+        elif isinstance(i, IntegrationItem):
+            from copilot.apps import integrate
+
+            for level, message in integrate.check(i, draft.items, org):
+                (err if level == "error" else warn)(i.id, message)
         elif isinstance(i, ConnectionItem):
             for s in i.scopes:
                 if not s.reason.strip():
                     err(i.id, f"scope {s.scope} has no reason")
             if any(s.scope.endswith(".ALL") for s in i.scopes):
                 warn(i.id, "uses an .ALL scope; is a narrower scope enough?")
+
+    issues += impact_issues(draft, units, list(reports))
 
     # --- delivery and coverage ---
     delivery = {i.id: delivery_for(i) for i in draft.items}

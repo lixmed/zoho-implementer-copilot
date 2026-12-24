@@ -13,12 +13,12 @@ CLI, the MCP server and the planner.
 """
 
 import asyncio
-import builtins
 import json
 from email.message import EmailMessage
 
 import docx
 import fake_zoho
+import human
 import keyring
 import respx
 from deluge_samples import BAD as BAD_DELUGE
@@ -44,7 +44,8 @@ def call(tool, /, **args):
     if r.structured_content is not None:
         sc = r.structured_content
         return sc["result"] if set(sc) == {"result"} else sc
-    return json.loads(r.content[0].text)
+    out = json.loads(r.content[0].text)
+    return out["data"] if "untrusted" in out else out
 
 
 def unit_id(units, starts_with):
@@ -107,6 +108,8 @@ def test_acme_realty_full_story(tmp_path, monkeypatch, capsys):
     # --- 1. implementer stores the API client and connects the dev org -----------------
     secrets.save_client(secrets.ClientCredentials("cid", {"us": "client-secret"}))
     monkeypatch.setattr(cli.webbrowser, "open", fake_browser_approves)
+    human.unlock()  # `copilot keys init`
+    human.at_console(monkeypatch)
     assert cli.main(["connect", "--name", "Acme Dev", "--slug", ORG, "--env", "developer",
                      "--port", str(free_port()), "--allow-writes",
                      "--allow-test-records", "--test-modules", "Leads"]) == 0  # fmt: skip
@@ -210,9 +213,9 @@ def test_acme_realty_full_story(tmp_path, monkeypatch, capsys):
     assert saved["coverage"] == {"covered": 5, "out_of_scope": 1}
 
     # --- 6. human approves at the CLI (the agent has no approve tool) --------------------
-    monkeypatch.setattr(builtins, "input", lambda prompt="": "wrong/slug")
+    human.at_console(monkeypatch, "wrong/slug")
     assert cli.main(["plan", "approve", SLUG]) == 2
-    monkeypatch.setattr(builtins, "input", lambda prompt="": SLUG)
+    human.at_console(monkeypatch, SLUG)
     assert cli.main(["plan", "approve", SLUG, "--note", "signed on kickoff call"]) == 0
 
     # --- 7. client deliverables ---------------------------------------------------------
@@ -258,10 +261,10 @@ def test_acme_realty_full_story(tmp_path, monkeypatch, capsys):
         respx.MockResponse(201, json={"functions": [{"code": "SUCCESS", "status": "success",
             "message": "function created successfully", "details": {"id": "777001"}}]}),
     ]  # fmt: skip
-    monkeypatch.setattr(builtins, "input", lambda prompt="": "nope")
+    human.at_console(monkeypatch, "nope")
     assert cli.main(["deluge", "push", SLUG, "post_hot_lead"]) == 1  # wrong name typed
     assert not create.called
-    monkeypatch.setattr(builtins, "input", lambda prompt="": "post_hot_lead")
+    human.at_console(monkeypatch, "post_hot_lead")
     assert cli.main(["deluge", "push", SLUG, "post_hot_lead"]) == 1
     status = call("get_push_result", project=SLUG, name="post_hot_lead")
     assert status["code"] == "COMPILATION_ERROR" and status["details"]["line"] == 21
@@ -295,7 +298,7 @@ def test_acme_realty_full_story(tmp_path, monkeypatch, capsys):
         201,
         json={"functions": [{"code": "SUCCESS", "status": "success", "details": {"id": "777002"}}]},
     )
-    monkeypatch.setattr(builtins, "input", lambda prompt="": "post_hot_lead_core")
+    human.at_console(monkeypatch, "post_hot_lead_core")
     assert cli.main(["deluge", "push", SLUG, "post_hot_lead_core"]) == 0
     respx.mock.routes["functions_list"].respond(200, json={"functions": [
         {"api_name": "post_hot_lead", "id": "777001"}, {"api_name": "post_hot_lead_core", "id": "777002"}]})  # fmt: skip
@@ -326,10 +329,10 @@ def test_acme_realty_full_story(tmp_path, monkeypatch, capsys):
         201, json={"fields": [ok | {"details": {"id": "888001"}}]})  # fmt: skip
     respx.patch(f"{fake_zoho.DEV_API}/crm/v8/settings/fields/f3").respond(
         200, json={"fields": [ok | {"details": {"id": "f3"}}]})  # fmt: skip
-    monkeypatch.setattr(builtins, "input", lambda prompt="": "nope")
+    human.at_console(monkeypatch, "nope")
     assert cli.main(["apply", SLUG]) == 1  # wrong slug: nothing sent
     assert AuditLog().entries(org=ORG)[0]["action"] != "create_fields"
-    monkeypatch.setattr(builtins, "input", lambda prompt="": SLUG)
+    human.at_console(monkeypatch, SLUG)
     assert cli.main(["apply", SLUG]) == 0
     assert [e["action"] for e in AuditLog().entries(org=ORG)[:2]] == [
         "update_field",
@@ -384,6 +387,7 @@ def test_acme_realty_full_story(tmp_path, monkeypatch, capsys):
 
     # --- 10. project ends: revoke the client's grant ------------------------------------
     assert cli.main(["orgs", "remove", ORG, "--revoke"]) == 0
-    assert revoke.called
     assert OrgRegistry().list() == []
-    assert keyring.get_password(secrets.SERVICE, f"org:{ORG}:refresh") is None
+    for kind in ("read", "write"):
+        assert keyring.get_password(secrets.SERVICE, f"org:{ORG}:{kind}") is None
+    assert revoke.call_count == 2  # the read token and the write token

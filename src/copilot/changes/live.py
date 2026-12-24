@@ -8,6 +8,7 @@ Metadata only: no records are read.
 from __future__ import annotations
 
 from copilot.zoho.client import ZohoReadClient
+from copilot.zoho.metadata import all_functions, all_workflow_rules
 
 
 class LiveOrg:
@@ -18,6 +19,7 @@ class LiveOrg:
         self._layouts: dict[str, list[dict]] = {}
         self._workflows: list[dict] | None = None
         self._profiles: list[dict] | None = None
+        self._functions: list[dict] | None = None
 
     # ---- loaders (fresh=True bypasses the read client's cache, for after-snapshots)
 
@@ -47,17 +49,12 @@ class LiveOrg:
 
     def workflows(self, fresh: bool = False) -> list[dict]:
         if self._workflows is None or fresh:
-            body = self.c.get(
-                "/settings/automation/workflow_rules", {"per_page": 200}, use_cache=not fresh
-            )
-            self._workflows = body.get("workflow_rules", [])
+            self._workflows = all_workflow_rules(self.c, use_cache=not fresh)
         return self._workflows
 
     def function_by_name(self, api_name: str) -> dict | None:
-        if not hasattr(self, "_functions") or self._functions is None:
-            self._functions = self.c.get("/settings/functions", use_cache=False).get(
-                "functions", []
-            )
+        if self._functions is None:
+            self._functions = all_functions(self.c, use_cache=False)
         return next((f for f in self._functions if f.get("api_name") == api_name), None)
 
     def profiles(self) -> list[dict]:

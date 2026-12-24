@@ -1,8 +1,8 @@
 """Read-only Zoho CRM API client.
 
 This class deliberately exposes only GET. The read tier is enforced structurally:
-there is no code path that can write to Zoho from Phase 1. Write methods will live in a
-separate class (Phase 4) that requires an approved change set.
+it has no write methods, and the token it gets has READ scopes only. Writing lives in
+copilot.zoho.write and needs the human's passphrase (copilot.orgs.write_access).
 """
 
 from __future__ import annotations
@@ -15,6 +15,9 @@ from typing import Any, Protocol
 import httpx
 
 API_VERSION = "v8"
+PAGE_SIZE = 200  # the most Zoho returns per page
+PAGE_REACH = 2000  # entries that `page` can reach; after that a page_token is needed
+MAX_PAGES = 500
 log = logging.getLogger(__name__)
 
 
@@ -30,6 +33,14 @@ class ZohoAPIError(RuntimeError):
 
 class RateLimitedError(ZohoAPIError):
     pass
+
+
+class IncompleteListError(ZohoAPIError):
+    """A list has more entries than we could fetch. Raised instead of returning part of it: code
+    that sees half a list concludes that things do not exist."""
+
+    def __init__(self, path: str, why: str):
+        super().__init__(200, "INCOMPLETE_LIST", f"could not read all of {path}: {why}")
 
 
 class ZohoReadClient:
@@ -63,10 +74,53 @@ class ZohoReadClient:
         self._cache[key] = (time.monotonic(), body)
         return body
 
+    def get_all(
+        self, path: str, key: str, params: dict[str, Any] | None = None, use_cache: bool = True
+    ) -> list[dict]:
+        """Every entry of a paginated list, or an error. Never a partial list.
+
+        v8 lists return at most 200 entries with `info.more_records`. `page` only reaches the first
+        2,000; after that `info.next_page_token` is needed (documented for functions).
+        """
+        rows: list[dict] = []
+        seen: set[str] = set()
+        page, query = 1, {"page": 1, "per_page": PAGE_SIZE}
+        while True:
+            body = self.get(path, {**(params or {}), **query}, use_cache)
+            part, info = body.get(key) or [], body.get("info") or {}
+            for row in part:
+                if row.get("id") is not None:
+                    if str(row["id"]) in seen:
+                        raise IncompleteListError(path, "the same entry came back twice")
+                    seen.add(str(row["id"]))
+            rows += part
+            # without `info`, a full page means there may be another one
+            more = info.get("more_records", len(part) >= PAGE_SIZE)
+            if not more or (not part and not info):
+                return rows
+            if not part:
+                raise IncompleteListError(path, "Zoho announced more entries but sent none")
+            page += 1
+            if page > MAX_PAGES:
+                raise IncompleteListError(path, f"more than {MAX_PAGES} pages")
+            token = info.get("next_page_token")
+            if len(rows) >= PAGE_REACH and token:
+                query = {"page_token": token}
+            else:
+                query = {"page": page, "per_page": PAGE_SIZE}
+
+    def get_bytes(self, path: str) -> bytes:
+        """A file download (function code). Not cached."""
+        return self._send(path, None, retry_auth=True).content
+
     def clear_cache(self) -> None:
         self._cache.clear()
 
     def _request(self, path: str, params: dict | None, retry_auth: bool) -> dict:
+        resp = self._send(path, params, retry_auth)
+        return {} if resp.status_code == 204 else resp.json()  # 204: the list is empty
+
+    def _send(self, path: str, params: dict | None, retry_auth: bool) -> httpx.Response:
         token = self._tokens.get()
         resp = self._http.get(
             f"{self.base}{path}",
@@ -78,15 +132,13 @@ class ZohoReadClient:
             with contextlib.suppress(ValueError):
                 self.credits_remaining = int(remaining)
 
-        if resp.status_code == 204:  # Zoho returns 204 when a list is empty
-            return {}
-        if resp.status_code == 200:
-            return resp.json()
+        if resp.status_code in (200, 204):
+            return resp
 
         code, message, details = _parse_error(resp)
         if resp.status_code == 401 and code == "INVALID_TOKEN" and retry_auth:
             self._tokens.get(force_refresh=True)
-            return self._request(path, params, retry_auth=False)
+            return self._send(path, params, retry_auth=False)
         if resp.status_code == 429 or code == "TOO_MANY_REQUESTS":
             raise RateLimitedError(resp.status_code, code, message, details)
         raise ZohoAPIError(resp.status_code, code, message, details)

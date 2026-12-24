@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import email
 import email.policy
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -169,8 +170,12 @@ def blocks_to_units(doc_id: str, blocks: list[Block]) -> list[Unit]:
     return units
 
 
-def ingest_dir(requirements_dir: Path) -> list[Unit]:
-    """Read every supported file (sorted, so ids are stable) and write .units.json."""
+def load_units(requirements_dir: Path) -> list[Unit]:
+    """Extract the units from the client's files (sorted, so ids are stable).
+
+    Always from the files. There used to be a .units.json cache, but it missed deleted files, and
+    being an ordinary file it could say something else than the client did.
+    """
     units: list[Unit] = []
     seen: set[str] = set()
     for path in sorted(requirements_dir.iterdir()):
@@ -181,18 +186,10 @@ def ingest_dir(requirements_dir: Path) -> list[Unit]:
             doc_id = slugify(f"{path.stem}-{path.suffix[1:]}")
         seen.add(doc_id)
         units.extend(blocks_to_units(doc_id, read_blocks(path)))
-    (requirements_dir / ".units.json").write_text(
-        json.dumps([u.model_dump() for u in units], indent=2), encoding="utf-8"
-    )
     return units
 
 
-def load_units(requirements_dir: Path) -> list[Unit]:
-    cache = requirements_dir / ".units.json"
-    newest = max(
-        (p.stat().st_mtime for p in requirements_dir.iterdir() if p.suffix.lower() in SUPPORTED),
-        default=0.0,
-    )
-    if not cache.exists() or cache.stat().st_mtime < newest:
-        return ingest_dir(requirements_dir)
-    return [Unit.model_validate(u) for u in json.loads(cache.read_text(encoding="utf-8"))]
+def requirements_hash(units: list[Unit]) -> str:
+    """Hash of what the client asked for, as the planner sees it."""
+    canonical = json.dumps([u.model_dump() for u in units], sort_keys=True)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()

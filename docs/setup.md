@@ -29,31 +29,59 @@ copilot client set --dc us
 ```
 Use your data centre: `us`, `eu`, `in`, `au`, `jp`, `ca`, `sa`, `uk`, `ae`, `sg` or `cn`.
 
-## 4. Connect an org
+## 4. Create your approval key (once)
+Do this yourself, in PowerShell or Windows Terminal (not Git Bash, and not through an AI agent):
+```powershell
+copilot keys init
+```
+You choose a passphrase. It signs your approvals and unlocks write access, and it can't be recovered. Use several random words, and don't share it with an agent. `copilot keys status` shows the key's fingerprint.
+
+You can skip this if you only want to read an org and draft plans.
+
+## 5. Connect an org
 | Org | Command |
 |---|---|
 | Your own free/trial org | `copilot connect --name "My Test Org" --env test` (you'll type the org id to confirm it's yours) |
 | A sandbox | `copilot connect --name "Company Sandbox" --env sandbox` |
 | A developer org | `copilot connect --name "Dev Org" --env developer` |
+| A client's live org, reading only | `copilot connect --name "Client Live" --env production --read-only` |
 
-Add `--allow-writes` for Deluge push and the Builder. Add `--allow-test-records --test-modules Leads,Deals` for the test loop. Production is blocked until the production safeguards phase.
+Zoho asks for read-only access. That token is all the MCP server ever uses.
 
-## 5. Use it from Claude Code
+Add `--allow-writes` for Deluge push and the Builder. Zoho then asks **a second time**, and that token is stored encrypted with your passphrase. Add `--allow-test-records --test-modules Leads,Deals` for the test loop.
+
+**Live (production) orgs** are only ever read, so `--read-only` is required and the two flags above are refused. Get the client's permission first. You see the org's name, its id and the permissions, and type the org id to confirm. If Zoho grants anything that wasn't asked for, the token is revoked and nothing is saved. Give the live org and its sandbox different names.
+
+Orgs connected before signed approvals existed must be connected again. The old token, which could both read and write, is revoked when you do.
+
+## 6. Use it from Claude Code
 ```powershell
 claude mcp add zoho-copilot -- copilot serve
 ```
 Then, for example: *"List my Zoho orgs and show the custom fields on Leads."* or use the `plan_project` and `write_deluge` prompts.
 
+For extra protection, add the [deny rules](security-model.md#extra-protection-claude-code-deny-rules) to your Claude Code settings.
+
 ## Everyday commands
+The ones marked * ask for your passphrase, so you run them yourself.
 ```powershell
 copilot workspace set C:/Users/you/ZohoProjects
-copilot project new "Client" "Project" --org my-org
+copilot project new "Client" "Project" --org my-sandbox --production-org client-live
+copilot project link client/project --production-org client-live   # for an existing project
 copilot project ingest client/project
-copilot plan approve client/project
+copilot impact client/project                # repeat the impact analyses, read-only
+copilot plan approve client/project          # *
 copilot changes preview client/project
-copilot apply client/project
-copilot rollback client/project
-copilot deluge loop client/project my_function
+copilot apply client/project                 # *
+copilot rollback client/project              # *
+copilot verify client/project                # is it in the org as approved? read-only
+copilot drift client/project                 # what changed since then? read-only
+copilot check-org my-org                     # does this org answer as Zoho's docs say? read-only
+copilot connect-app books --name "Client Books"   # also creator; read-only, see apps.md
+copilot links client/project                 # which code connects the apps
+copilot app-profile list                     # which Zoho apps can be connected
+copilot build start client/project --app creator  # * let an agent build in the browser
+copilot deluge loop client/project my_function  # *
 copilot audit
 ```
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import secrets as pysecrets
 import sys
 import tempfile
 from email.message import EmailMessage
@@ -19,19 +20,26 @@ import httpx
 import keyring
 from keyring.backend import KeyringBackend
 
-from copilot.auth import secrets
+from copilot.auth import keys, secrets
+from copilot.auth.oauth import LEVEL1_SCOPES
 from copilot.changes import apply as ap
 from copilot.changes.build import render_preview
 from copilot.deluge import handoff
 from copilot.deluge.checks import check_deluge
 from copilot.demo.fakezoho import ACCOUNTS, API_DOMAIN, FakeOrg
+from copilot.demo.negotiation import add_stage, live_org
+from copilot.impact import service as impact
+from copilot.impact.schema import ChangeIntent
 from copilot.orgs.registry import OrgProfile, OrgRegistry
 from copilot.orgs.session import open_read_client
+from copilot.orgs.write_access import save_write_token
 from copilot.planner import service, store
 from copilot.planner.render import render_change_request, render_signoff
 from copilot.planner.uat import render_uat_script
-from copilot.projects.requirements import ingest_dir, load_units
-from copilot.projects.workspace import create_project
+from copilot.projects.requirements import load_units
+from copilot.projects.workspace import create_project, link_orgs
+from copilot.verify import service as delivery
+from copilot.verify.drift import drift
 from copilot.zoho.write import BUILDER_WRITE_SCOPES, FUNCTION_WRITE_SCOPES
 
 KICKOFF = """# Leads
@@ -196,6 +204,7 @@ def run_demo(out: Path | None = None) -> int:
 
 def _run(out: Path) -> int:
     fake = FakeOrg()
+    add_stage(fake)
     http = httpx.Client(transport=fake.transport())
     print(
         "Zoho Implementer Copilot: offline demo. Zoho is simulated; everything else is the real code."
@@ -204,11 +213,15 @@ def _run(out: Path) -> int:
 
     _say("1. A (fake) client org is connected")
     secrets.save_client(secrets.ClientCredentials("demo-client", {"us": "demo-secret"}))
-    secrets.save_refresh_token("acme-demo", "demo-refresh")
-    OrgRegistry().upsert(OrgProfile(
+    # A throwaway key in the demo's own in-memory keychain, with a passphrase nobody ever sees.
+    human = keys.create(pysecrets.token_urlsafe(24))
+    secrets.save_read_token("acme-demo", "demo-read")
+    org = OrgProfile(
         slug="acme-demo", name="Acme Realty (demo)", environment="test", dc="us", accounts_server=ACCOUNTS,
-        api_domain=API_DOMAIN, scopes=["ZohoCRM.settings.ALL", *FUNCTION_WRITE_SCOPES, *BUILDER_WRITE_SCOPES],
-    ))  # fmt: skip
+        api_domain=API_DOMAIN, scopes=list(LEVEL1_SCOPES), write_scopes=[*FUNCTION_WRITE_SCOPES, *BUILDER_WRITE_SCOPES],
+    )  # fmt: skip
+    save_write_token(org, "demo-write", human)
+    OrgRegistry().upsert(org)
     _, reader = open_read_client("acme-demo", http=http)
     print(
         "[ok] org 'acme-demo' (test org). Real use: copilot connect (OAuth, PKCE, tokens in the OS keychain)"
@@ -220,7 +233,7 @@ def _run(out: Path) -> int:
     _email(p.requirements_dir / "kickoff-email.eml", "Follow-up",
            "Hi team,\nPlease keep the website lead form as it is.\n"
            "Call me on +1 555 010 9999 if anything is unclear.\n--\nSara, Acme Ops\n")  # fmt: skip
-    units = ingest_dir(p.requirements_dir)
+    units = load_units(p.requirements_dir)
     for u in units:
         print(f"  {u.id:18} {u.text}")
     print(
@@ -236,9 +249,9 @@ def _run(out: Path) -> int:
     print(f"     every item cites the client's sentence; read it: {saved['plan_md']}")
 
     _say("4. You approve the plan")
-    store.approve(p, 1, note="demo")
+    store.approve(p, store.prepare_approval(p, 1, note="demo"), human)
     print(
-        "[ok] approved v1 (real use: copilot plan approve, you type the project slug; the agent can't approve)"
+        "[ok] approved v1 (real use: copilot plan approve, signed with a key only your passphrase unlocks)"
     )
 
     _say("5. Deliverables for the client")
@@ -268,9 +281,15 @@ def _run(out: Path) -> int:
     _say("7. Builder: preview, apply, roll back")
     cs = ap.preview(p, http=http)
     print(render_preview(cs))
-    cs = ap.apply(p, confirm=lambda _prompt: True, offer_rollback=lambda _cs: False, http=http)
+    cs = ap.apply(
+        p,
+        confirm=lambda _prompt: True,
+        offer_rollback=lambda _cs: False,
+        unlock=lambda: human,
+        http=http,
+    )
     print(
-        f"[ok] applied {sum(o.status == 'applied' for o in cs.operations)} operations (real use: you type the slug)"
+        f"[ok] applied {sum(o.status == 'applied' for o in cs.operations)} operations (real use: you type the slug and your passphrase)"
     )
     print(
         f"     Leads.Lead_Temperature -> {fake.layout_field('Leads', 'Lead_Temperature')} (section, required)"
@@ -279,7 +298,12 @@ def _run(out: Path) -> int:
     print(
         f"     workflow rules active  -> {[w['name'] for w in fake.workflows.values() if w['status']['active']]}"
     )
-    ap.rollback(p, http=http)
+    profile, _ = open_read_client("acme-demo", http=http)
+    report, _ = delivery.verify(p, profile, reader)
+    print("[ok] copilot verify: each requirement compared with the org")
+    for r in report.requirements:
+        print(f"     {delivery.LABEL[r.status]:27} {r.text[:60]}")
+    ap.rollback(p, lambda _what: True, lambda: human, http=http)
     print(
         "[ok] soft rollback: field hidden (data kept), layout restored, rule deactivated, nothing deleted"
     )
@@ -287,6 +311,11 @@ def _run(out: Path) -> int:
     print(
         f"     workflow rules active  -> {[w['name'] for w in fake.workflows.values() if w['status']['active']]}"
     )
+
+    changed = drift(p, profile, reader).changes
+    print("[ok] copilot drift: what changed since it was verified (here: the rollback)")
+    for c in changed:
+        print(f"     {c.label} {c.change}" + (f", requirement(s) {', '.join(c.requirements)}" if c.requirements else ""))  # fmt: skip
 
     _say("8. The client changes their mind: a change request")
     _email(p.requirements_dir / "cr-viewings.eml", "Change request",
@@ -307,8 +336,126 @@ def _run(out: Path) -> int:
     (p.exports_dir / "change-request-v1-to-v2.md").write_text(cr, encoding="utf-8")
     print(cr)
 
+    _say('9. Another request: "remove the Negotiation stage". What depends on it?')
+    _impact_step(p, units, v2, reader, human)
+
+    _say("10. The client also uses Zoho Books and Zoho Creator")
+    _apps_step(p, units)
+
     _say("Done")
     print(f"Open the files: {p.path}")
-    print("  plans/plan.v1.md, plans/plan.v2.md   exports/   handoff/   changesets/")
+    print("  plans/plan.v1.md ... v3.md   impact/impact.v1.md   exports/   handoff/   changesets/")
     print(f"Audit log of every (fake) Zoho write: {out / 'home' / 'audit.sqlite'}")
     return 0
+
+
+def _impact_step(p, units, v2: dict, reader, human) -> None:
+    """The dependencies are in the live org, which is connected read-only."""
+    live = live_org("https://www.zohoapis.com")
+    secrets.save_read_token("acme-live", "demo-read-live")
+    OrgRegistry().upsert(OrgProfile(
+        slug="acme-live", name="Acme Realty live (demo)", environment="production", dc="us",
+        accounts_server=ACCOUNTS, api_domain=live.api_domain, scopes=list(LEVEL1_SCOPES),
+    ))  # fmt: skip
+    link_orgs(p, None, "acme-live")
+    _email(p.requirements_dir / "cr-stage.eml", "One more thing",
+           "Please remove the Negotiation stage from deals.\n")  # fmt: skip
+    units = load_units(p.requirements_dir)
+    source = _uid(units, "Please remove the Negotiation")
+    profile, live_reader = open_read_client(
+        "acme-live", http=httpx.Client(transport=live.transport())
+    )
+    report = impact.run(p, ChangeIntent(kind="remove_picklist_value", module="Deals", value="Negotiation",
+                                        sources=[source]), profile, live_reader)  # fmt: skip
+    print(f"  {report.headline}")
+    for f in report.findings:
+        print(f"  [{f.severity:6}] {f.id}  {f.what}: {f.where}")
+        print(f"           {f.evidence[0]}")
+        if f.recent_usage:
+            print(f"           {f.recent_usage}")
+    print("  The commission function is the hidden one: its name says nothing about this stage.")
+    print(
+        f"  Also listed: {len(report.not_checked)} areas that were NOT checked. Writes to the live org: {len(live.writes)}"
+    )
+
+    item = {"kind": "picklist_change", "id": "P-009", "title": "Retire the Negotiation stage", "rationale": "Not used by the team",
+            "sources": [source], "estimate_minutes": 10, "module": "Deals", "field_api_name": "Stage",
+            "retire_values": ["Negotiation"]}  # fmt: skip
+    v3 = {**v2, "items": [*v2["items"], item]}
+    refused = service.save(p, v3, lambda: reader)
+    print(f"  [x] plan v3 refused: {len(refused['errors'])} high-severity findings are not handled")
+    ids = {f.what: f.id for f in report.high()}
+    item["addresses"] = [ids["Workflow condition"], ids["Field update action"]]
+    v3["tickets"] = [*v2["tickets"], {
+        "id": "T-002", "title": "Commission without the Negotiation stage", "description": "The 3% rate depends on it",
+        "acceptance_criteria": ["Commission is right for a deal that skips Negotiation"], "estimate_hours": 2,
+        "sources": [source], "addresses": [ids["Deluge function"]]}]  # fmt: skip
+    v3["questions"] = [{
+        "id": "Q-002", "question": "Which stage should follow Qualification in the deal process?",
+        "why_it_matters": "The blueprint has to be rebuilt by hand, and existing deals moved", "blocks": ["P-009"],
+        "sources": [source], "addresses": [ids["Blueprint state"]]}]  # fmt: skip
+    saved = service.save(p, v3, lambda: reader)
+    print(f"[ok] saved plan v{saved['version']}: each one is now a change, a ticket or a question")
+
+
+def _apps_step(p, units) -> None:
+    """Read-only connections to Books and Creator, the link map, and the same change again."""
+    from copilot.apps import service as linked
+    from copilot.apps.connection import SCOPES, AppConnection, AppRegistry
+    from copilot.apps.setup import ds_dir
+    from copilot.demo.fakeapps import DS_EXPORT, PUSH_INVOICE, FakeSuite
+
+    crm = live_org("https://www.zohoapis.com")
+    crm.org_functions["push_invoice"] = "fn3"
+    crm.function_code["push_invoice"] = PUSH_INVOICE
+    suite = FakeSuite(crm)
+    http = httpx.Client(transport=suite.transport())
+    for slug, app, account in (
+        ("acme-books", "books", "600001"),
+        ("acme-creator", "creator", "acme"),
+    ):
+        secrets.save_app_token(slug, "demo-read")
+        AppRegistry().upsert(AppConnection(slug=slug, app=app, name=slug, dc="us", accounts_server=ACCOUNTS,
+                                           api_domain=crm.api_domain, scopes=list(SCOPES[app]), account=account))  # fmt: skip
+    link_orgs(p, None, None, ["acme-books", "acme-creator"])
+    ds_dir(p).mkdir(exist_ok=True)
+    (ds_dir(p) / "viewings.ds").write_text(DS_EXPORT, encoding="utf-8")
+    print(
+        "[ok] Books and Creator connected read-only (settings only); the Creator app's export is in apps/"
+    )
+    profile, reader = open_read_client("acme-live", http=http)
+    report = linked.link_report(p, reader, http)
+    for x in report.links:
+        problem = f"  <- {'; '.join(x.problems)}" if x.problems else ""
+        print(f"  {x.source:40} {x.text()}{problem}")
+    source = _uid(load_units(p.requirements_dir), "Please remove the Negotiation")
+    again = impact.run(p, ChangeIntent(kind="remove_picklist_value", module="Deals", value="Negotiation", sources=[source]),
+                       profile, reader, apps=linked.load(p, http))  # fmt: skip
+    new = [f for f in again.findings if f.where.startswith(("Books", "Creator"))]
+    print(f"[ok] the same change, now with Books and Creator: {again.headline}")
+    for f in new:
+        print(f"     [{f.severity}] {f.where}: {f.evidence[0]}")
+    print(f"     writes to Books or Creator: {sum(q.method != 'GET' for q in suite.seen)}")
+
+    from copilot.apps import integrate, profiles
+    from copilot.planner.schema import IntegrationItem
+
+    print(
+        f"[ok] apps it can read: CRM, {', '.join(x.short for x in profiles.built_in().values())}, and any other with a profile"
+    )
+    link = IntegrationItem(
+        id="P-010", title="Viewing for a deal", rationale="r", sources=[source], estimate_minutes=30, source_app="crm",
+        source_where="Deals", event="a deal is created", target_app="creator", target_where="viewings/Viewing",
+        function="add_viewing", connection="creator_conn", store_id_in="Property",
+        mapping=[{"target": "Property_Name", "source": "Deal_Name"}],
+    )  # fmt: skip
+    org = service.org_metadata(reader)
+    org.apps = linked.load(p, http).setups
+    print("     an integration, CRM deal -> Creator viewing, checked on both sides:")
+    for level, message in integrate.check(link, [], org):
+        if "requires" in message:
+            print(f"     [{level}] {message}")
+    code = integrate.generate(link, org)["add_viewing_core"]
+    print(
+        f"     its Deluge is generated from the mapping: {len(code.splitlines())} lines, starting with {code.splitlines()[0]}"
+    )

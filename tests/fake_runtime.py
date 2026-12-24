@@ -40,6 +40,8 @@ class FakeRuntime:
                     ]
                 },
             )
+        if m == "GET" and path.endswith("/code"):
+            return httpx.Response(400, json={"code": "INVALID_DATA", "message": "no code here"})
         if path.startswith("/functions/") and path.endswith("/actions/execute") and m == "POST":
             name = path.split("/")[2]
             form = parse_qs(request.content.decode())
@@ -102,6 +104,6 @@ class FakeRuntime:
         )
 
     def mount(self, router: respx.Router) -> None:
-        router.route(url__regex=rf"{API}/(settings/functions$|functions/|Leads|Deals)").mock(
+        router.route(url__regex=rf"{API}/(settings/functions(\?|/|$)|functions/|Leads|Deals)").mock(
             side_effect=self.handle
         )

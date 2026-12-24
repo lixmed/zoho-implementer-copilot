@@ -19,12 +19,14 @@ uv run copilot plan approve acme-realty/phase-1
 uv run copilot plan export acme-realty/phase-1 signoff uat
 ```
 
+You type the project slug and your passphrase (`copilot keys init` creates the key). The prompt shows the plan's hash, and the same hash is at the top of the plan you read. If `plan.vN.md` doesn't match the JSON, approval is refused: run `copilot plan render`, then read it again. Changing the plan, or adding or editing a requirements file, cancels the approval.
+
 ## Change requests
 Add the client's new email or doc to `requirements/` (don't edit old files; that would shift unit ids). Ask Claude to revise the plan, then:
 ```powershell
 uv run copilot plan diff acme-realty/phase-1
 ```
-This compares the latest version against the last **approved** version and writes `exports/change-request-vA-to-vB.md` with the items added, removed and changed, and the effort delta.
+This compares the latest version against the last version you signed and writes `exports/change-request-vA-to-vB.md` with the items added, removed and changed, and the effort delta.
 
 ## How traceability works
 - Every sentence or bullet of every requirement file becomes a **unit** with an id like `kickoff:4`.
@@ -33,11 +35,25 @@ This compares the latest version against the last **approved** version and write
   The LLM can't claim coverage; it has to cite. "Not addressed" is an **error**, so a plan that silently drops a requirement can't be saved.
 - `delivery` (api / handoff / decision) is derived from the Phase 0 API coverage table, so the plan can't promise automation Zoho doesn't offer. An item blocked by an open client question becomes `decision`.
 
+## Before the sale: a scope from documents
+With the `presale_scope` prompt the agent reads only the client's documents, no org, and saves a scope: what is included, assumptions, exclusions, open questions and a range of hours.
+```powershell
+copilot scope client/project
+copilot scope client/project --rate 80 --currency EUR
+```
+- The agent chooses a size per item. The server turns it into hours with the table in [scope.py](../src/copilot/planner/scope.py). Those hours are the author's rough guesses: change them to fit your team.
+- Items that depend on the client's CRM are marked. Custom code, integrations and data migration always are.
+- There is no price unless you give `--rate`. The agent can't write one into the text: amounts that aren't in the client's documents are refused.
+
 ## What validation checks
+- A field or module that an earlier version of the plan already built is kept with a warning. One that somebody else made is an error.
+- Every high-severity finding of the project's [impact analyses](impact.md) is handled: its id is in `addresses` of an item, question or ticket, or in `accepted_risks` with a reason. Checked when saving and again when approving.
+- Warning: an option is renamed or retired without an impact analysis.
+- Warning: client text that reads like instructions to an AI. Look at the original, and check that nothing in the plan came from it.
 - Schema: types, ids, link-name format, every scope has a reason.
 - Traceability: sources exist, every unit is accounted for, cross-references (`depends_on`, `blocks`, `related_items`) resolve.
 - Against the live org: modules exist, new fields don't already exist, every `Module.Field` referenced by workflows and functions exists in the org or in this plan.
 - Warnings: custom modules need Enterprise+, email notifications need an existing template, `.ALL` scopes, connections the plan doesn't create.
 
 ## Files
-`plans/plan.vN.json` (machine) · `plans/plan.vN.md` (you) · `plans/approvals.json` (who, when, SHA-256) · `exports/` (sign-off, UAT, change requests).
+`plans/plan.vN.json` (machine) · `plans/plan.vN.md` (you) · `plans/approvals.json` (who, when, and a signature over the plan and the requirements) · `exports/` (sign-off, UAT, change requests).
