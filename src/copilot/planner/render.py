@@ -47,6 +47,24 @@ def _app(app: str) -> str:
     return profiles.title(app)
 
 
+def _integration(item) -> str:
+    how = {"create": "create", "update": "update", "update_or_create": "update or create"}[item.action]  # fmt: skip
+    how += f", found by `{item.match_by}`" if item.match_by else ""
+    filled, maps = f"{len(item.mapping)} field(s)", list(item.mapping)
+    if item.lines:
+        of = f"per line of `{item.lines.source}`" if item.lines.source else "in one line"
+        filled += f" and {len(item.lines.mapping)} field(s) {of}"
+        maps += item.lines.mapping
+    finds = [
+        f"`{f.where}` by `{f.by}`" + (" (created if missing)" if f.if_missing == "create" else "")
+        for f in (m.find for m in maps)
+        if f
+    ]
+    looks_up = f", looks up {', '.join(dict.fromkeys(finds))}" if finds else ""
+    return (f"{_app(item.source_app)} `{item.source_where}` → {how} {_app(item.target_app)} `{item.target_where}` "
+            f"when {item.event}: {filled}{looks_up}, code in `{item.function}`")  # fmt: skip
+
+
 def _item_detail(item) -> str:
     if isinstance(item, FieldItem):
         extra = f", values: {', '.join(item.picklist_values)}" if item.picklist_values else ""
@@ -60,10 +78,7 @@ def _item_detail(item) -> str:
     if isinstance(item, ConnectionItem):
         return f"{item.service}, link name `{item.link_name}`"
     if item.kind == "integration":
-        how = {"create": "create", "update": "update", "update_or_create": "update or create"}[item.action]  # fmt: skip
-        how += f", found by `{item.match_by}`" if item.match_by else ""
-        return (f"{_app(item.source_app)} `{item.source_where}` → {how} {_app(item.target_app)} `{item.target_where}` "
-                f"when {item.event}: {len(item.mapping)} field(s), code in `{item.function}`")  # fmt: skip
+        return _integration(item)
     if item.kind == "app_field":
         extra = f", options: {', '.join(item.options)}" if item.options else ""
         return f"{_app(item.app)} `{item.where}`: {item.label} ({item.data_type}{extra})"

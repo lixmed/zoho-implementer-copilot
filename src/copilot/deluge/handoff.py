@@ -127,7 +127,11 @@ def field_catalog(plan: Plan, org: OrgMetadata) -> FieldCatalog:
     for item in plan.items:
         if isinstance(item, FieldItem):
             fields.setdefault(item.module, set()).add(item.api_name)
-    return FieldCatalog(fields_by_module=fields, available=org.available)
+    subforms = {
+        m: {name: f["subform_module"] for name, f in rows.items() if f.get("subform_module")}
+        for m, rows in org.details.items()
+    }
+    return FieldCatalog(fields_by_module=fields, available=org.available, subforms=subforms)
 
 
 def triggers_for(plan: Plan, fn: FunctionItem) -> list[WorkflowItem]:

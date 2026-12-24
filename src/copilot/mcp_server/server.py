@@ -472,9 +472,10 @@ def _app_issues(p, name: str, code: str) -> list:
 @_read_tool
 def draft_integration(project: str, item_id: str) -> dict:
     """First version of the Deluge for an integration item of the plan, generated from its field
-    mapping: null-safe, logs its steps, never sends a record twice, and for updates writes nothing
-    when it isn't clear which record is meant. Read `check` for what Zoho's docs leave open. Review it
-    against the docs, run check_deluge, then save_deluge each function."""
+    mapping: null-safe, logs its steps, looks up ids, copies lines, never sends a record twice, and
+    writes nothing when a record was not found or it isn't clear which one is meant. Read `check` for
+    what Zoho's docs leave open. Review it against the docs, run check_deluge, then save_deluge each
+    function."""
     from copilot.apps import integrate
     from copilot.deluge import handoff
 
@@ -619,8 +620,13 @@ Steps:
      plus the function item that holds its code, the connection, and a source field for
      store_id_in. Both sides are checked against the apps. When the target has to follow later
      changes: action update_or_create (or update), match_by if records may exist on both sides
-     already, result_in so failures are seen. If data goes both ways, map each record's id into
-     the other's store_id_in, and use last_sent_in.
+     already. If data goes both ways, map each record's id into the other's store_id_in, and use
+     last_sent_in. Use result_in, a text field where the user of the source app sees what failed.
+     A field that holds another record, like the customer of an invoice: map the name, email or
+     SKU and add `find`, because ids of one app mean nothing in another. Prefer if_missing "stop"
+     and ask the client before records are created on the way. Invoices, orders and quotes: fill
+     `lines` from the subform (CRM: Quoted_Items; Creator: the subform's link name). A deal has
+     no lines with quantities: use one line filled from the deal, or ask.
    - A CRM function that writes to another app uses that app's exact names from get_app_setup,
      or the names of app_field items in this plan.
 5. check_plan until there are no errors, then save_plan.

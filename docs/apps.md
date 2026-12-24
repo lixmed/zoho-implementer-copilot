@@ -17,12 +17,47 @@ One plan can hold work for all of them, and you approve it once. `copilot apply`
 ## Integrations between apps
 An `integration` item in the plan says: when this happens in one app, create or update a record in another, with this field mapping. Any app can be the source or the target.
 
-- **Checked on both sides:** both modules or forms exist, every mapped field exists, every required target field is filled, the function runs in the source app, and the connection is declared.
+- **Checked on both sides:** both modules or forms exist, every mapped field exists, every required target field is filled, the function runs in the source app, and the connection is declared. For CRM, "required" includes what every layout of the module requires. For Books and Inventory, whose settings list only custom fields, the other names and requirements come from their API docs.
+- **Values that can't work are refused:** the id of one app in a field of another, a text where a number is needed, a file, or a fixed value that is not an option.
 - **The Deluge is generated** from the mapping (`draft_integration`). It handles empty values, logs its steps, and stores the new record's id in the source record, so running it twice doesn't create two records. For CRM it comes as a testable core and a thin wrapper.
 - The code then goes the normal way: checks, approval, and build in the source app.
 - **By hand:** creating the connection, and what starts the function. Try it with one test record.
-- **Not built in:** updating invoices and other records with lines (see below), deleting, automatic retries, and moving existing data in bulk.
+- **Not built in:** updating invoices and other records with lines, deleting, automatic retries, and moving existing data in bulk.
 - Generated code stores the id only when the source is CRM or Creator. For other sources it leaves a TODO. In Books and Inventory, the name of the variable that holds the record isn't in the docs I found, so check it in the editor.
+
+### Finding the customer, the items and other linked records
+An id of one app means nothing in another. Add `find`, and the code looks the record up:
+```json
+{"target": "customer_id", "source": "Account_Name.name",
+ "find": {"where": "contact", "by": "contact_name"}}
+```
+- **Exactly one record must have the value.** If there is none, if there are several, or if the search failed, nothing is sent. With `result_in` set, the source record says why: `customer_id: no match (Acme Ltd)`.
+- **`if_missing: "create"`** creates the record, with `new_fields` for its other fields. This happens last, so no customer is created for an order that can't be sent.
+- **A CRM lookup holds only an id and a name.** Its other fields work too, such as `Contact_Name.Email` or `Product_Name.Product_Code`: the code then reads that record.
+- **Customers and vendors** with the same name are kept apart in Books and Inventory.
+- **If Zoho's own sync between CRM and Books is on,** Books keeps the CRM id of synced customers. Map `Account_Name.id` and find it by `zcrm_account_id`.
+
+### Order lines
+`lines` copies the lines of a quote, an order or a Creator subform. Each line can use `find` too:
+```json
+"lines": {"source": "Quoted_Items", "target": "line_items", "mapping": [
+  {"target": "item_id", "source": "Product_Name.name", "find": {"where": "item", "by": "name"}},
+  {"target": "quantity", "source": "Quantity"},
+  {"target": "rate", "source": "List_Price"}]}
+```
+- **All or nothing:** if one item is not found, no invoice is created. An order without lines is not sent either.
+- **A deal has no lines with quantities.** Leave `source` out for a single line that is filled from the deal itself, for example with its amount.
+- **Only for new records.** Custom fields of a line are not supported.
+- CRM lines are read and written with Zoho's V8 tasks, because the older ones use other field names than the CRM setup.
+
+| Target | `find` and `match_by` search | Lines |
+|---|---|---|
+| CRM | any text or number field | yes |
+| Creator | the same, through a report | yes |
+| Books | contacts by name, company, email, phone or CRM id; items by name | yes |
+| Inventory | contacts the same, without the CRM id; items by name or SKU | yes |
+| People, Desk, Recruit | any text or number field | no |
+| Bigin | no Deluge tasks in the docs | no |
 
 ### Updating records
 Set `action` to `update` or `update_or_create`. Creating stays the default.
@@ -31,26 +66,26 @@ Set `action` to `update` or `update_or_create`. Creating stays the default.
 |---|---|
 | `store_id_in` | The source field with the other record's id. This is how the record is found |
 | `match_by` | Finds a record that existed before, by one field such as the email. It must match exactly |
-| `result_in` | A source field that shows the outcome: `updated`, `created`, `no match`, `several matches`, `search failed`, `match value not usable` or `error` |
+| `result_in` | A text field of the source that shows the outcome: `updated`, `created`, `no match`, `several matches`, `search failed`, `match value not usable` or `error`. It works for new records too |
 | `last_sent_in` | A source field with a fingerprint of what was sent. If nothing changed, nothing is sent |
 | `target_report` | Creator only: Zoho updates its records through a report |
 
-- **It changes nothing when unsure:** several records match, the search failed, the search returned a full page, or the value contains characters that could change the search, such as brackets, commas or quotes.
+- **It changes nothing when unsure:** several records match, the search failed, the search returned a full page, or the value contains characters that could change the search, such as quotes. Brackets and commas are escaped for CRM, the way its docs say.
 - **A deleted target record is an error.** It isn't made again.
 - **Empty source fields are skipped,** so they never erase the target. This also means that clearing a field is not passed on.
 - **Loops:** the plan is refused if two of its integrations could start each other forever, or if three or more form a circle. CRM and Recruit can be told not to start workflows, and the generated code does that. For the others, use `last_sent_in`. Workflows that are already in the apps aren't seen, so check them.
 - **Both ways:** each side must map its record id into the other's `store_id_in`. If both records change at once, the last change wins.
 - **Books and Inventory records with lines** (invoices, estimates, orders, bills, payments) are refused. The Books docs require the full list of lines when updating an invoice, and delete the lines left out. That needs its own function.
 
-| Target | Update | `match_by` |
-|---|---|---|
-| CRM, Creator, Desk, Recruit | yes | yes |
-| Books | without lines, such as contacts and items | yes |
-| Inventory | without lines | no |
-| People | yes | no |
-| Bigin | no Deluge tasks in the docs | no |
+CRM, Creator, Desk, Recruit and People records can be updated. In Books and Inventory only records without lines can, such as contacts and items.
 
-**Tested:** the generated code for CRM is run in the tests against fake modules, including two integrations that start each other. The calls for the other apps are only compared with Zoho's docs. None of it has run in a real account. What the docs leave open is printed by `copilot app-profile list`: for example, what Creator and Desk answer when a search finds nothing.
+### What is tested
+The generated code is run in the tests against small in-memory copies of CRM, Books and Inventory, for example a quote that becomes an invoice, and two integrations that start each other. The calls for the other apps are only compared with Zoho's docs. **None of it has run in a real account.** What the docs leave open:
+- whether a subform may be named when one CRM record is read with V8. If the lines don't come back, the outcome is `no lines` and nothing is sent
+- the date format of the target Creator or People app. `dd-MMM-yyyy` is assumed, and the plan says so
+- what Desk and People answer when a search finds nothing. Anything but a list counts as `search failed`
+
+`copilot app-profile list` prints the rest.
 
 ## Adding another Zoho app
 An app is described by a small JSON file: where it lists its modules and fields, the read-only permissions for that, how Deluge addresses it, and where people build in it.

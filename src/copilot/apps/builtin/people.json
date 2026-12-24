@@ -16,10 +16,14 @@
       "recordid"
     ],
     "create_call": "zoho.people.create(\"{where}\", {values}, \"{connection}\")",
-    "new_id": "response.get(\"result\").get(\"pkId\")",
+    "new_id": "ifnull(response.get(\"result\"), Map()).get(\"pkId\")",
     "update_call": "zoho.people.update(\"{where}\", {values}, \"{connection}\")",
     "update_id_key": "recordid",
-    "updated": "response.get(\"result\") != null"
+    "updated": "response.get(\"result\") != null",
+    "date_format": "dd-MMM-yyyy",
+    "search_refuses": "",
+    "search_call": "zoho.people.getRecords(\"{where}\", 1, 200, {\"searchField\": \"{key}\", \"searchOperator\": \"Is\", \"searchText\": {match}}, \"{connection}\")",
+    "search_id": "Zoho_ID"
   },
   "build": {
     "editor_url": "https://people.zoho.{tld}/",
@@ -42,5 +46,8 @@
       "People has no development environment: only a test account is allowed."
     ]
   },
-  "docs": "https://www.zoho.com/people/api/overview.html"
+  "docs": "https://www.zoho.com/people/api/overview.html",
+  "unverified": [
+    "Searching: what a search without a match answers. If it is not a list of records, the generated code reports 'search failed' and creates nothing."
+  ]
 }

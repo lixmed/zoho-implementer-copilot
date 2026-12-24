@@ -91,6 +91,33 @@ class DelugeSpec(_Spec):
     search_rows: str = "response"
     search_id: str = "id"
     search_limit: int = 200
+    search_none: str | None = Field(default=None, description="true when the answer says: nothing matches")  # fmt: skip
+    search_refuses: str = Field(default="\"\\(),|", description="characters that could end the value in search_call")  # fmt: skip
+    search_escapes: str = Field(default="", description="characters its docs want escaped with a backslash")  # fmt: skip
+    modules: dict[str, str] = Field(default_factory=dict, description="where -> its name in Deluge")
+    date_format: str | None = Field(default=None, description="how it wants dates")
+
+
+class RecordSpec(_Spec):
+    """What the docs say about creating one kind of record. For apps whose settings list only
+    custom fields, so that a wrong name or a missing customer is seen before the code runs."""
+
+    required: list[str] = Field(default_factory=list)
+    asks_for: list[str] = Field(
+        default_factory=list, description="marked as required in the docs, but maybe not always")  # fmt: skip
+    text: list[str] = Field(default_factory=list)
+    number: list[str] = Field(default_factory=list)
+    boolean: list[str] = Field(default_factory=list)
+    date: list[str] = Field(default_factory=list)
+    nested: list[str] = Field(default_factory=list, description="lists and groups of fields")
+    lines: RecordSpec | None = Field(default=None, description="one entry of line_items")
+    search_by: list[str] = Field(default_factory=list, description="fields its search takes")
+    search_by_id: list[str] = Field(
+        default_factory=list, description="ids its search takes but does not repeat in the answer")  # fmt: skip
+    scope: str = Field(default="", description="permission without its last part, e.g. ZohoBooks.invoices")  # fmt: skip
+
+    def names(self) -> list[str]:
+        return [*self.text, *self.number, *self.boolean, *self.date, *self.nested]
 
 
 class BuildSpec(_Spec):
@@ -117,6 +144,7 @@ class Profile(_Spec):
     fields: FieldSpec | None = None
     ok_code: int | None = None  # the answer's `code` when all went well, if the app sends one
     deluge: DelugeSpec | None = None
+    records: dict[str, RecordSpec] = Field(default_factory=dict)
     build: BuildSpec
     docs: str = ""
     unverified: list[str] = Field(default_factory=list)

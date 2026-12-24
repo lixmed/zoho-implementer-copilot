@@ -2,9 +2,7 @@
   "app": "inventory",
   "title": "Zoho Inventory",
   "host": "api",
-  "scopes": [
-    "ZohoInventory.settings.READ"
-  ],
+  "scopes": ["ZohoInventory.settings.READ"],
   "ok_code": 0,
   "account": {
     "path": "/inventory/v1/organizations",
@@ -15,14 +13,7 @@
     "send_name": "organization_id"
   },
   "containers": {
-    "names": [
-      "invoice",
-      "contact",
-      "item",
-      "salesorder",
-      "purchaseorder",
-      "bill"
-    ]
+    "names": ["invoice", "contact", "item", "salesorder", "purchaseorder", "bill"]
   },
   "fields": {
     "path": "/inventory/v1/settings/fields",
@@ -46,18 +37,91 @@
     "update": {
       "updateRecord": 3
     },
-    "create_call": "zoho.inventory.createRecord(\"{where}s\", \"{org}\", {values}, \"{connection}\")",
-    "new_id": "response.get(\"{singular}\").get(\"{singular}_id\")",
-    "update_call": "zoho.inventory.updateRecord(\"{where}s\", \"{org}\", {record}, {values}, \"{connection}\")",
+    "create_call": "zoho.inventory.createRecord(\"{where}\", \"{org}\", {values}, \"{connection}\")",
+    "new_id": "ifnull(response.get(\"{singular}\"), Map()).get(\"{singular}_id\")",
+    "update_call": "zoho.inventory.updateRecord(\"{where}\", \"{org}\", {record}, {values}, \"{connection}\")",
     "updated": "response.get(\"code\") == 0",
-    "no_update": [
-      "invoice",
-      "salesorder",
-      "purchaseorder",
-      "bill",
-      "package",
-      "compositeitem"
-    ]
+    "no_update": ["invoice", "salesorder", "purchaseorder", "bill", "package", "compositeitem"],
+    "search_refuses": "",
+    "date_format": "yyyy-MM-dd",
+    "modules": {
+      "contact": "Contacts",
+      "item": "Items",
+      "invoice": "Invoices",
+      "salesorder": "SalesOrders",
+      "purchaseorder": "PurchaseOrders",
+      "bill": "Bills",
+      "compositeitem": "CompositeItems",
+      "package": "Packages"
+    },
+    "search_call": "zoho.inventory.getRecords(\"{where}\", \"{org}\", {\"{key}\": {match}}, \"{connection}\")",
+    "search_rows": "response.get(\"{singular}s\")",
+    "search_id": "{singular}_id"
+  },
+  "records": {
+    "invoice": {
+      "required": ["customer_id", "line_items"],
+      "text": ["customer_id", "invoice_number", "reference_number", "template_id", "payment_terms_label", "discount_type", "recurring_invoice_id", "invoiced_estimate_id", "salesperson_name", "project_id", "location_id", "custom_body", "custom_subject", "notes", "terms", "shipping_charge", "adjustment_description", "reason", "tax_authority_id", "tax_exemption_id", "avatax_use_code", "avatax_exempt_no", "vat_treatment", "tax_treatment", "billing_address_id", "shipping_address_id", "gst_no", "shipping_gst_no", "shipping_trader_name", "shipping_legal_name", "gst_treatment", "place_of_supply", "cfdi_usage", "discount"],
+      "number": ["payment_terms", "exchange_rate", "adjustment"],
+      "boolean": ["is_discount_before_tax", "is_inclusive_tax", "allow_partial_payments"],
+      "date": ["date", "due_date"],
+      "nested": ["contact_persons_associated", "custom_fields", "line_items", "payment_options", "shipping_address"],
+      "lines": {
+        "text": ["line_item_id", "item_id", "project_id", "time_entry_ids", "expense_id", "expense_receipt_name", "name", "description", "unit", "tax_id", "tds_tax_id", "tax_name", "tax_type", "salesorder_item_id", "location_id", "hsn_or_sac", "sat_item_key_code", "unitkey_code", "discount"],
+        "number": ["item_order", "bcy_rate", "rate", "quantity", "discount_amount", "tax_percentage", "item_total"],
+        "nested": ["mapped_items", "serial_numbers", "batches", "storages", "item_custom_fields"]
+      },
+      "scope": "ZohoInventory.invoices"
+    },
+    "salesorder": {
+      "required": ["customer_id", "line_items"],
+      "text": ["customer_id", "salesorder_number", "reference_number", "location_id", "notes", "terms", "discount_type", "delivery_method", "pricebook_id", "salesperson_id", "adjustment_description", "template_id", "billing_address_id", "shipping_address_id", "place_of_supply", "gst_treatment", "gst_no", "shipping_gst_no", "shipping_trader_name", "shipping_legal_name", "discount"],
+      "number": ["shipping_charge", "adjustment", "exchange_rate"],
+      "boolean": ["is_discount_before_tax", "is_inclusive_tax"],
+      "date": ["date", "shipment_date"],
+      "nested": ["custom_fields", "line_items", "contact_persons_associated", "documents"],
+      "asks_for": ["salesorder_number"],
+      "lines": {
+        "text": ["item_id", "name", "description", "unit", "tax_id", "tds_tax_id", "tax_name", "tax_type", "location_id", "hsn_or_sac", "sat_item_key_code", "unitkey_code"],
+        "number": ["rate", "quantity", "tax_percentage", "item_total"],
+        "nested": ["mapped_items", "item_custom_fields"]
+      },
+      "scope": "ZohoInventory.salesorders"
+    },
+    "purchaseorder": {
+      "required": ["vendor_id", "line_items"],
+      "text": ["purchaseorder_number", "reference_number", "ship_via", "vendor_id", "salesorder_id", "template_id", "attention", "delivery_org_address_id", "delivery_customer_id", "notes", "terms", "location_id", "gst_treatment", "tax_treatment", "gst_no", "shipping_gst_no", "shipping_trader_name", "shipping_legal_name", "source_of_supply", "destination_of_supply"],
+      "number": ["exchange_rate"],
+      "boolean": ["is_drop_shipment", "is_inclusive_tax", "is_backorder"],
+      "date": ["date", "delivery_date"],
+      "nested": ["contact_persons_associated", "custom_fields", "line_items", "documents"],
+      "asks_for": ["purchaseorder_number"],
+      "lines": {
+        "text": ["item_id", "account_id", "name", "description", "unit", "tax_id", "tds_tax_id", "tax_name", "tax_type", "image_name", "image_type", "reverse_charge_tax_id", "hsn_or_sac", "tax_exemption_code", "location_id", "tax_exemption_id", "salesorder_item_id"],
+        "number": ["item_order", "bcy_rate", "rate", "quantity", "quantity_received", "item_total", "tax_percentage", "image_id"],
+        "nested": ["item_custom_fields"]
+      },
+      "scope": "ZohoInventory.purchaseorders"
+    },
+    "contact": {
+      "required": ["contact_name"],
+      "text": ["contact_name", "company_name", "currency_id", "website", "contact_type", "language_code", "notes", "vat_reg_no", "tax_reg_no", "country_code", "vat_treatment", "tax_treatment", "tax_regime", "legal_name", "trader_name", "avatax_exempt_no", "avatax_use_code", "tax_exemption_id", "tax_authority_id", "facebook", "twitter", "place_of_contact", "gst_no", "gst_treatment", "tax_authority_name", "tax_exemption_code"],
+      "number": ["payment_terms"],
+      "boolean": ["is_tds_registered", "tax_id", "is_taxable"],
+      "nested": ["custom_fields", "opening_balances", "billing_address", "shipping_address", "contact_persons", "default_templates"],
+      "search_by": ["contact_name", "company_name", "first_name", "last_name", "email", "phone"],
+      "scope": "ZohoInventory.contacts"
+    },
+    "item": {
+      "required": ["name"],
+      "text": ["group_id", "group_name", "unit", "unit_id", "unit_group_id", "default_sales_unit_conversion_id", "default_purchase_unit_conversion_id", "item_type", "product_type", "tax_id", "description", "purchase_account_id", "inventory_account_id", "attribute_name1", "name", "vendor_id", "vendor_name", "sku", "isbn", "part_number", "attribute_option_name1", "purchase_description", "hsn_or_sac", "sat_item_key_code", "unitkey_code", "brand", "manufacturer"],
+      "number": ["rate", "purchase_rate", "reorder_level", "upc", "ean"],
+      "boolean": ["can_be_sold", "can_be_purchased", "track_inventory", "is_taxable"],
+      "nested": ["documents", "locations", "item_tax_preferences", "custom_fields"],
+      "search_by": ["name", "sku"],
+      "search_by_id": ["zcrm_product_id"],
+      "scope": "ZohoInventory.items"
+    }
   },
   "build": {
     "editor_url": "https://inventory.zoho.{tld}/app/{account}",

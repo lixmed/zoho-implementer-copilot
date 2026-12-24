@@ -45,6 +45,10 @@ class OrgMetadata:
     edition: str | None = None
     available: bool = True
     apps: list | None = None  # copilot.apps.setup.AppSetup of the project's apps; None = not read
+    # module -> field -> its type, whether Zoho requires it, and what it points to
+    details: dict[str, dict[str, dict]] = field(default_factory=dict)
+    # module -> fields every layout of it requires. Only for modules an integration creates records in
+    required: dict[str, set[str]] = field(default_factory=dict)
 
     def has_module(self, module: str) -> bool:
         return module in self.fields_by_module

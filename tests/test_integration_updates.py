@@ -87,7 +87,15 @@ def test_a_failed_search_is_not_taken_for_no_match():
     assert status == "search failed" and not z.did("create")
 
 
-@pytest.mark.parametrize("value", ["a)or(id:equals:5", 'x" || ID != 0', "a,b", "a|b", "a\\b"])
+@pytest.mark.parametrize("value", ["a)or(id:equals:5", "a,b", "a|b", "Acme (Cairo), Inc."])
+def test_brackets_and_commas_in_a_name_are_escaped(value):
+    """They mean something in a CRM search. Its docs say how to write them."""
+    z = FakeModules(Deals=[deal(Mail=value)], Projects=[{"id": "5", "Email": "x"}, {"id": "6", "Email": value}])  # fmt: skip
+    assert sync(link(match_by="Email"), z)[0] == "updated"
+    assert [c[2] for c in z.did("update", TO)] == ["6"]
+
+
+@pytest.mark.parametrize("value", ['x" || ID != 0', "a\\b"])
 def test_a_value_that_could_change_the_search_is_not_searched(value):
     z = FakeModules(Deals=[deal(Mail=value)], Projects=[])
     status, _ = sync(link(match_by="Email"), z)
@@ -178,7 +186,7 @@ def test_the_runner_notices_a_real_loop():
         ("creator", "viewings/Viewing", {"target_report": "All_Viewings"},
          ['zoho.creator.updateRecord("ORGANIZATION_ID", "viewings", "All_Viewings", target_id.toLong(), values, Map(), "c")']),
         ("books", "contact", {}, ['zoho.books.updateRecord("contacts", "ORGANIZATION_ID", target_id, values, "c")']),
-        ("inventory", "item", {}, ['zoho.inventory.updateRecord("items", "ORGANIZATION_ID", target_id, values, "c")']),
+        ("inventory", "item", {}, ['zoho.inventory.updateRecord("Items", "ORGANIZATION_ID", target_id, values, "c")']),
         ("people", "Onboarding", {}, ['values.put("recordid", target_id);', 'zoho.people.update("Onboarding", values, "c")']),
         ("recruit", "Candidates", {}, ['zoho.recruit.updateRecord("Candidates", target_id.toLong(), values, false, "c")']),
         ("desk", "tickets", {}, ['zoho.desk.update("ORGANIZATION_ID", "tickets", target_id.toLong(), values, "c")']),
@@ -238,7 +246,7 @@ def save_plan(p, **change):
         ({"target_app": "creator", "target_where": "viewings/Viewing"}, "needs target_report"),
         ({"target_app": "creator", "target_where": "viewings/Viewing", "target_report": "Nope"}, "has no report 'Nope'"),
         ({"target_app": "books", "target_where": "invoice"}, "line_items"),
-        ({"target_app": "people", "target_where": "Onboarding", "match_by": "subject"}, "can't be searched"),
+        ({"match_by": "cf_deal_id"}, "can't be searched by 'cf_deal_id'"),
         ({"target_app": "crm", "target_where": "Deals"}, "would start itself"),
     ],
 )  # fmt: skip

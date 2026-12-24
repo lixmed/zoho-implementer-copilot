@@ -230,20 +230,61 @@ class AppFunctionItem(_Item):
     connections: list[str] = Field(default_factory=list, description="connection link names")
 
 
-class FieldMap(BaseModel):
+class ValueMap(BaseModel):
     """One target field, filled from a source field or with a fixed text."""
 
     model_config = ConfigDict(extra="forbid")
     target: str = Field(pattern=r"^\w+$", description="api or link name in the target app")
     source: str | None = Field(
-        default=None, pattern=r"^\w+$", description="field in the source app"
-    )
+        default=None, pattern=r"^\w+(\.\w+)?$",
+        description="field in the source app. A lookup holds an id and a name: Account_Name.name, Account_Name.id",
+    )  # fmt: skip
     constant: str | None = None
 
     @model_validator(mode="after")
-    def _one(self) -> FieldMap:
+    def _one(self) -> ValueMap:
         if (self.source is None) == (self.constant is None):
             raise ValueError("give either `source` or `constant`")
+        return self
+
+
+class Find(BaseModel):
+    """For a target field that needs the id of another record there, such as the customer of an
+    invoice. The mapped value is searched, and exactly one record must have it."""
+
+    model_config = ConfigDict(extra="forbid")
+    where: str = Field(
+        pattern=r"^[\w/-]+$",
+        description="module, form or entity of the target app: contact, item, Accounts; creator: '<app>/<form>'",
+    )  # fmt: skip
+    by: str = Field(pattern=r"^\w+$", description="field there: contact_name, email, sku")
+    report: str | None = Field(default=None, pattern=r"^\w+$", description="creator only: the report to search")  # fmt: skip
+    if_missing: Literal["stop", "create"] = Field(
+        default="stop", description="stop: nothing is sent, and the outcome says what was missing")  # fmt: skip
+    new_fields: list[ValueMap] = Field(
+        default_factory=list, description="with create: more fields of the new record. `by` is filled already")  # fmt: skip
+
+
+class FieldMap(ValueMap):
+    find: Find | None = None
+
+
+class LineMap(BaseModel):
+    """The lines of an order, invoice or form: one line in the target for each line of the source."""
+
+    model_config = ConfigDict(extra="forbid")
+    source: str | None = Field(
+        default=None, pattern=r"^\w+$",
+        description="subform or line items of the source record. Leave it out for one line that is filled from the record itself",
+    )  # fmt: skip
+    related_list: bool = Field(default=False, description="crm: `source` is a related list, such as the Products of a deal")  # fmt: skip
+    target: str = Field(default="line_items", pattern=r"^\w+$", description="line_items in Books and Inventory, or a subform")  # fmt: skip
+    mapping: list[FieldMap] = Field(min_length=1, description="`source` names a field of the line")
+
+    @model_validator(mode="after")
+    def _named(self) -> LineMap:
+        if self.related_list and not self.source:
+            raise ValueError("related_list needs `source`, the name of the related list")
         return self
 
 
@@ -270,6 +311,7 @@ class IntegrationItem(_Item):
     )
     connection: str = Field(pattern=r"^[a-z][a-z0-9_]{0,49}$", description="connection link name")
     mapping: list[FieldMap] = Field(min_length=1)
+    lines: LineMap | None = Field(default=None, description="for records with lines: invoices, orders, subforms")  # fmt: skip
     store_id_in: str | None = Field(
         default=None, pattern=r"^\w+$",
         description="field of the source record that keeps the new record's id, so running twice is harmless",
