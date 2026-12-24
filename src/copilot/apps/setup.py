@@ -18,7 +18,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from copilot.apps.connection import AppClient, AppConnection
+from copilot.apps import profiles
+from copilot.apps.connection import AppClient, AppConnection, rows_at
 from copilot.impact.code_refs import Code
 from copilot.impact.collect import ERRORS, _status, reason
 from copilot.impact.schema import FunctionSource, SourceStatus
@@ -54,7 +55,7 @@ class AppSetup:
     connection: AppConnection
     # Creator: app link name -> {"name", "forms": {link name: {"name", "fields"}}, "reports": [..]}
     apps: dict[str, dict] = field(default_factory=dict)
-    # People: form link name -> {"name", "custom", "fields": [..] or None}
+    # People and every app with a profile: form or module name -> {"name", "custom", "fields": [..] or None}
     forms: dict[str, dict] = field(default_factory=dict)
     # Books
     fields: dict[str, list[dict]] = field(default_factory=dict)  # entity -> custom fields
@@ -72,8 +73,42 @@ class AppSetup:
 
 def load(connection: AppConnection, client: AppClient) -> AppSetup:
     out = AppSetup(connection)
-    {"creator": _creator, "books": _books, "people": _people}[connection.app](out, client)
+    own = {"creator": _creator, "books": _books, "people": _people}
+    own.get(connection.app, _by_profile)(out, client)
     return out
+
+
+# ---------------------------------------------------------------- any app with a profile
+
+
+def _by_profile(out: AppSetup, client: AppClient) -> None:
+    """Modules and their fields. Only names, types and flags are kept: never options or lookups,
+    because what they hold differs per app and can be data about people."""
+    p, problems = profiles.get(out.connection.app), []
+    area, c, f = f"{p.title} fields", p.containers, p.fields
+    try:
+        found = {n: n for n in c.names} or {
+            str(r[c.id]): str(r.get(c.name) or r[c.id]) for r in rows_at(client.get(c.path), c.rows)
+        }
+    except ERRORS as exc:
+        out.sources.append(_status(area, 0, [reason(exc)], failed=True))
+        return
+    for link, name in found.items():
+        entry = {"name": name, "custom": False, "fields": None}
+        out.forms[link] = entry
+        try:
+            params = {k: v.replace("{container}", link) for k, v in f.params.items()}
+            rows = rows_at(client.get(f.path.replace("{container}", link), params), f.rows)
+            entry["fields"] = [
+                {"link_name": str(r[f.id]), "display_name": str(r.get(f.name) or r[f.id]),
+                 "type": str(r.get(f.type)), "mandatory": bool(f.required and r.get(f.required))}
+                for r in rows
+            ]  # fmt: skip
+        except ERRORS as exc:
+            problems.append(f"'{link}': {reason(exc)}")
+    out.sources.append(
+        _status(area, len(found), problems, failed=bool(found) and len(problems) == len(found))
+    )
 
 
 # ---------------------------------------------------------------- People

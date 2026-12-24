@@ -327,7 +327,7 @@ def test_handoff_pack_for_creator_and_people(project, capsys):
     assert (
         "## Zoho Creator" in md
         and "## Zoho People" in md
-        and "Use exactly this label: **Start Date**" in md
+        and "Give it exactly this label: **Start Date**" in md
     )
     assert "Mandatory: yes" in md and "remind_agent" in md and "not saved yet" in md
     assert cli.main(["plan", "export", project.slug, "apps"]) == 0

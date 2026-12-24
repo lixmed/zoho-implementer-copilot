@@ -108,6 +108,15 @@ python -m uv run copilot rollback test/real
 python -m uv run copilot drift test/real
 ```
 
+Browser build, in a Creator app with a Development environment. Plan one field, then:
+```powershell
+python -m uv run copilot connect-app creator --name "Creator Dev" --slug creator-dev --stage development
+```
+```powershell
+python -m uv run copilot build start test/real --app creator
+```
+Then use the `build_in_browser` prompt in Claude, and check with `verify`. Don't publish the test.
+
 ## D. Clean up
 ```powershell
 python -m uv run copilot orgs remove paid --revoke

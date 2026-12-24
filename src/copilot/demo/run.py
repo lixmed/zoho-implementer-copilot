@@ -436,3 +436,26 @@ def _apps_step(p, units) -> None:
     for f in new:
         print(f"     [{f.severity}] {f.where}: {f.evidence[0]}")
     print(f"     writes to Books or Creator: {sum(q.method != 'GET' for q in suite.seen)}")
+
+    from copilot.apps import integrate, profiles
+    from copilot.planner.schema import IntegrationItem
+
+    print(
+        f"[ok] apps it can read: CRM, {', '.join(x.short for x in profiles.built_in().values())}, and any other with a profile"
+    )
+    link = IntegrationItem(
+        id="P-010", title="Viewing for a deal", rationale="r", sources=[source], estimate_minutes=30, source_app="crm",
+        source_where="Deals", event="a deal is created", target_app="creator", target_where="viewings/Viewing",
+        function="add_viewing", connection="creator_conn", store_id_in="Property",
+        mapping=[{"target": "Property_Name", "source": "Deal_Name"}],
+    )  # fmt: skip
+    org = service.org_metadata(reader)
+    org.apps = linked.load(p, http).setups
+    print("     an integration, CRM deal -> Creator viewing, checked on both sides:")
+    for level, message in integrate.check(link, [], org):
+        if "requires" in message:
+            print(f"     [{level}] {message}")
+    code = integrate.generate(link, org)["add_viewing_core"]
+    print(
+        f"     its Deluge is generated from the mapping: {len(code.splitlines())} lines, starting with {code.splitlines()[0]}"
+    )

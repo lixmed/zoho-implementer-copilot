@@ -93,11 +93,12 @@ def plan_for_functions(project: Project) -> Plan:
     return load_plan(project, approved_version(project))
 
 
-APP_PLACES = {
-    "books": "Zoho Books: Settings > Automation > Custom Functions > New Custom Function (entity: {where})",
-    "creator": "Zoho Creator: open the app '{where}' > Workflows > Functions (or the form's workflow)",
-    "people": "Zoho People: Settings > Automation > Custom Functions (form: {where})",
-}  # menu names from Zoho's help pages; they change between versions
+def app_place(app: str, where: str) -> str:
+    """Where a function is made. Menu names are from Zoho's help pages and change over time."""
+    from copilot.apps import profiles
+
+    step = profiles.get(app).build.function_steps[0]
+    return step.replace("{where}", where).replace("{app}", where.split("/")[0])
 
 
 def find_function(plan: Plan, name: str) -> FunctionItem | AppFunctionItem:
@@ -134,25 +135,31 @@ def triggers_for(plan: Plan, fn: FunctionItem) -> list[WorkflowItem]:
     ]
 
 
+def _title(app: str) -> str:
+    from copilot.apps import profiles
+
+    return profiles.title(app)
+
+
 def app_brief(plan: Plan, fn: AppFunctionItem, org: OrgMetadata) -> dict:
     connections = [
         c.model_dump(include={"service", "link_name", "scopes"})
         for c in plan.items if isinstance(c, ConnectionItem) and c.link_name in fn.connections
     ]  # fmt: skip
     setup = next((s for s in org.apps or [] if s.connection.app == fn.app), None)
-    names: object = "not read: no Zoho " + fn.app.capitalize() + " connected"
+    names: object = f"not read: no {_title(fn.app)} connected"
     if setup is not None and fn.app == "books":
         names = {"custom_fields": [f.get("api_name") for f in setup.fields.get(fn.where, [])]}
-    elif setup is not None and fn.app == "people" and fn.where in setup.forms:
+    elif setup is not None and fn.where in setup.forms:
         names = {"fields": [f["link_name"] for f in setup.forms[fn.where]["fields"] or []]}
     elif setup is not None and fn.app == "creator" and fn.where in setup.apps:
         names = {"forms": sorted(setup.apps[fn.where]["forms"] or {})}
     return {
         "plan_version": plan.version, "function": fn.model_dump(), "app": fn.app,
-        "place": APP_PLACES[fn.app].format(where=fn.where), "names_in_the_app": names,
+        "place": app_place(fn.app, fn.where), "names_in_the_app": names,
         "connections": connections,
         "conventions": (
-            f"Write the body of a Zoho {fn.app.capitalize()} function. Look up how it receives its "
+            f"Write the body of a {_title(fn.app)} function. Look up how it receives its "
             f"input in Zoho's docs first: search_deluge_docs('custom function', '{fn.app}'). Use only the "
             "names listed here, a connection for every call outside, info logs, no ids or emails."
         ),
@@ -194,9 +201,9 @@ def render_header(plan: Plan, fn: FunctionItem | AppFunctionItem) -> str:
         return "\n".join([
             HEADER_START,
             f"  Function    : {fn.name}   (plan {fn.id}, v{plan.version})",
-            f"  App         : Zoho {fn.app.capitalize()}, {fn.where}",
+            f"  App         : {_title(fn.app)}, {fn.where}",
             f"  Purpose     : {fn.purpose}",
-            f"  Where       : {APP_PLACES[fn.app].format(where=fn.where)}",
+            f"  Where       : {app_place(fn.app, fn.where)}",
             f"  Runs when   : {fn.runs_when}",
             "  Connections : " + (", ".join(fn.connections) or "none"),
             f"  Created     : {built}. NOT attached to anything automatically.",

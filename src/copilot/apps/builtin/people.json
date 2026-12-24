@@ -1,0 +1,43 @@
+{
+  "app": "people",
+  "title": "Zoho People",
+  "host": "people",
+  "built_in_reader": true,
+  "deluge": {
+    "service": "people",
+    "container_at": 0,
+    "create": {
+      "create": 1
+    },
+    "update": {
+      "update": 1
+    },
+    "ignore_keys": [
+      "recordid"
+    ],
+    "create_call": "zoho.people.create(\"{where}\", {values}, \"{connection}\")",
+    "new_id": "response.get(\"result\").get(\"pkId\")"
+  },
+  "build": {
+    "editor_url": "https://people.zoho.{tld}/",
+    "field_steps": [
+      "In Zoho People open Settings > Customization > Forms > '{where}'.",
+      "Add a field of type {type}.",
+      "Give it exactly this label: {label}. The tool finds the field by it.",
+      "Mandatory: {required}.",
+      "Options, in this order: {options}.",
+      "Save the form."
+    ],
+    "function_steps": [
+      "In Zoho People open Settings > Automation > Custom Functions, or the custom function of a workflow on '{where}'. Under Edit Params, add the arguments the code lists at its top.",
+      "Paste nothing: type the code, or copy only the part below the header.",
+      "Save, reload the page, and check that the saved code is the one from this pack.",
+      "Make it run: {runs_when}.",
+      "Connections it needs: {connections}."
+    ],
+    "hints": [
+      "People has no development environment: only a test account is allowed."
+    ]
+  },
+  "docs": "https://www.zoho.com/people/api/overview.html"
+}

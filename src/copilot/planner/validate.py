@@ -18,6 +18,7 @@ from copilot.planner.schema import (
     Delivery,
     FieldItem,
     FunctionItem,
+    IntegrationItem,
     Issue,
     LayoutItem,
     ModuleItem,
@@ -51,7 +52,7 @@ class OrgMetadata:
 
 def delivery_for(item) -> Delivery:
     """Phase 0 coverage table, encoded. See docs/zoho-api-coverage.md section 9."""
-    if isinstance(item, (ConnectionItem, UiOnlyItem)):
+    if isinstance(item, (ConnectionItem, UiOnlyItem, IntegrationItem)):
         return "handoff"
     if isinstance(item, (AppFieldItem, AppFunctionItem)):
         return "api" if item.app == "books" else "handoff"
@@ -105,11 +106,23 @@ BOOKS_TYPES = {"string", "number", "amount", "date", "dropdown", "check_box", "m
                "url", "phone", "percent", "decimal", "lookup", "autonumber", "formula", "image", "attachment"}  # fmt: skip
 
 
+def app_item_name(i) -> str:
+    return f"{i.app}:{i.where}.{i.label if isinstance(i, AppFieldItem) else i.name}"
+
+
 def check_app_item(i, apps: list | None) -> list[tuple[str, str]]:
     """Does the place exist in the connected app, and is the field new there?"""
+    from copilot.apps import profiles
     from copilot.apps.setup import BOOKS_ENTITIES
 
-    out = []
+    if i.app not in profiles.all_profiles():
+        return [
+            (
+                "error",
+                f"unknown app '{i.app}' (known: {', '.join(sorted(profiles.all_profiles()))})",
+            )
+        ]
+    name, out = profiles.short(i.app), []
     if isinstance(i, AppFieldItem) and i.app == "books" and i.data_type not in BOOKS_TYPES:
         out.append(
             (
@@ -122,7 +135,7 @@ def check_app_item(i, apps: list | None) -> list[tuple[str, str]]:
     mine = [s for s in apps or [] if s.connection.app == i.app]
     if not mine:
         return out + [
-            ("warning", f"no Zoho {i.app.capitalize()} connected, so '{i.where}' was not checked")
+            ("warning", f"no {profiles.title(i.app)} connected, so '{i.where}' was not checked")
         ]
     if i.app == "books":
         entities = set(BOOKS_ENTITIES.values()) | {
@@ -159,11 +172,11 @@ def check_app_item(i, apps: list | None) -> list[tuple[str, str]]:
         return out
     entry = next((s.forms[i.where] for s in mine if i.where in s.forms), None)
     if entry is None:
-        return out + [("error", f"People has no form '{i.where}'")]
+        return out + [("error", f"{name} has no form '{i.where}'")]
     if isinstance(i, AppFieldItem):
         names = {(f.get("display_name") or "").strip().casefold() for f in entry["fields"] or []}
         if i.label.strip().casefold() in names:
-            out.append(("error", f"the People form '{i.where}' already has a field '{i.label}'"))
+            out.append(("error", f"the {name} form '{i.where}' already has a field '{i.label}'"))
     return out
 
 
@@ -407,7 +420,16 @@ def validate(
                         "the org (cannot be checked via API)",
                     )
         elif isinstance(i, (AppFieldItem, AppFunctionItem)):
+            before = (i.id, app_item_name(i)) in planned_before
             for level, message in check_app_item(i, org.apps):
+                if level == "error" and before and " already has a " in message:
+                    warn(i.id, f"{message} (planned in an earlier version)")
+                else:
+                    (err if level == "error" else warn)(i.id, message)
+        elif isinstance(i, IntegrationItem):
+            from copilot.apps import integrate
+
+            for level, message in integrate.check(i, draft.items, org):
                 (err if level == "error" else warn)(i.id, message)
         elif isinstance(i, ConnectionItem):
             for s in i.scopes:

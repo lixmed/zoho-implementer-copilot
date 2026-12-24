@@ -1,23 +1,47 @@
-# Zoho Creator, Books and People
+# Zoho apps besides CRM
 
 **Status:** tested only against fakes built from Zoho's docs.
 
-## What can be built where
-| App | Read | Build | How |
-|---|---|---|---|
-| CRM | setup | yes | the Builder, through the API ([builder.md](builder.md)) |
-| Books | setup, functions | custom fields and custom functions | the Builder, through the API, **only in organizations you mark as test orgs**. Experimental, see below |
-| Creator | apps, forms, fields, reports; scripts from an export | no API | a handoff pack with click-by-click steps and the Deluge to paste |
-| People | forms and fields | no API found | a handoff pack, as for Creator |
+## What works for which app
+| App | Reads | Builds |
+|---|---|---|
+| CRM | setup | through the API ([builder.md](builder.md)); the rest in the browser |
+| Books | setup, functions | custom fields and functions through the API, **only in test organizations** |
+| Creator | apps, forms, fields, reports; scripts from an export | in the browser, or by hand |
+| People | forms and fields | in the browser, or by hand |
+| Desk, Recruit, Inventory, Bigin | modules and fields | in the browser, or by hand |
+| Any other Zoho app | what its profile says | in the browser, or by hand |
 
-One plan can hold work for all of them. Every item cites the client's sentence, the server checks the names against the connected apps, and you approve the whole plan once. `copilot apply` builds the CRM and Books parts. `copilot plan export <project> apps` writes the steps for Creator and People. Afterwards, `copilot verify` checks the fields in all four apps, including the ones added by hand. Functions in Creator and People have no API to read them back, so you confirm those yourself.
+One plan can hold work for all of them, and you approve it once. `copilot apply` builds the CRM and Books parts. For the others, start a [browser session](browser-build.md) or follow `copilot plan export <project> apps`. Afterwards, `copilot verify` checks the fields in every connected app.
+
+## Integrations between apps
+An `integration` item in the plan says: when this happens in one app, create a record in another, with this field mapping. Any app can be the source or the target.
+
+- **Checked on both sides:** both modules or forms exist, every mapped field exists, every required target field is filled, the function runs in the source app, and the connection is declared.
+- **The Deluge is generated** from the mapping (`draft_integration`). It handles empty values, logs its steps, and stores the new record's id in the source record, so running it twice doesn't create two records. For CRM it comes as a testable core and a thin wrapper.
+- The code then goes the normal way: checks, approval, and build in the source app.
+- **By hand:** creating the connection, and what starts the function. Try it with one test record.
+- **Not built in:** updating existing records, and syncing both ways. The agent can still write that as a normal function.
+- Generated code stores the id only when the source is CRM or Creator. For other sources it leaves a TODO. In Books and Inventory, the name of the variable that holds the record isn't in the docs I found, so check it in the editor.
+
+## Adding another Zoho app
+An app is described by a small JSON file: where it lists its modules and fields, the read-only permissions for that, how Deluge addresses it, and where people build in it.
+```powershell
+copilot app-profile list
+copilot app-profile template > myapp.json
+copilot app-profile add myapp.json
+copilot connect-app myapp --name "Client App"
+```
+Take the paths and names from the app's API docs. A profile can't widen what the tool may do: only Zoho hosts, only GET, only the paths it names, only permissions that end in `.READ`. You see all of that and type the app's name before it is added. If a path is wrong, the app shows up as not read.
+
+The profiles that come with the tool are in `src/copilot/apps/builtin`. What is unverified in them is printed by `copilot app-profile list`: for example, Inventory's path for custom fields is the one Zoho publishes for Books, and Bigin has no Deluge tasks in the docs.
 
 ## What it does
 - **Shows the setup to the AI:** Creator apps with their forms, fields and reports. Books custom fields, custom modules, workflows, buttons, schedulers, webhooks and functions.
 - **Maps the links** between CRM, Creator, Books and outside services, found in the Deluge code of all three. Each link says whether its names were checked against the connected app (`copilot links`, MCP `get_app_links`).
 - **Finds problems in the links:** a Creator form, report or app that doesn't exist, a form field that doesn't exist, a required form field the code leaves empty, and a Books custom field or module that doesn't exist.
 - **Adds them to impact reports.** A Books function or Creator script that uses the CRM field or option is a finding like any CRM function. A CRM function that also writes to Books or Creator says so.
-- **Checks new Deluge code:** `check_deluge` reports Creator and Books names that don't exist.
+- **Checks new Deluge code:** `check_deluge` reports names that don't exist in any connected app.
 
 ## Setup
 ```powershell
@@ -59,6 +83,7 @@ What reaches the AI is limited too: Books webhooks only by host (their URLs can 
 | Creator export format | The tool finds the scripts that use CRM by their braces. A form definition inside the same block can cause a false match |
 | Books writes | The request shapes are from the same unlisted spec files. The answer for a new function is described only as "object", so its id is looked for under the names Books uses in lists. If none is found, the step counts as failed |
 | People | The forms API pages ask for `ZOHOPEOPLE.form.READ`, the scopes page lists `ZOHOPEOPLE.forms.READ`. The second is requested. People has its own host per data centre (`people.zoho.com` is documented; others are assumed by pattern) |
+| Hosts outside the US | Apps with their own host (People, Desk, Recruit) follow the pattern `desk.zoho.eu`. Mostly only the US host is documented |
 | Menu paths in the handoff pack | Taken from Zoho's help pages, which change between versions |
 | Built-in syncs | The CRM integration in Books, Zoho Flow and similar are settings without a public API, so they aren't seen. Every report says so |
 

@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field
 
+from copilot.apps import profiles
 from copilot.apps.setup import BOOKS_ENTITIES, AppSetup
 from copilot.deluge.checks import _line_of
 from copilot.impact.code_refs import Code
@@ -22,7 +23,6 @@ from copilot.impact.schema import FunctionSource
 _TASK = re.compile(r"\bzoho\.(\w+)\.(\w+)\s*\(")
 _URL = re.compile(r"https?://[^\s\"'<>]+")
 _READS = ("get", "fetch", "search", "list")
-APP_NAMES = {"crm": "CRM", "creator": "Creator", "books": "Books", "people": "People"}
 NOT_SERVICES = {"currentdate", "currenttime", "loginuser", "adminuserid", "encryption", "map", "string"}  # fmt: skip
 
 
@@ -121,7 +121,7 @@ def _keys(code: Code, arg: tuple[str, str]) -> set[str] | None:
 
 def find(sources: Iterable[FunctionSource], setups: list[AppSetup], own: str) -> list[Link]:
     """Links that leave the app `own` ("CRM", "Books" or "Creator")."""
-    out = []
+    out, services = [], profiles.by_service()
     for f in sources:
         if f.code is None:
             continue
@@ -130,7 +130,8 @@ def find(sources: Iterable[FunctionSource], setups: list[AppSetup], own: str) ->
             f"{own} function '{f.api_name}'" if own != "Creator" else f"Creator app '{f.api_name}'"
         )
         for call in _calls(code):
-            app = APP_NAMES.get(call.service, call.service.capitalize())
+            profile = services.get(call.service)
+            app = profile.short if profile else profiles.short(call.service)
             if app == own:
                 continue
             action = "reads from" if call.task.lower().startswith(_READS) else "writes to"
@@ -139,8 +140,8 @@ def find(sources: Iterable[FunctionSource], setups: list[AppSetup], own: str) ->
                 _creator(link, call, code, setups)
             elif app == "Books":
                 _books(link, call, code, setups)
-            elif app == "People":
-                _people(link, call, code, setups)
+            elif profile is not None:
+                _by_profile(link, call, code, setups, profile)
             elif app == "CRM" and call.args and call.args[0][0] == "text":
                 link.target = call.args[0][1]
             out.append(link)
@@ -166,7 +167,10 @@ def _urls(code: Code, label: str, source_id: str, own: str) -> list[Link]:
                 ):
                     target = f"{m.group(1)}/{m.group(2)}"
             elif m := re.search(r"/(books|crm)/v\d(?:\.\d)?/?(\w+)?", path):
-                app, target = APP_NAMES[m.group(1)], m.group(2)
+                app, target = profiles.short(m.group(1)), m.group(2)
+            elif own_host := next((p for p in profiles.all_profiles().values() if p.host != "api"
+                                   and host.startswith(f"{p.host}.zoho.")), None):  # fmt: skip
+                app = own_host.short
             if app != own:
                 line = _line_of(code.source, pos)
                 out.append(Link(source=label, source_id=source_id, app=app, target=target, action="calls", line=line))  # fmt: skip
@@ -210,32 +214,41 @@ def _creator(link: Link, call: _Call, code: Code, setups: list[AppSetup]) -> Non
                       for k in sorted(needed - keys)]  # fmt: skip
 
 
-def _people(link: Link, call: _Call, code: Code, setups: list[AppSetup]) -> None:
-    """zoho.people.create(form, values, ..), update(form, values, ..), getRecords(form, ..)"""
-    if not call.args or call.args[0][0] != "text":
+def _by_profile(link: Link, call: _Call, code: Code, setups: list[AppSetup], p: profiles.Profile) -> None:  # fmt: skip
+    """Any app whose profile says where the module or form and the values are in its tasks."""
+    d, name = p.deluge, p.short
+    if len(call.args) <= d.container_at or call.args[d.container_at][0] != "text":
         return
-    form = link.target = call.args[0][1]
-    mine = [s for s in setups if s.connection.app == "people" and s.forms]
+    form = link.target = call.args[d.container_at][1]
+    mine = [s for s in setups if s.connection.app == p.app and s.forms]
     if not mine:
         return
+    known = {k.casefold(): v for s in mine for k, v in s.forms.items()}
+    entry = known.get(form.casefold()) or known.get(form.casefold().removesuffix("s"))
+    if entry is None and p.fields and p.fields.custom_only:
+        return  # the profile lists only some of the app's modules
     link.checked = True
-    entry = next((s.forms[form] for s in mine if form in s.forms), None)
     if entry is None:
-        link.problems.append(f"People has no form '{form}'")
+        link.problems.append(f"{name} has no form '{form}'")
         return
-    writes = call.task.lower() in ("create", "update")
-    keys = _keys(code, call.args[1]) if writes and len(call.args) > 1 else None
-    if entry["fields"] is None or keys is None:
+    tasks = {k.lower(): v for k, v in (d.create | d.update).items()}
+    at = tasks.get(call.task.lower())
+    keys = _keys(code, call.args[at]) if at is not None and len(call.args) > at else None
+    if entry["fields"] is None:
+        link.checked = False
+        return
+    if keys is None:
         return
     names = {f["link_name"] for f in entry["fields"]}
-    link.problems += [
-        f"the People form '{form}' has no field '{k}'" for k in sorted(keys - names - {"recordid"})
-    ]
-    if call.task.lower() == "create":
+    unknown = keys - names - set(d.ignore_keys)
+    if p.fields and p.fields.custom_only:
+        unknown = {k for k in unknown if k.startswith("cf_")}
+    link.problems += [f"the {name} form '{form}' has no field '{k}'" for k in sorted(unknown)]
+    if call.task.lower() in {k.lower() for k in d.create}:
         needed = {
             f["link_name"] for f in entry["fields"] if f.get("mandatory") and not f.get("section")
         }
-        link.problems += [f"the People form '{form}' requires '{k}', which the code does not fill"
+        link.problems += [f"the {name} form '{form}' requires '{k}', which the code does not fill"
                           for k in sorted(needed - keys)]  # fmt: skip
 
 

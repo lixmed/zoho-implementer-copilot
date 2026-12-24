@@ -41,6 +41,12 @@ def _hours(minutes: int) -> str:
     return f"{minutes / 60:.1f} h"
 
 
+def _app(app: str) -> str:
+    from copilot.apps import profiles
+
+    return profiles.title(app)
+
+
 def _item_detail(item) -> str:
     if isinstance(item, FieldItem):
         extra = f", values: {', '.join(item.picklist_values)}" if item.picklist_values else ""
@@ -53,13 +59,14 @@ def _item_detail(item) -> str:
         return f"`{item.name}` ({item.category}): {item.purpose}"
     if isinstance(item, ConnectionItem):
         return f"{item.service}, link name `{item.link_name}`"
+    if item.kind == "integration":
+        return (f"{_app(item.source_app)} `{item.source_where}` → {_app(item.target_app)} `{item.target_where}` "
+                f"when {item.event}: {len(item.mapping)} field(s), code in `{item.function}`")  # fmt: skip
     if item.kind == "app_field":
         extra = f", options: {', '.join(item.options)}" if item.options else ""
-        return (
-            f"Zoho {item.app.capitalize()} `{item.where}`: {item.label} ({item.data_type}{extra})"
-        )
+        return f"{_app(item.app)} `{item.where}`: {item.label} ({item.data_type}{extra})"
     if item.kind == "app_function":
-        return f"Zoho {item.app.capitalize()} `{item.name}` on {item.where}: {item.purpose}. Runs: {item.runs_when}"
+        return f"{_app(item.app)} `{item.name}` on {item.where}: {item.purpose}. Runs: {item.runs_when}"
     return item.kind
 
 

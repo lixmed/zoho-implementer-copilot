@@ -22,7 +22,13 @@ from copilot.auth.keys import UnlockedKey
 from copilot.impact.render import describe
 from copilot.impact.service import latest_reports
 from copilot.planner.schema import ImpactRef, Plan, PlanDraft
-from copilot.planner.validate import OrgMetadata, impact_issues, reports_in_scope, validate
+from copilot.planner.validate import (
+    OrgMetadata,
+    app_item_name,
+    impact_issues,
+    reports_in_scope,
+    validate,
+)
 from copilot.projects.requirements import Unit, load_units, requirements_hash
 from copilot.projects.workspace import Project
 
@@ -71,6 +77,8 @@ def _planned_before(project: Project) -> frozenset[tuple[str, str]]:
                 found.add((i.id, f"{i.module}.{i.api_name}"))
             elif i.kind == "module":
                 found.add((i.id, i.api_name))
+            elif i.kind in ("app_field", "app_function"):
+                found.add((i.id, app_item_name(i)))
     return frozenset(found)
 
 

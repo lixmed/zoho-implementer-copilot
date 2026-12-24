@@ -1,0 +1,74 @@
+{
+  "app": "inventory",
+  "title": "Zoho Inventory",
+  "host": "api",
+  "scopes": [
+    "ZohoInventory.settings.READ"
+  ],
+  "ok_code": 0,
+  "account": {
+    "path": "/inventory/v1/organizations",
+    "rows": "organizations",
+    "id": "organization_id",
+    "name": "name",
+    "send_as": "param",
+    "send_name": "organization_id"
+  },
+  "containers": {
+    "names": [
+      "invoice",
+      "contact",
+      "item",
+      "salesorder",
+      "purchaseorder",
+      "bill"
+    ]
+  },
+  "fields": {
+    "path": "/inventory/v1/settings/fields",
+    "params": {
+      "entity": "{container}",
+      "filter_custom_fields": "true"
+    },
+    "rows": "fields",
+    "id": "api_name",
+    "name": "label",
+    "type": "data_type",
+    "required": "is_mandatory",
+    "custom_only": true
+  },
+  "deluge": {
+    "service": "inventory",
+    "container_at": 0,
+    "create": {
+      "createRecord": 2
+    },
+    "update": {
+      "updateRecord": 3
+    },
+    "create_call": "zoho.inventory.createRecord(\"{where}s\", \"{org}\", {values}, \"{connection}\")",
+    "new_id": "response.get(\"{singular}\").get(\"{singular}_id\")"
+  },
+  "build": {
+    "editor_url": "https://inventory.zoho.{tld}/app/{account}",
+    "field_steps": [
+      "In Zoho Inventory open Settings > Preferences > '{where}' > Field Customization.",
+      "Add a field of type {type}.",
+      "Give it exactly this label: {label}. The tool finds the field by it.",
+      "Mandatory: {required}.",
+      "Options, in this order: {options}.",
+      "Save."
+    ],
+    "function_steps": [
+      "In Zoho Inventory open Settings > Automation > Custom Functions > New (entity: {where}).",
+      "Paste nothing: type the code, or copy only the part below the header.",
+      "Save, reload the page, and check that the saved code is the one from this pack.",
+      "Make it run: {runs_when}.",
+      "Connections it needs: {connections}."
+    ]
+  },
+  "docs": "https://www.zoho.com/inventory/api/v1/",
+  "unverified": [
+    "The path of the custom fields is the one Zoho publishes for Books. Inventory's own docs don't mention it. If it is wrong, the fields count as not read."
+  ]
+}

@@ -6,6 +6,7 @@ that could not be read, needs a person: it is never marked as done here.
 
 from __future__ import annotations
 
+import re
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -64,11 +65,12 @@ def check_items(
     saved: dict[str, str],
     tests: dict[str, dict],
     apps: list | None = None,
+    exports: list[tuple[str, str, str]] | None = None,
 ) -> list[ItemCheck]:
     """`saved`: function name -> the code that was pushed. `tests`: name -> last test run.
     `apps`: the setup of the project's Creator, Books and People."""
     c = _Checker(plan, live, codes, saved, tests)
-    c.apps = apps
+    c.apps, c.exports = apps, exports
     return [c.item(i) for i in plan.items]
 
 
@@ -91,6 +93,12 @@ class _Checker:
         if delivery == "decision":
             out.status, out.evidence = "needs_manual_confirmation", ["waiting on a client decision"]
             return out
+        if it.kind == "integration":
+            fn = next((i for i in self.plan.items if getattr(i, "name", None) == it.function), None)
+            out.status = "needs_manual_confirmation"
+            out.evidence = [f"its code is in {fn.id} ({it.function}): see that item" if fn else "its function is not in the plan",
+                            "what starts it, and the connection, can't be read: try it with one test record"]  # fmt: skip
+            return out
         if delivery != "api":
             out.status = "needs_manual_confirmation"
             out.evidence = ["done by hand: Zoho has no API to check this, or it was not planned in a checkable form"]  # fmt: skip
@@ -112,18 +120,27 @@ class _Checker:
     # ---- other apps
 
     def app_item(self, it, out: ItemCheck) -> None:
+        from copilot.apps import profiles
         from copilot.deluge.orgcode import normalized
+
+        title = profiles.title(it.app)
 
         setup = next((s for s in self.apps or [] if s.connection.app == it.app), None)
         if setup is None:
-            raise _Unread(f"no Zoho {it.app.capitalize()} connected to the project")
+            raise _Unread(f"no {title} connected to the project")
         if any(s.status == "failed" for s in setup.sources):
-            raise _Unread(f"Zoho {it.app.capitalize()} could not be read completely")
+            raise _Unread(f"{title} could not be read completely")
         if isinstance(it, AppFunctionItem):
+            if it.app == "creator" and it.name in self.saved:
+                wanted = re.sub(r"\s+", "", self.saved[it.name])
+                for name, date, text in self.exports or []:
+                    if wanted and wanted in text:
+                        out.evidence.append(
+                            f"the export {name} from {date} contains exactly the saved code"
+                        )
+                        return
             if it.app != "books":
-                raise _Unread(
-                    f"Zoho {it.app.capitalize()} has no API to read functions. Confirm it by hand"
-                )
+                raise _Unread(f"{title} has no API to read functions. Confirm it by hand")
             f = next((x for x in setup.functions if x.api_name == it.name), None)
             if f is None:
                 out.status = "missing"
@@ -160,13 +177,9 @@ class _Checker:
             kind = f and f.get("type")
         if f is None:
             out.status = "missing"
-            out.differences.append(
-                f"Zoho {it.app.capitalize()} has no field '{it.label}' on {it.where}"
-            )
+            out.differences.append(f"{title} has no field '{it.label}' on {it.where}")
             return
-        out.evidence.append(
-            f"Zoho {it.app.capitalize()} has the field '{it.label}' on {it.where} ({kind})"
-        )
+        out.evidence.append(f"{title} has the field '{it.label}' on {it.where} ({kind})")
         if it.app == "books" and kind != it.data_type:
             out.differences.append(f"type: planned {it.data_type!r}, in Books {kind!r}")
         mandatory = f.get("is_mandatory", f.get("mandatory"))

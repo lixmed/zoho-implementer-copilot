@@ -12,7 +12,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 ItemId = Annotated[str, Field(pattern=r"^P-\d{3,}$", description="e.g. P-001; keep ids stable")]
 SourceIds = Annotated[
@@ -190,37 +190,90 @@ class FunctionItem(_Item):
     connections: list[str] = Field(default_factory=list, description="connection link names")
 
 
-OtherApp = Literal["books", "creator", "people"]
+OtherApp = Annotated[
+    str,
+    Field(pattern=r"^[a-z][a-z0-9_]{1,30}$", description="app of a connection from list_apps, e.g. books, "
+          "creator, people, desk, recruit, inventory, bigin"),
+]  # fmt: skip
 
 
 class AppFieldItem(_Item):
-    """A field in Zoho Books, Creator or People. Books: built through the API (experimental).
-    Creator and People: no API for it, so a click-by-click step in the handoff pack."""
+    """A field in another Zoho app. Books: built through the API (experimental). Every other app: a
+    step in the handoff pack, done by hand or by an agent in the browser."""
 
     kind: Literal["app_field"] = "app_field"
     app: OtherApp
     where: str = Field(description="books: entity such as invoice or contact; creator: "
-                       "'<app link name>/<form link name>'; people: the form's link name")  # fmt: skip
+                       "'<app link name>/<form link name>'; other apps: the form or module name from get_app_setup")  # fmt: skip
     label: str
     data_type: str = Field(description="books: string, number, amount, date, dropdown, check_box, "
-                           "multiline, email, url, phone, percent, decimal; creator/people: as in their UI")  # fmt: skip
+                           "multiline, email, url, phone, percent, decimal; other apps: as in their UI")  # fmt: skip
     options: list[str] = Field(default_factory=list)
     required: bool = False
 
 
 class AppFunctionItem(_Item):
-    """Deluge that runs in Zoho Books, Creator or People. Books: saved through the API, never
-    attached to a workflow automatically. Creator and People: placed by hand from the handoff pack."""
+    """Deluge that runs in another Zoho app. Books: saved through the API, never attached to a
+    workflow automatically. Every other app: placed from the handoff pack, by hand or by an agent
+    in the browser."""
 
     kind: Literal["app_function"] = "app_function"
     app: OtherApp
     name: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
-    where: str = Field(description="books: entity; creator: app link name; people: form link name")
+    where: str = Field(
+        description="books: entity; creator: app link name; other apps: form or module"
+    )
     purpose: str
     runs_when: str = Field(
         description="what starts it: a workflow, a button, a schedule, a form event"
     )
     connections: list[str] = Field(default_factory=list, description="connection link names")
+
+
+class FieldMap(BaseModel):
+    """One target field, filled from a source field or with a fixed text."""
+
+    model_config = ConfigDict(extra="forbid")
+    target: str = Field(pattern=r"^\w+$", description="api or link name in the target app")
+    source: str | None = Field(
+        default=None, pattern=r"^\w+$", description="field in the source app"
+    )
+    constant: str | None = None
+
+    @model_validator(mode="after")
+    def _one(self) -> FieldMap:
+        if (self.source is None) == (self.constant is None):
+            raise ValueError("give either `source` or `constant`")
+        return self
+
+
+AnyApp = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{1,30}$", description="crm, or an app from list_apps")]  # fmt: skip
+
+
+class IntegrationItem(_Item):
+    """When something happens in one Zoho app, create a record in another. The code lives in
+    `function`, a separate item of this plan that runs in the source app. draft_integration writes
+    its first version from the mapping."""
+
+    kind: Literal["integration"] = "integration"
+    source_app: AnyApp
+    source_where: str = Field(
+        pattern=r"^[\w/-]+$", description="module, form or entity; creator: '<app>/<form>'"
+    )
+    event: str = Field(description="what starts it, e.g. 'the deal is won'")
+    target_app: AnyApp
+    target_where: str = Field(
+        pattern=r"^[\w/-]+$", description="module, form or entity; creator: '<app>/<form>'"
+    )
+    function: str = Field(
+        pattern=r"^[a-z][a-z0-9_]*$", description="name of the function item with the code"
+    )
+    connection: str = Field(pattern=r"^[a-z][a-z0-9_]{0,49}$", description="connection link name")
+    mapping: list[FieldMap] = Field(min_length=1)
+    store_id_in: str | None = Field(
+        default=None, pattern=r"^\w+$",
+        description="field of the source record that keeps the new record's id, so running twice is harmless",
+    )  # fmt: skip
 
 
 class ScopeReason(BaseModel):
@@ -247,7 +300,7 @@ class UiOnlyItem(_Item):
 
 PlanItem = Annotated[
     FieldItem | PicklistChangeItem | ModuleItem | LayoutItem | WorkflowItem | FunctionItem
-    | ConnectionItem | UiOnlyItem | AppFieldItem | AppFunctionItem,
+    | ConnectionItem | UiOnlyItem | AppFieldItem | AppFunctionItem | IntegrationItem,
     Field(discriminator="kind"),
 ]  # fmt: skip
 

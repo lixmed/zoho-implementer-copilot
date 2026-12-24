@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from copilot.apps import links, setup
+from copilot.apps import links, profiles, setup
 from copilot.apps.connection import AppRegistry, open_app
 from copilot.impact import collect
 from copilot.impact.collect import OrgWide
@@ -48,10 +48,10 @@ def load(project: Project, http=None, cached: dict | None = None) -> ProjectApps
     kinds = {s.connection.app for s in out.setups}
     missing = [n for n in ("books", "people") if n not in kinds]
     if missing:
-        names = " and ".join(f"Zoho {n.capitalize()}" for n in missing)
+        names = " and ".join(profiles.title(n) for n in missing)
         out.not_checked.append(NotChecked(area=names, why=f"not connected to this project (copilot connect-app {missing[0]})"))  # fmt: skip
-    if "people" in kinds:
-        out.not_checked.append(NotChecked(area="Zoho People functions and workflows", why="no API found to read them"))  # fmt: skip
+    for kind in sorted(kinds - {"books", "creator"}):
+        out.not_checked.append(NotChecked(area=f"{profiles.title(kind)} functions and workflows", why="no API found to read them"))  # fmt: skip
     if status:
         out.not_checked.append(NotChecked(area="Changes made in Zoho Creator after the export", why="its scripts have no API, so only the exported file was read"))  # fmt: skip
     else:
@@ -169,16 +169,17 @@ def render(r: LinkReport) -> str:
 
 
 def check_code(
-    project: Project, name: str, code: str, cached: dict | None = None
+    project: Project, name: str, code: str, cached: dict | None = None, own: str = "CRM"
 ) -> list[tuple[str, str]]:
-    """("error" | "warning", message) for the Creator and Books calls in new Deluge code."""
+    """("error" | "warning", message) for calls to other Zoho apps in new Deluge code of `own`."""
     source = FunctionSource(id=name, api_name=name, code=code)
-    if not any(x.app in ("Creator", "Books") for x in links.find([source], [], "CRM")):
+    others = {p.short for p in profiles.all_profiles().values()}
+    if not any(x.app in others for x in links.find([source], [], own)):
         return []
     out = []
     apps = load(project, cached=cached)
-    for x in links.find([source], apps.setups, "CRM"):
-        if x.app not in ("Creator", "Books"):
+    for x in links.find([source], apps.setups, own):
+        if x.app not in others:
             continue
         out += [("warning" if "does not fill" in p else "error", f"line {x.line}: {p}") for p in x.problems]  # fmt: skip
         if not x.checked:

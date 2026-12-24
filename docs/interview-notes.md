@@ -40,6 +40,12 @@ On 27 small fake orgs, every reference in Zoho's metadata was found. References 
 **Q: Can it build across Zoho apps?**
 Where Zoho allows it. One plan covers CRM, Books, Creator and People, and one approval covers it all. CRM and Books are built through the API, Books only in organizations I mark as test orgs. Creator and People have no API for adding fields or functions, so the tool writes exact steps and the Deluge to paste, then checks with `verify` that the fields really exist. I'd rather say "no API, here are the steps" than fake it.
 
+**Q: How do you support a Zoho app you have never seen?**
+As data, not code. A profile says where the app lists its fields, which read-only permissions that needs, and how Deluge addresses it. The reader, the link checks, the planner and the integration generator all work from it. A profile can't widen access: only GET, only Zoho hosts, only the paths it names.
+
+**Q: How do you build where Zoho has no API?**
+An agent does it in the browser, in a development environment, after I start a signed session for the approved plan. It has to read saved code back, and the tool compares it. I'm open about the weak spot: the agent uses my login, so the rules in the browser are instructions, not enforcement. That is why publishing stays with me and `verify` reads the result from Zoho.
+
 **Q: Clients link CRM with Creator and Books. Does it understand that?**
 It reads Creator's and Books' setup, read-only, and finds the links in the Deluge code of all three apps. A CRM function writing to a Creator form gets checked against that form's real fields, including required ones. Creator has no API for its scripts, so it reads the app's exported file instead, and says how old that file is. Built-in syncs have no API at all, and every report says that it didn't see them.
 

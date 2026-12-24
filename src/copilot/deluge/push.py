@@ -16,6 +16,7 @@ from collections.abc import Callable
 
 import httpx
 
+from copilot.apps import profiles
 from copilot.audit.log import AuditLog
 from copilot.deluge import handoff, orgcode
 from copilot.deluge.checks import check_function as check_deluge
@@ -81,7 +82,7 @@ def push_function(
     fn = handoff.find_function(plan, name)
     if fn.kind == "app_function":
         raise PushRefusedError(
-            f"{name} runs in Zoho {fn.app.capitalize()}: "
+            f"{name} runs in {profiles.title(fn.app)}: "
             + (
                 "it is created by `copilot apply`"
                 if fn.app == "books"

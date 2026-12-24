@@ -1,4 +1,7 @@
-"""Connections to Zoho Creator and Zoho Books. Read-only, setup data only.
+"""Connections to other Zoho apps. Read-only, setup data only.
+
+Creator, Books and People have their own reader. Every other app is described by a profile
+(copilot.apps.profiles).
 
 Each has its own token, with only the scopes below. The client can do GET requests to a short list
 of paths and nothing else, so what the token could read beyond that stays unread.
@@ -17,12 +20,12 @@ from typing import Literal
 import httpx
 from pydantic import BaseModel, Field
 
+from copilot.apps import profiles
 from copilot.auth import secrets
 from copilot.auth.oauth import TokenManager
 from copilot.orgs.registry import home_dir
 from copilot.zoho.client import IncompleteListError, RateLimitedError, ZohoAPIError
 
-AppName = Literal["creator", "books", "people"]
 SCOPES: dict[str, tuple[str, ...]] = {
     "creator": (
         "ZohoCreator.dashboard.READ",  # the list of applications
@@ -55,13 +58,29 @@ ALLOWED_PATHS = {
     "people": re.compile(rf"/people/api/forms(/{_NAME}/components)?"),
 }
 SUCCESS = {"creator": 3000, "books": 0, "people": 0}
+
+
+def scopes_for(app: str) -> tuple[str, ...]:
+    return SCOPES[app] if app in SCOPES else tuple(profiles.get(app).scopes)
+
+
+def base_url(app: str, accounts_server: str, api_domain: str) -> str:
+    """Most apps answer on Zoho's shared API host. Others have their own per data centre, like
+    accounts.zoho.eu -> desk.zoho.eu. Zoho's docs mostly show only the US host; the others follow
+    the same pattern and are unverified."""
+    host = profiles.get(app).host
+    return (
+        api_domain if host == "api" else accounts_server.replace("://accounts.", f"://{host}.", 1)
+    )
+
+
 CREATOR_PER_MINUTE = 45  # Zoho allows 50 per minute for each endpoint
 MAX_PAGES = 200
 
 
 class AppConnection(BaseModel):
     slug: str
-    app: AppName
+    app: str
     name: str
     dc: str
     accounts_server: str
@@ -132,6 +151,8 @@ class AppClient:
         clock: Callable[[], float] = time.monotonic,
     ):
         self.app, self._base, self._tokens, self._http = app, api_domain.rstrip("/"), tokens, http
+        self.profile = None if app in ALLOWED_PATHS else profiles.get(app)
+        self._allowed = ALLOWED_PATHS[app] if self.profile is None else self.profile.allowed()
         self.organization_id, self._stage = organization_id, stage
         self._sleep, self._clock = sleep, clock
         self._recent: dict[str, deque] = defaultdict(deque)
@@ -139,7 +160,7 @@ class AppClient:
         self.calls_made = 0
 
     def get(self, path: str, params: dict | None = None) -> dict:
-        if not ALLOWED_PATHS[self.app].fullmatch(path):
+        if not self._allowed.fullmatch(path):
             raise PermissionError(f"this tool does not read {path}")
         if self._limited:
             raise self._limited
@@ -148,9 +169,14 @@ class AppClient:
         params = dict(params or {})
         if self.app == "books" and path != "/books/v3/organizations":
             params["organization_id"] = self.organization_id
+        account = self.profile.account if self.profile else None
+        if account and account.send_as == "param" and path != account.path:
+            params[account.send_name] = self.organization_id
         resp = self._send(path, params, False)
         if resp.status_code == 401:
             resp = self._send(path, params, True)
+        if self.profile and resp.status_code == 204:
+            return {}  # an empty list
         try:
             body = resp.json()
         except ValueError:
@@ -162,9 +188,13 @@ class AppClient:
             if isinstance(errors, dict):
                 body = {**inner, "message": errors.get("message"), "code": errors.get("code")}
         else:
-            code = body.get("code")
-        if resp.status_code == 200 and code == SUCCESS[self.app]:
+            code = body.get("code") if isinstance(body, dict) else None
+        expected = SUCCESS[self.app] if self.profile is None else self.profile.ok_code
+        if resp.status_code == 200 and isinstance(body, dict) and (
+            code == expected or (self.profile is not None and expected is None and body)
+        ):  # fmt: skip
             return body
+        body = body if isinstance(body, dict) else {}
         code = body.get("code", code)
         message = str(body.get("message") or body.get("description") or "")[:200]
         if resp.status_code == 429:
@@ -178,6 +208,9 @@ class AppClient:
         headers = {"Authorization": f"Zoho-oauthtoken {self._tokens.get(force_refresh=refresh)}"}
         if self._stage:
             headers["environment"] = self._stage
+        account = self.profile.account if self.profile else None
+        if account and account.send_as == "header" and path != account.path:
+            headers[account.send_name] = str(self.organization_id)
         self.calls_made += 1
         return self._http.get(f"{self._base}{path}", params=params, headers=headers)
 
@@ -206,10 +239,22 @@ class AppClient:
         raise IncompleteListError(path, f"more than {MAX_PAGES} pages")
 
 
+def rows_at(body: dict, where: str) -> list[dict]:
+    """The list at a dotted place in an answer. A missing one is an error, not an empty list."""
+    value: object = body
+    if body == {}:
+        return []
+    for part in where.split("."):
+        value = value.get(part) if isinstance(value, dict) else None
+    if not isinstance(value, list):
+        raise ValueError(f"no list at '{where}' in the answer")
+    return [r for r in value if isinstance(r, dict)]
+
+
 def people_host(accounts_server: str) -> str:
     """People has its own host per data centre, like accounts.zoho.eu -> people.zoho.eu. Zoho's docs
     show only people.zoho.com; the others follow the same pattern and are unverified."""
-    return accounts_server.replace("://accounts.", "://people.", 1)
+    return base_url("people", accounts_server, "")
 
 
 def open_app(slug: str, http: httpx.Client | None = None) -> tuple[AppConnection, AppClient]:
@@ -220,7 +265,7 @@ def open_app(slug: str, http: httpx.Client | None = None) -> tuple[AppConnection
         http=http, accounts_server=c.accounts_server, client_id=creds.client_id,
         client_secret=creds.secret_for(c.dc), refresh_token=secrets.load_app_token(slug),
     )  # fmt: skip
-    org = c.account if c.app == "books" else None  # People's host is stored as api_domain
+    org = None if c.app in ("creator", "people") else c.account
     return c, AppClient(c.app, c.api_domain, tokens, http, org, c.stage)
 
 
@@ -236,6 +281,14 @@ def accounts(client: AppClient) -> dict[str, str]:
         forms = client.get("/people/api/forms").get("result") or []
         names = [str(f.get("displayName")) for f in forms]
         return {"people": f"{len(names)} forms: {', '.join(names[:10])}"}
+    if client.profile:
+        spec = client.profile.account
+        if spec is None:  # the API names no organization: the human types the app's name
+            return {client.app: f"the {client.profile.title} account you signed in to"}
+        return {
+            str(o[spec.id]): str(o.get(spec.name) or "?")
+            for o in rows_at(client.get(spec.path), spec.rows)
+        }
     found: dict[str, list[str]] = defaultdict(list)
     for a in client.get("/creator/v2.1/meta/applications").get("applications") or []:
         found[str(a["workspace_name"])].append(str(a.get("application_name")))

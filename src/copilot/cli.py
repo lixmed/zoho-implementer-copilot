@@ -444,26 +444,25 @@ def _connect_write(args, profile: OrgProfile, http, creds, scopes, key: keys.Unl
 
 
 def cmd_connect_app(args: argparse.Namespace) -> int:
-    """Zoho Creator, Books or People. Read-only, except Books organizations marked as test orgs."""
+    """Any Zoho app with a profile. Read-only, except Books organizations marked as test orgs."""
     from copilot.apps import connection as ap
+    from copilot.apps import profiles
     from copilot.apps.write import save_write_token
+
+    title, scopes = profiles.title(args.app), ap.scopes_for(args.app)
 
     if args.stage and args.app != "creator":
         raise ValueError("--stage is for Creator only")
     if args.allow_writes and (args.app != "books" or not args.test):
         print("refused: write access is only for Zoho Books, and only with --test (an organization "
-              "with fake data only). Creator and People have no API for building", file=sys.stderr)  # fmt: skip
+              "with fake data only). The other apps have no API for building", file=sys.stderr)  # fmt: skip
         return 2
     key = None
     if args.allow_writes:
         _require_human()
         key = _Unlock("Write access will be stored encrypted with your key.")()
     console.require()  # the account has to be confirmed below
-    slug, creds, scopes = (
-        slugify(args.slug or args.name),
-        secrets.load_client(),
-        ap.SCOPES[args.app],
-    )
+    slug, creds = slugify(args.slug or args.name), secrets.load_client()
     registry = ap.AppRegistry()
     existing = next((c for c in registry.list() if c.slug == slug), None)
     with httpx.Client(timeout=30.0) as http:
@@ -478,29 +477,25 @@ def cmd_connect_app(args: argparse.Namespace) -> int:
 
         if extra := sorted(set(grant.scopes(scopes)) - set(scopes)):
             return refuse(f"Zoho granted more than was asked for ({', '.join(extra)}).")
-        base = (
-            ap.people_host(grant.callback.accounts_server)
-            if args.app == "people"
-            else grant.tok.api_domain
-        )
+        base = ap.base_url(args.app, grant.callback.accounts_server, grant.tok.api_domain)
         client = ap.AppClient(
             args.app, base, _StaticToken(grant.tok.access_token), http, stage=args.stage
         )
         try:
             found = ap.accounts(client)
-        except (ZohoAPIError, httpx.HTTPError, LookupError) as exc:
+        except (ZohoAPIError, httpx.HTTPError, LookupError, ValueError) as exc:
             return refuse(f"the account could not be read ({exc}).")
         if not found:
-            return refuse(f"this account has no {args.app.capitalize()} data you can access.")
-        what = {"creator": "workspace", "books": "organization id", "people": "word people"}[
-            args.app
-        ]
+            return refuse(f"this account has no {title} data you can access.")
+        what = "workspace" if args.app == "creator" else "organization id"
+        if list(found) == [args.app]:  # this app's API names no organization
+            what = f"word {args.app}"
         reported = "Zoho reports exactly these permissions" if grant.tok.scope else "Permissions that were asked for (Zoho did not say which it granted)"  # fmt: skip
         listed = "\n".join(f"  {k}: {v}" for k, v in found.items())
         test = ("\nYou say this is a TEST organization with fake data only. The tool may then write to it "
                 "after your approval.") if args.test else ""  # fmt: skip
         account = console.read_line(
-            f"\nZoho {args.app.capitalize()}.\n{reported}:\n"
+            f"\n{title}.\n{reported}:\n"
             + "\n".join(f"  - {s}" for s in scopes)
             + f"\nOnly setup is read, no records. Connect only with the owner's permission.{test}\n\n{listed}\n"
             f"Type the {what} to connect: "
@@ -520,9 +515,7 @@ def cmd_connect_app(args: argparse.Namespace) -> int:
             conn.write_scopes = existing.write_scopes  # a read-only reconnect keeps write access
         secrets.save_app_token(slug, grant.tok.refresh_token)
         registry.upsert(conn)
-        print(
-            f"Connected Zoho {args.app.capitalize()} as '{slug}' ({conn.environment}), read-only token."
-        )
+        print(f"Connected {title} as '{slug}' ({conn.environment}), read-only token.")
         if key is not None:
             print("\nSecond consent: write access (custom fields and functions).")
             write_scopes = ap.WRITE_SCOPES["books"]
@@ -550,12 +543,54 @@ def cmd_connect_app(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_profile_list(args: argparse.Namespace) -> int:
+    from copilot.apps import profiles
+
+    own = profiles.built_in()
+    for app, p in sorted(profiles.all_profiles().items()):
+        where = "built in" if app in own else "added by you"
+        builds = "API, browser" if app == "books" else "browser"
+        print(f"{app:12} {p.title:18} {where:13} builds through: {builds}")
+        for note in p.unverified:
+            print(f"{'':12} unverified: {note}")
+    for name, why in profiles.broken_files().items():
+        print(f"ignored, not valid: {name}: {why}", file=sys.stderr)
+    return 0
+
+
+def cmd_profile_template(args: argparse.Namespace) -> int:
+    from copilot.apps import profiles
+
+    _utf8_output()
+    print(profiles.template())
+    return 0
+
+
+def cmd_profile_add(args: argparse.Namespace) -> int:
+    """A profile decides where a read-only token is sent, so a person looks at it first."""
+    from copilot.apps import profiles
+
+    text = Path(args.file).read_text("utf-8-sig")
+    p = profiles.parse(text)
+    console.require()
+    host = "Zoho's shared API host" if p.host == "api" else f"{p.host}.zoho.<data centre>"
+    asked = "\n".join(f"  - {s}" for s in p.scopes)
+    paths = "\n".join(f"  GET {x}" for x in p.paths())
+    if not _typed(p.app)(f"\n{p.title}, on {host}\nPermissions it will ask for:\n{asked}\nIt can read only:\n{paths}\n"
+                         f"Type {p.app} to add it: "):  # fmt: skip
+        print("Not added.", file=sys.stderr)
+        return 2
+    profiles.add(text)
+    print(f"Added. Connect it with: copilot connect-app {p.app} --name ...")
+    return 0
+
+
 def cmd_apps_list(args: argparse.Namespace) -> int:
     from copilot.apps.connection import AppRegistry
 
     rows = AppRegistry().list()
     if not rows:
-        print("No Creator or Books connected. Run: copilot connect-app books --name 'Client Books'")
+        print("No other app connected. Run: copilot connect-app books --name 'Client Books'")
     for c in rows:
         print(f"{c.slug:24} {c.app:8} {c.account:20} {c.stage or 'production':12} {c.name}")
     return 0
@@ -917,6 +952,44 @@ def cmd_check_org(args: argparse.Namespace) -> int:
         print(f"[{r.state}] {r.what}\n      {r.detail}")
     print(f"\n{reader.calls_made} API calls")
     return 0 if all(r.state in ("ok", "nothing to check") for r in results) else 3
+
+
+def cmd_build(args: argparse.Namespace) -> int:
+    from copilot.browser import session
+    from copilot.projects.workspace import open_project
+
+    p = open_project(args.project)
+    if args.build_cmd == "stop":
+        print("Session ended." if session.stop(p, args.app) else "There was no session.")
+        return 0
+    if args.build_cmd == "status":
+        s, _ = session.current(p, args.app)
+        done = [
+            x
+            for x in session.log(p)
+            if x["app"] == args.app and x["plan_version"] == s.plan_version
+        ]
+        print(f"{s.place}: {len(s.items)} item(s), until {s.expires_at.astimezone():%H:%M}")
+        for x in done:
+            print(f"  {x['item_id']} {x['status']}: {x['seen']}")
+        return 0
+    _require_human()
+    prepared = session.prepare(p, args.app)
+    text = (
+        f"\nAn AI agent will build {len(prepared.items)} item(s) of the approved plan v{prepared.plan_version} "
+        f"({', '.join(prepared.items)}) in your browser, with your login.\nPlace: {prepared.place}\n"
+        f"For {session.HOURS} hours, or until: copilot build stop {p.slug} --app {args.app}\n"
+        "It is told not to publish, delete, or touch records, but your login would allow it. Watch it, "
+        "and use a browser that is signed in to nothing else.\n"
+        f"Type {p.slug} to start: "
+    )  # fmt: skip
+    if not _typed(p.slug)(text):
+        print("Not started.", file=sys.stderr)
+        return 2
+    s = session.start(p, prepared, _Unlock("Signing the build session.")())
+    print(f"Started, until {s.expires_at.astimezone():%H:%M}. In Claude, use the build_in_browser prompt "
+          f"with project {p.slug} and app {args.app}.")  # fmt: skip
+    return 0
 
 
 def cmd_scope(args: argparse.Namespace) -> int:
@@ -1426,8 +1499,17 @@ def build_parser() -> argparse.ArgumentParser:
     dm.add_argument("project")
     dm.set_defaults(func=cmd_deluge_metrics)
 
-    ca = sub.add_parser("connect-app", help="connect Zoho Creator or Books, read-only")
-    ca.add_argument("app", choices=["creator", "books", "people"])
+    pf = sub.add_parser("app-profile", help="which Zoho apps can be used, and adding another one")
+    pf_sub = pf.add_subparsers(dest="profile_cmd", required=True)
+    pf_sub.add_parser("list").set_defaults(func=cmd_profile_list)
+    pf_sub.add_parser("template", help="a profile to start from").set_defaults(
+        func=cmd_profile_template
+    )
+    pa = pf_sub.add_parser("add", help="check and add a profile for another app")
+    pa.add_argument("file")
+    pa.set_defaults(func=cmd_profile_add)
+    ca = sub.add_parser("connect-app", help="connect another Zoho app, read-only")
+    ca.add_argument("app", help="creator, books, people, desk, ... (copilot app-profile list)")
     ca.add_argument(
         "--test", action="store_true", help="Books: an organization with fake data only"
     )
@@ -1441,7 +1523,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ca.add_argument("--port", type=int, default=oauth.DEFAULT_PORT)
     ca.set_defaults(func=cmd_connect_app)
-    aa = sub.add_parser("apps", help="connected Creator and Books accounts")
+    aa = sub.add_parser("apps", help="connected accounts of other Zoho apps")
     aa_sub = aa.add_subparsers(dest="apps_cmd", required=True)
     aa_sub.add_parser("list").set_defaults(func=cmd_apps_list)
     ar = aa_sub.add_parser("remove")
@@ -1462,6 +1544,13 @@ def build_parser() -> argparse.ArgumentParser:
     co = sub.add_parser("check-org", help="does this org answer as Zoho's docs say? (read-only)")
     co.add_argument("slug")
     co.set_defaults(func=cmd_check_org)
+    bu = sub.add_parser("build", help="let an agent build in the browser, for apps without an API")
+    bu_sub = bu.add_subparsers(dest="build_cmd", required=True)
+    for name in ("start", "status", "stop"):
+        b = bu_sub.add_parser(name)
+        b.add_argument("project")
+        b.add_argument("--app", required=True, help="creator, people, desk, ..., or crm")
+        b.set_defaults(func=cmd_build)
     sc = sub.add_parser("scope", help="pre-sale scope from the client's documents, without an org")
     sc.add_argument("project")
     sc.add_argument("--rate", type=float, help="your hourly rate; without it no price is shown")

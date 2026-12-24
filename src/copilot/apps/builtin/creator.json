@@ -1,0 +1,48 @@
+{
+  "app": "creator",
+  "title": "Zoho Creator",
+  "host": "api",
+  "built_in_reader": true,
+  "deluge": {
+    "service": "creator",
+    "container_at": 2,
+    "create": {
+      "createRecord": 3
+    },
+    "update": {
+      "updateRecord": 4
+    },
+    "create_call": "zoho.creator.createRecord(\"{org}\", \"{app}\", \"{form}\", {values}, Map(), \"{connection}\")",
+    "new_id": "response.get(\"data\").get(\"ID\")"
+  },
+  "build": {
+    "editor_url": "https://creator.zoho.{tld}/appbuilder/{account}/{app}/edit",
+    "has_development": true,
+    "field_steps": [
+      "Open the app '{app}' in the Creator builder, in the Development environment, and edit the form '{form}'.",
+      "Add a field of type {type}.",
+      "Give it exactly this label: {label}. The tool finds the field by it.",
+      "Mandatory: {required}.",
+      "Options, in this order: {options}.",
+      "Save the form."
+    ],
+    "function_steps": [
+      "Open the app '{app}' in the Creator builder, in the Development environment, and go to Workflow > Functions (or the workflow of the form).",
+      "Paste nothing: type the code, or copy only the part below the header.",
+      "Save, reload the page, and check that the saved code is the one from this pack.",
+      "Make it run: {runs_when}.",
+      "Connections it needs: {connections}."
+    ],
+    "hints": [
+      "The live app and Development are separate. Development pages have /environment/development/ in their address.",
+      "Pasting into the script editor may not work. Select everything in the editor and type the code without indentation; Creator formats it.",
+      "Creator reformats code when saving (for example extra spaces), so compare it without any white space.",
+      "The Execute button of a function runs the SAVED version, not what is in the editor.",
+      "After Save, wait until the request is finished before leaving the page.",
+      "A new form or page can be added to the app's menu automatically. Check the menu.",
+      "Nothing here is visible to users until a person publishes it."
+    ]
+  },
+  "docs": "https://www.zoho.com/creator/help/api/v2.1/",
+  "unverified": []
+}

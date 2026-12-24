@@ -223,7 +223,8 @@ def verify(project: Project, org: OrgProfile, reader) -> tuple[VerifyReport, boo
         from copilot.apps import service as linked
 
         apps = linked.load(project).setups
-    checks = check_items(plan, state, codes, saved, tests, apps)
+    checks = check_items(plan, state, codes, saved, tests, apps, _exports(project))
+    _from_browser(project, plan, checks)
     notes = _apply_confirmations(project, plan, org.slug, checks)
     _from_changesets(project, org.slug, checks)
     newest = store.versions(project)[-1]
@@ -250,6 +251,30 @@ def verify(project: Project, org: OrgProfile, reader) -> tuple[VerifyReport, boo
         state_path(project, org.slug).write_text(json.dumps(data, indent=1), "utf-8")
         baseline = True
     return report, baseline
+
+
+def _exports(project: Project) -> list[tuple[str, str, str]]:
+    """(file, date, text without white space) of the exported Creator apps in the project."""
+    from copilot.apps.setup import ds_files
+
+    out = []
+    for path in ds_files(project):
+        date = datetime.fromtimestamp(path.stat().st_mtime, UTC).strftime("%Y-%m-%d")
+        out.append(
+            (path.name, date, re.sub(r"\s+", "", path.read_text("utf-8-sig", errors="replace")))
+        )
+    return out
+
+
+def _from_browser(project: Project, plan: Plan, checks: list[ItemCheck]) -> None:
+    """What the agent said it did. It never changes a status."""
+    from copilot.browser.session import log
+
+    by_id = {c.item_id: c for c in checks}
+    for x in log(project):
+        if x["item_id"] in by_id and x["plan_version"] == plan.version:
+            code = ", the code read back unchanged" if x.get("code_matched") else ""
+            by_id[x["item_id"]].evidence.append(f"agent's report of {x['at'][:10]} from the browser: {x['status']}{code}: {x['seen']}")  # fmt: skip
 
 
 def _impact_modules(project: Project) -> set[str]:

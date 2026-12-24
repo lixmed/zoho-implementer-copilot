@@ -198,7 +198,18 @@ The report and the saved state for `drift` are ordinary files, so someone who ca
 | More permissions than asked for | The token is revoked and nothing is saved. |
 | Connecting the wrong account | You type the organization id or workspace. |
 | Writing to a real Books organization | Only to organizations marked as test orgs when connecting, with a separate token encrypted with your passphrase and bound to that organization. The write client allows POST, PUT and DELETE only on custom fields and functions. New functions are saved without running and are never attached. |
-| Creator and People | No write access exists in this tool. Work there is a handoff step. |
+| Creator, People, Desk and other apps | This tool has no token that can write there. Building happens by hand, or by an agent in your browser (next section). |
+| A profile for another app that reaches too far | Profiles are checked: GET only, Zoho hosts only, only the named paths, only permissions ending in `.READ`. You confirm each one. |
+
+## Building in the browser
+| Threat | Control |
+|---|---|
+| An agent builds something nobody approved | Steps are handed out only during a session you started with your passphrase, for an approved plan. The session is signed, ends after 4 hours, and ends when the plan or the code changes. |
+| Building in a live account | A session can only be started for a development environment, a test account or a sandbox. |
+| Wrong or changed code is saved | The agent reads the saved code back and the tool compares it with the approved code. |
+| The agent claims something is done | `verify` reads it from Zoho. The agent's report never changes a status. |
+
+**What this doesn't stop:** the agent works with your login. An agent that ignores its rules, or is fooled by text on a page, could do anything in the browser that you could, including publishing. No setting in this tool prevents that. Watch it, and use a browser profile and an account that can do as little as possible. See [browser-build.md](browser-build.md).
 
 ## Production orgs (read-only)
 | Threat | Control |

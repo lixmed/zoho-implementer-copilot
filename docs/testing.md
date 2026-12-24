@@ -57,5 +57,6 @@ Sandboxes come with Enterprise and Ultimate (paid), or possibly with the develop
 - **Scope** (`tests/test_scope.py`) and **evals** (`tests/test_evals.py`, see [evals.md](evals.md)).
 - **Creator and Books** (`tests/test_apps.py`): the path allowlist, the link map in all directions, names that don't exist, code in other apps in impact reports, connecting and revoking.
 - **Across apps** (`tests/test_multi_app.py`): People's forms without employee names, plans that span four apps, building in a Books test org with rollback, refusal for other Books orgs, the Creator and People handoff pack, and `verify` in every app.
+- **Any app** (`tests/test_any_app.py`): profiles that try to reach too far, an app read only through its profile, integrations checked on both sides, generated code run through the tool's own checks, and browser sessions (forged, expired, live accounts, changed code).
 - **No network:** every test fails if it tries to reach anything but this computer.
 - **Builder** (`tests/test_builder.py`, stateful fake in `tests/fake_builder.py`): preview order, apply, soft and hard rollback, stop on failure plus rollback, idempotent re-run, typed confirm, gates (scopes, production, edited plan, missing section).

@@ -41,7 +41,7 @@ flowchart LR
 5. **Apply as a change set.** It previews every API call and its credits, applies after you confirm and enter your passphrase, stops at the first failure, and rolls back softly (hide or deactivate, never delete data). → [builder](docs/builder.md)
 6. **Prove it.** `copilot verify` compares the org with the approved plan and gives each requirement a status with evidence. Handoff items stay open until you sign for them. `copilot drift` shows what changed since, and which requirements it touches. → [verify](docs/verify.md)
 7. **Test in the sandbox.** Automation logic is written as a testable core function. Fake test records are created, checked and always cleaned up. The agent fixes failures, and you confirm each re-push. → [test loop](docs/test-loop.md)
-8. **Build across Zoho apps.** One plan can cover CRM, Books, Creator and People. CRM and Books (test organizations only) are built through the API. Creator and People have no API for it, so they get exact click-by-click steps and the Deluge to paste, and `verify` checks the result afterwards. It also maps which code connects the apps, and catches names that don't exist on the other side. → [apps](docs/apps.md)
+8. **Work across Zoho apps.** One plan can cover CRM, Books, Creator, People, Desk, Recruit, Inventory, Bigin, and any other Zoho app you describe in a small file. Integrations between them are checked on both sides and their Deluge is generated. Where Zoho has no API for building, an AI agent can do the approved steps in your browser, in a development or test account, after you start a session. You publish. → [apps](docs/apps.md), [browser builds](docs/browser-build.md)
 9. **Hand off the rest.** Anything Zoho has no API for (connections, validation rules, blueprints…) becomes a ready-to-place package: code with a placement header, scopes with reasons, a sign-off doc and a UAT script.
 
 ## Safety model: rules in the server, not in the prompt
@@ -107,7 +107,7 @@ The API research that shaped all of it: [docs/zoho-api-coverage.md](docs/zoho-ap
 | OAuth with PKCE, localhost redirect, all data centres | ✅ real org. Found and fixed a Zoho quirk: PKCE verifiers containing `.` or `~` intermittently fail. |
 | Free/trial org detection (reports itself as "production") | ✅ real org. Accepted as `test` only if unpaid and you type its id. |
 | All 11 metadata read tools | ✅ real org |
-| Zoho Creator, Books, People (link map; Books building, test orgs only) | ⏳ tested against fakes built from Zoho's docs |
+| Other Zoho apps: reading, integrations, Books building, browser builds | ⏳ tested against fakes built from Zoho's docs |
 | Change-impact analysis, delivery check, drift | ⏳ tested against a fake built from Zoho's docs. [How to test it for real](docs/real-org-test.md) |
 | Deluge function create via API | ⏳ the free tier has no custom functions; waiting for a paid sandbox |
 | Read-only connection to a production org | ⏳ tested against a fake |
@@ -142,7 +142,7 @@ Step-by-step guide: [docs/setup.md](docs/setup.md). Testing for free: [docs/test
 | – | Proof of delivery, drift, pre-sale scope | ✅ (fake only) |
 | 7 | Read-only production connections ✅, credit budgets | partly |
 
-**Tests:** 460+ tests including a full end-to-end "story" (connect → plan → approve → Deluge → test loop → apply → rollback → change request → revoke). They run on Windows and Linux in CI.
+**Tests:** 500+ tests including a full end-to-end "story" (connect → plan → approve → Deluge → test loop → apply → rollback → change request → revoke). They run on Windows and Linux in CI.
 
 **Stack:** Python 3.12 · MCP Python SDK 2.x · httpx · pydantic · keyring · SQLite · pytest + respx · ruff · uv · GitHub Actions.
 

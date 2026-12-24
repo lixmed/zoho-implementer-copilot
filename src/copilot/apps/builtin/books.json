@@ -1,0 +1,32 @@
+{
+  "app": "books",
+  "title": "Zoho Books",
+  "host": "api",
+  "built_in_reader": true,
+  "deluge": {
+    "service": "books",
+    "container_at": 0,
+    "create": {
+      "createRecord": 2
+    },
+    "update": {
+      "updateRecord": 3
+    },
+    "create_call": "zoho.books.createRecord(\"{where}\", \"{org}\", {values}, \"{connection}\")",
+    "new_id": "response.get(\"{singular}\").get(\"{singular}_id\")"
+  },
+  "build": {
+    "editor_url": "https://books.zoho.{tld}/app/{account}",
+    "field_steps": [
+      "Built by `copilot apply` in a test organization. By hand: Settings > Preferences > {where} > Field Customization, add a {type} field with the label {label}."
+    ],
+    "function_steps": [
+      "Built by `copilot apply` in a test organization. By hand: Settings > Automation > Custom Functions > New Custom Function (entity: {where}).",
+      "Paste nothing: type the code, or copy only the part below the header.",
+      "Save, reload the page, and check that the saved code is the one from this pack.",
+      "Make it run: {runs_when}.",
+      "Connections it needs: {connections}."
+    ]
+  },
+  "docs": "https://www.zoho.com/books/api/v3/"
+}
