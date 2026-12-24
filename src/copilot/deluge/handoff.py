@@ -10,6 +10,9 @@ handoff/
 from __future__ import annotations
 
 import json
+import os
+import threading
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -243,16 +246,32 @@ def strip_header(text: str) -> str:
     return text
 
 
+def _write_whole(path: Path, text: str) -> None:
+    """Readers see the old file or the new one, never a half-written one."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    try:
+        for attempt in range(50):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:  # Windows: somebody is reading the old file right now
+                if attempt == 49:
+                    raise
+                time.sleep(0.02)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def save_function(project: Project, name: str, code: str, tests: list[TestCase]) -> dict:
     plan = plan_for_functions(project)
     fn = find_function(plan, name)
     code = strip_header(code)
     folder = handoff_dir(project)
     dg = folder / f"{name}.dg"
-    dg.write_text(render_header(plan, fn) + "\n" + code, encoding="utf-8")
-    (folder / f"{name}.tests.json").write_text(
-        json.dumps([t.model_dump() for t in tests], indent=2), encoding="utf-8"
-    )
+    # The tests first: the test loop starts as soon as the code changes.
+    _write_whole(folder / f"{name}.tests.json", json.dumps([t.model_dump() for t in tests], indent=2))  # fmt: skip
+    _write_whole(dg, render_header(plan, fn) + "\n" + code)
     write_connections_md(project, plan)
     return {"saved": str(dg), "tests": len(tests)}
 
