@@ -483,3 +483,51 @@ def test_code_changed_by_autocomplete_is_refused(approved):
     assert "Typing code of several lines" in " ".join(
         mcp.get_build_session(approved.slug, "creator")["hints"]
     )
+
+
+def placed(script: str) -> str:
+    import base64
+    import re
+
+    return base64.b64decode(re.search(r"atob\('([^']+)'\)", script)[1]).decode("utf-8")
+
+
+def test_the_page_scripts_carry_exactly_the_approved_code(approved):
+    begin(approved)
+    row = mcp.get_build_session(approved.slug, "creator")["items"][1]
+    assert placed(row["place_script"]) == REMIND and "const name = '';" in row["place_script"]
+    assert "Form workflows" in " ".join(row["steps"])  # no header: a workflow's script
+    assert row["place_script"].count("setValue") == 1 and "setValue" not in row["read_script"]
+    expected = session.fingerprint(REMIND)
+    assert expected not in json.dumps(
+        mcp.get_build_session(approved.slug, "creator")
+    )  # must come from the page
+
+    def record(fp):
+        return mcp.record_build_step(
+            approved.slug, "creator", "P-006", "done", "saved", saved_fingerprint=fp
+        )
+
+    assert record("0 " * 16)["recorded"] is False
+    assert record(" ".join(expected))["recorded"] is True
+
+
+def test_code_with_a_header_becomes_a_function(project):
+    from copilot.browser.editor import is_function, place_script
+
+    code = "void remind_agent(int id)\n{\n\tinfo \"\u0645\u0631\u062d\u0628\u0627 'x'\";\n}"
+    assert is_function(code, "remind_agent") and not is_function(REMIND, "remind_agent")
+    assert not is_function("x = remind_agent(1);", "remind_agent")
+    script = place_script(code, "remind_agent")
+    assert placed(script) == code and "const name = 'remind_agent';" in script
+    v = save(project)["version"]
+    handoff.save_function(project, "remind_agent", code, [])
+    human.approve(project, v)
+    begin(project)
+    row = mcp.get_build_session(project.slug, "creator")["items"][1]
+    assert "New Function" in " ".join(row["steps"])
+
+
+def test_only_apps_with_a_tried_editor_get_page_scripts():
+    tried = {p.app for p in profiles.built_in().values() if p.build.code_editor}
+    assert tried == {"creator"}

@@ -2,7 +2,7 @@
 
 Creator, People, Desk and most other Zoho apps have no API for adding fields or functions. CRM has none for validation rules, buttons and blueprints. For those, an AI agent can do the steps in a browser you are signed in to, the way a person would.
 
-**Status:** the session itself is tested only against fakes. The Creator steps were tried by hand in a real Creator account (December 2026): a form, a field and a function were created in Development, and the saved code read back with the same fingerprint. Running the function with Execute showed no result and created no record; the reason isn't known. The menu paths for the other apps come from Zoho's help pages and haven't been tried.
+**Status:** the session itself is tested only against fakes. The Creator steps and the code scripts below were tried in a real Creator account (December 2026, Development, by an agent in the browser): a form with fields, two functions that ran and created records, and a form workflow whose script ran when a record was added. All the saved code read back with the same fingerprint. Schedules, approvals, blueprints and calling a function from a workflow were not tried. The menu paths for the other apps come from Zoho's help pages and haven't been tried.
 
 ## How it goes
 1. You approve the plan as usual.
@@ -10,6 +10,13 @@ Creator, People, Desk and most other Zoho apps have no API for adding fields or 
 3. In Claude, use the `build_in_browser` prompt. The agent gets the steps, the approved code and the rules, does one item at a time, and reports each.
 4. `copilot verify` reads the fields back from Zoho. The agent's report is shown as evidence, but it never counts as proof.
 5. You check it and **publish it yourself**.
+
+## How the code gets in
+Typing into Creator's script editor doesn't work: autocomplete adds its own text at line breaks. So `get_build_session` gives two small scripts with each piece of code:
+- **`place_script`** waits until the editor is ready, puts in the approved code, and counts the error marks. It refuses if the editor already holds other code. It doesn't save.
+- **`read_script`** returns the fingerprint of the code on the page. After saving and reloading, the tool compares it with the approved code.
+
+Code that starts with a header (`void name(...)`) becomes a Creator function. Code without one becomes the Deluge script of a form workflow, and the steps say so. For other apps the agent has no such scripts yet.
 
 ## Limits
 - **Never in a live account.** Creator must be connected with `--stage development`, other apps with `--test`, and CRM must be a sandbox or test org.

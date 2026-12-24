@@ -88,6 +88,10 @@ class BuildSpec(_Spec):
     editor_url: str | None = None
     field_steps: list[str]
     function_steps: list[str]
+    script_steps: list[str] = Field(
+        default_factory=list
+    )  # code without a header: a workflow's script
+    code_editor: Literal["codemirror"] | None = None  # the editor the place/read scripts work with
     hints: list[str] = Field(default_factory=list)
     has_development: bool = False  # the app has its own development environment
 

@@ -8,6 +8,7 @@ used twice: a person can follow them, and an agent can in the browser (copilot.b
 from __future__ import annotations
 
 from copilot.apps import profiles
+from copilot.browser.editor import is_function
 from copilot.deluge import handoff
 from copilot.planner.schema import AppFieldItem, AppFunctionItem, Plan
 from copilot.projects.workspace import Project
@@ -31,9 +32,17 @@ def fill(step: str, item) -> str | None:
     return step
 
 
-def steps(item: AppFieldItem | AppFunctionItem) -> list[str]:
+def steps(item: AppFieldItem | AppFunctionItem, code: str | None = None) -> list[str]:
+    """`code`: a function's saved code, which decides whether it is a function or a workflow's script."""
     build = profiles.get(item.app).build
     raw = build.field_steps if isinstance(item, AppFieldItem) else build.function_steps
+    if (
+        code
+        and build.script_steps
+        and isinstance(item, AppFunctionItem)
+        and not is_function(code, item.name)
+    ):
+        raw = build.script_steps
     return [s for step in raw if (s := fill(step, item))]
 
 
@@ -59,9 +68,12 @@ def render_app_handoff(project: Project, plan: Plan) -> str:
                 else f"the function `{i.name}`"
             )
             out += [f"### {i.id}: {what}", ""]
-            out += [f"{n}. {s}" for n, s in enumerate(steps(i), 1)]
+            path = code = None
             if isinstance(i, AppFunctionItem):
                 path = handoff.handoff_dir(project) / f"{i.name}.dg"
+                code = handoff.load_function_code(project, i.name) if path.exists() else None
+            out += [f"{n}. {s}" for n, s in enumerate(steps(i, code), 1)]
+            if path:
                 out.append(f"\nCode: `{path}`, the part below the header." if path.exists()
                            else "\nCode: **not saved yet** (write it with the write_deluge prompt).")  # fmt: skip
             out += ["", f"Why: {i.rationale} (asked for in {', '.join(i.sources)})", ""]

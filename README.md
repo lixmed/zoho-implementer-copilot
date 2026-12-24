@@ -107,7 +107,7 @@ The API research that shaped all of it: [docs/zoho-api-coverage.md](docs/zoho-ap
 | OAuth with PKCE, localhost redirect, all data centres | ✅ real org. Found and fixed a Zoho quirk: PKCE verifiers containing `.` or `~` intermittently fail. |
 | Free/trial org detection (reports itself as "production") | ✅ real org. Accepted as `test` only if unpaid and you type its id. |
 | All 11 metadata read tools | ✅ real org |
-| Other Zoho apps: reading, integrations, Books building, browser builds | ⏳ tested against fakes built from Zoho's docs. The Creator steps were also tried by hand in a real account |
+| Other Zoho apps: reading, integrations, Books building, browser builds | ⏳ tested against fakes built from Zoho's docs. Creator functions and form workflows were also built and run in a real account, in the browser |
 | Change-impact analysis, delivery check, drift | ⏳ tested against a fake built from Zoho's docs. [How to test it for real](docs/real-org-test.md) |
 | Deluge function create via API | ⏳ the free tier has no custom functions; waiting for a paid sandbox |
 | Read-only connection to a production org | ⏳ tested against a fake |

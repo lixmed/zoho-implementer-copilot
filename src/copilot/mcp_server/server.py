@@ -489,13 +489,22 @@ def get_build_session(project: str, app: str) -> dict:
 
 @server.tool(annotations=LOCAL_WRITE)
 def record_build_step(
-    project: str, app: str, item_id: str, status: str, seen: str, saved_code: str | None = None
+    project: str,
+    app: str,
+    item_id: str,
+    status: str,
+    seen: str,
+    saved_code: str | None = None,
+    saved_fingerprint: str | None = None,
 ) -> dict:
     """Report one item of a build session: status "done" or "blocked", and what the page showed
-    after saving and reloading. For a function pass the code as read back from the page."""
+    after saving and reloading. For code pass the text as read back from the page, or the
+    fingerprint that the item's read_script returned there."""
     from copilot.browser import session
 
-    return session.record(_project(project), app, item_id, status, seen, saved_code)
+    return session.record(
+        _project(project), app, item_id, status, seen, saved_code, saved_fingerprint
+    )
 
 
 _org_wide: dict[str, Any] = {}  # org -> (loaded at, data): code is kept in memory only

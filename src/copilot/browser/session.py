@@ -27,6 +27,7 @@ from copilot.apps.handoff import steps
 from copilot.audit.log import AuditLog
 from copilot.auth import keys
 from copilot.auth.keys import UnlockedKey
+from copilot.browser import editor
 from copilot.deluge import handoff
 from copilot.orgs.registry import WRITABLE_ENVS, OrgRegistry
 from copilot.planner import store
@@ -43,6 +44,7 @@ RULES = [
     "If a page looks different from the steps, something is missing, or an error appears: stop, call record_build_step with status 'blocked' and say what you saw. Don't look for a way around it.",
     "After saving, reload the page and read back what was saved. Only then record the step as done.",
     "For code: read the saved code back, remove all white space, and give its text to record_build_step as `saved_code`. The tool compares it with the approved code.",
+    "If an item has a place_script and a read_script: run place_script unchanged on the page with the open editor to put in the code, and after saving and reloading run read_script and pass its fingerprint as `saved_fingerprint`. Never run them on another page, and never type code. If place_script says the editor already holds other code, stop and ask the human.",
 ]
 UI_HINTS = [
     "After every navigation take a new screenshot before clicking by position.",
@@ -229,13 +231,18 @@ def instructions(project: Project, app: str) -> dict:
         row = {"item_id": i.id, "title": i.title, "kind": i.kind, "status": done.get(i.id, "to do")}
         if app == "crm":
             row["steps"] = _crm_steps(i)
-        else:
+        elif i.kind == "app_field":
             row["steps"] = steps(i)
         if i.kind == "app_function":
             code = handoff.load_function_code(project, i.name)
             if fingerprint(code) != s.code.get(i.name):
                 raise NoSessionError(f"the code of {i.name} changed since the session was started. Ask the human to start it again")  # fmt: skip
-            row["code"] = code
+            row |= {"steps": steps(i, code), "code": code}
+            if profiles.get(app).build.code_editor == "codemirror":
+                row |= {
+                    "place_script": editor.place_script(code, i.name),
+                    "read_script": editor.read_script(),
+                }
         out.append(row)
     hints = profiles.get(app).build.hints if app != "crm" else []
     extra = []
@@ -260,7 +267,8 @@ def _crm_steps(item) -> list[str]:
     return [*out, "Save, reload, and check it."]
 
 
-def record(project: Project, app: str, item_id: str, status: str, seen: str, saved_code: str | None = None) -> dict:  # fmt: skip
+def record(project: Project, app: str, item_id: str, status: str, seen: str, saved_code: str | None = None,
+           saved_fingerprint: str | None = None) -> dict:  # fmt: skip
     """The agent's report of one step. Code counts as placed only if it reads back unchanged."""
     s, plan = current(project, app)
     if item_id not in s.items:
@@ -272,9 +280,14 @@ def record(project: Project, app: str, item_id: str, status: str, seen: str, sav
     item = next(i for i in plan.items if i.id == item_id)
     checked = None
     if item.kind == "app_function" and status == "done":
-        if not saved_code:
-            raise ValueError("read the saved code back from the page and pass it as saved_code")
-        checked = fingerprint(saved_code) == s.code[item.name]
+        if not (saved_code or saved_fingerprint):
+            raise ValueError("read the saved code back from the page and pass it as saved_code, or the result of read_script as saved_fingerprint")  # fmt: skip
+        seen_print = (
+            fingerprint(saved_code)
+            if saved_code
+            else re.sub(r"\s+", "", saved_fingerprint or "").lower()
+        )
+        checked = seen_print == s.code[item.name]
         if not checked:
             return {"recorded": False, "problem": "the code on the page is not the approved code. Replace everything in the editor with the approved code in one go (don't type it), save, reload, and read it back"}  # fmt: skip
     row = {"at": datetime.now(UTC).isoformat(timespec="seconds"), "app": app, "account": s.account, "item_id": item_id,
