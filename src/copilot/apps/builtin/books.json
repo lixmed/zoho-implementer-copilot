@@ -13,7 +13,24 @@
       "updateRecord": 3
     },
     "create_call": "zoho.books.createRecord(\"{where}\", \"{org}\", {values}, \"{connection}\")",
-    "new_id": "response.get(\"{singular}\").get(\"{singular}_id\")"
+    "new_id": "response.get(\"{singular}\").get(\"{singular}_id\")",
+    "update_call": "zoho.books.updateRecord(\"{where}\", \"{org}\", {record}, {values}, \"{connection}\")",
+    "updated": "response.get(\"code\") == 0",
+    "no_update": [
+      "invoice",
+      "estimate",
+      "salesorder",
+      "purchaseorder",
+      "bill",
+      "creditnote",
+      "vendor_credit",
+      "recurring_invoice",
+      "customer_payment",
+      "vendor_payment"
+    ],
+    "search_call": "zoho.books.getRecords(\"{where}\", \"{org}\", \"{key}=\" + encodeUrl({match}), \"{connection}\")",
+    "search_rows": "response.get(\"{where}\")",
+    "search_id": "{singular}_id"
   },
   "build": {
     "editor_url": "https://books.zoho.{tld}/app/{account}",
@@ -28,5 +45,8 @@
       "Connections it needs: {connections}."
     ]
   },
-  "docs": "https://www.zoho.com/books/api/v3/"
+  "docs": "https://www.zoho.com/books/api/v3/",
+  "unverified": [
+    "Updating: whether custom fields that are left out keep their value. The docs only say that list entries left out are deleted."
+  ]
 }

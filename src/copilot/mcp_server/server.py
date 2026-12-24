@@ -457,7 +457,8 @@ def _app_issues(p, name: str, code: str) -> list:
 @_read_tool
 def draft_integration(project: str, item_id: str) -> dict:
     """First version of the Deluge for an integration item of the plan, generated from its field
-    mapping: null-safe, logs its steps, and does nothing if the record was sent before. Review it
+    mapping: null-safe, logs its steps, never sends a record twice, and for updates writes nothing
+    when it isn't clear which record is meant. Read `check` for what Zoho's docs leave open. Review it
     against the docs, run check_deluge, then save_deluge each function."""
     from copilot.apps import integrate
     from copilot.deluge import handoff
@@ -581,7 +582,10 @@ Steps:
      hand or by an agent in the browser after the human starts a build session.
    - Data that has to move from one app to another: an `integration` item with the field mapping,
      plus the function item that holds its code, the connection, and a source field for
-     store_id_in. Both sides are checked against the apps.
+     store_id_in. Both sides are checked against the apps. When the target has to follow later
+     changes: action update_or_create (or update), match_by if records may exist on both sides
+     already, result_in so failures are seen. If data goes both ways, map each record's id into
+     the other's store_id_in, and use last_sent_in.
    - A CRM function that writes to another app uses that app's exact names from get_app_setup,
      or the names of app_field items in this plan.
 5. check_plan until there are no errors, then save_plan.

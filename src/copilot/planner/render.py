@@ -60,7 +60,9 @@ def _item_detail(item) -> str:
     if isinstance(item, ConnectionItem):
         return f"{item.service}, link name `{item.link_name}`"
     if item.kind == "integration":
-        return (f"{_app(item.source_app)} `{item.source_where}` → {_app(item.target_app)} `{item.target_where}` "
+        how = {"create": "create", "update": "update", "update_or_create": "update or create"}[item.action]  # fmt: skip
+        how += f", found by `{item.match_by}`" if item.match_by else ""
+        return (f"{_app(item.source_app)} `{item.source_where}` → {how} {_app(item.target_app)} `{item.target_where}` "
                 f"when {item.event}: {len(item.mapping)} field(s), code in `{item.function}`")  # fmt: skip
     if item.kind == "app_field":
         extra = f", options: {', '.join(item.options)}" if item.options else ""

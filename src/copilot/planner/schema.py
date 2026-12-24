@@ -251,7 +251,7 @@ AnyApp = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{1,30}$", description="cr
 
 
 class IntegrationItem(_Item):
-    """When something happens in one Zoho app, create a record in another. The code lives in
+    """When something happens in one Zoho app, create or update a record in another. The code lives in
     `function`, a separate item of this plan that runs in the source app. draft_integration writes
     its first version from the mapping."""
 
@@ -274,6 +274,21 @@ class IntegrationItem(_Item):
         default=None, pattern=r"^\w+$",
         description="field of the source record that keeps the new record's id, so running twice is harmless",
     )  # fmt: skip
+    action: Literal["create", "update", "update_or_create"] = Field(
+        default="create", description="update: does nothing if there is no linked or matching record")  # fmt: skip
+    match_by: str | None = Field(
+        default=None, pattern=r"^\w+$",
+        description="target field of the mapping that finds the record when no id is stored yet, e.g. Email",
+    )  # fmt: skip
+    target_report: str | None = Field(
+        default=None, pattern=r"^\w+$", description="creator only: records are found and updated through a report")  # fmt: skip
+    last_sent_in: str | None = Field(
+        default=None, pattern=r"^\w+$",
+        description="text field of the source record. Nothing is sent when nothing changed, which stops two apps "
+        "from starting each other forever",
+    )  # fmt: skip
+    result_in: str | None = Field(
+        default=None, pattern=r"^\w+$", description="text field of the source record for the outcome, so failures are seen")  # fmt: skip
 
 
 class ScopeReason(BaseModel):

@@ -15,14 +15,42 @@
 One plan can hold work for all of them, and you approve it once. `copilot apply` builds the CRM and Books parts. For the others, start a [browser session](browser-build.md) or follow `copilot plan export <project> apps`. Afterwards, `copilot verify` checks the fields in every connected app.
 
 ## Integrations between apps
-An `integration` item in the plan says: when this happens in one app, create a record in another, with this field mapping. Any app can be the source or the target.
+An `integration` item in the plan says: when this happens in one app, create or update a record in another, with this field mapping. Any app can be the source or the target.
 
 - **Checked on both sides:** both modules or forms exist, every mapped field exists, every required target field is filled, the function runs in the source app, and the connection is declared.
 - **The Deluge is generated** from the mapping (`draft_integration`). It handles empty values, logs its steps, and stores the new record's id in the source record, so running it twice doesn't create two records. For CRM it comes as a testable core and a thin wrapper.
 - The code then goes the normal way: checks, approval, and build in the source app.
 - **By hand:** creating the connection, and what starts the function. Try it with one test record.
-- **Not built in:** updating existing records, and syncing both ways. The agent can still write that as a normal function.
+- **Not built in:** updating invoices and other records with lines (see below), deleting, automatic retries, and moving existing data in bulk.
 - Generated code stores the id only when the source is CRM or Creator. For other sources it leaves a TODO. In Books and Inventory, the name of the variable that holds the record isn't in the docs I found, so check it in the editor.
+
+### Updating records
+Set `action` to `update` or `update_or_create`. Creating stays the default.
+
+| Setting | What it does |
+|---|---|
+| `store_id_in` | The source field with the other record's id. This is how the record is found |
+| `match_by` | Finds a record that existed before, by one field such as the email. It must match exactly |
+| `result_in` | A source field that shows the outcome: `updated`, `created`, `no match`, `several matches`, `search failed`, `match value not usable` or `error` |
+| `last_sent_in` | A source field with a fingerprint of what was sent. If nothing changed, nothing is sent |
+| `target_report` | Creator only: Zoho updates its records through a report |
+
+- **It changes nothing when unsure:** several records match, the search failed, the search returned a full page, or the value contains characters that could change the search, such as brackets, commas or quotes.
+- **A deleted target record is an error.** It isn't made again.
+- **Empty source fields are skipped,** so they never erase the target. This also means that clearing a field is not passed on.
+- **Loops:** the plan is refused if two of its integrations could start each other forever, or if three or more form a circle. CRM and Recruit can be told not to start workflows, and the generated code does that. For the others, use `last_sent_in`. Workflows that are already in the apps aren't seen, so check them.
+- **Both ways:** each side must map its record id into the other's `store_id_in`. If both records change at once, the last change wins.
+- **Books and Inventory records with lines** (invoices, estimates, orders, bills, payments) are refused. The Books docs require the full list of lines when updating an invoice, and delete the lines left out. That needs its own function.
+
+| Target | Update | `match_by` |
+|---|---|---|
+| CRM, Creator, Desk, Recruit | yes | yes |
+| Books | without lines, such as contacts and items | yes |
+| Inventory | without lines | no |
+| People | yes | no |
+| Bigin | no Deluge tasks in the docs | no |
+
+**Tested:** the generated code for CRM is run in the tests against fake modules, including two integrations that start each other. The calls for the other apps are only compared with Zoho's docs. None of it has run in a real account. What the docs leave open is printed by `copilot app-profile list`: for example, what Creator and Desk answer when a search finds nothing.
 
 ## Adding another Zoho app
 An app is described by a small JSON file: where it lists its modules and fields, the read-only permissions for that, how Deluge addresses it, and where people build in it.
