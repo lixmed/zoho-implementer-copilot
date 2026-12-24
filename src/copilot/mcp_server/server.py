@@ -479,15 +479,20 @@ def get_app_setup(app: str, part: str | None = None) -> dict:
 
 @_read_tool
 def get_app_links(project: str) -> dict:
-    """Links between CRM, Creator, Books and outside services, found in the Deluge code of CRM and
-    Books and in exported Creator apps. Says which names were checked and which don't exist."""
-    from copilot.apps.service import link_report
-    from copilot.impact.service import org_for
+    """How the client's Zoho apps work together: links between CRM, Creator, Books and outside
+    services, found in the Deluge code of CRM and Books, in exported Creator apps, in webhooks and in
+    lookups between Creator apps. `started_by` says what runs the code, where Zoho shows it. Says
+    which names were checked and which don't exist. `planned`: the integrations of the project's plan
+    and how far each one is. The human gets the same as a page with `copilot overview`."""
+    from copilot.apps import overview, service
 
     p = _project(project)
-    r = link_report(p, _client(org_for(p)), cached=_app_cache())
+    slug = p.info.production_org or p.info.org
+    crm = service.read_crm(_client(slug), _wide(slug)) if slug else None
+    r = service.link_report(p, None, cached=_app_cache(), crm=crm)
     return label("code of the client's Zoho apps", {
         "links": [x.model_dump(exclude={"source_id"}) for x in r.links],
+        "planned": [x.model_dump() for x in overview.planned(p)[0]],
         "creator_fields_with_crm_data": r.crm_fields,
         "read": [s.model_dump() for s in r.sources],
         "not_checked": [n.model_dump() for n in r.not_checked],
@@ -567,6 +572,21 @@ _org_wide: dict[str, Any] = {}  # org -> (loaded at, data): code is kept in memo
 _ORG_WIDE_SECONDS = 600
 
 
+def _wide(slug: str):
+    """Rules, blueprints and functions of a CRM org, read again after a few minutes."""
+    import time
+
+    from copilot.impact import collect
+
+    loaded_at, wide = _org_wide.get(slug, (0.0, None))
+    if wide is None or time.monotonic() - loaded_at > _ORG_WIDE_SECONDS:
+        reader = _client(slug)
+        wide = collect.collect_org(reader, metadata.list_modules(reader))
+        if all(s.status == "checked" for s in wide.sources):  # never keep a failed read
+            _org_wide[slug] = (time.monotonic(), wide)
+    return wide
+
+
 @server.tool(annotations=LOCAL_WRITE)
 def analyze_impact(project: str, change: dict) -> dict:
     """What depends on something the client wants to change. In CRM: workflow rules, field updates,
@@ -586,7 +606,7 @@ def analyze_impact(project: str, change: dict) -> dict:
     If the names fit nothing or several things, returns candidates and a question for the client."""
     import time
 
-    from copilot.impact import collect, service
+    from copilot.impact import service
     from copilot.impact.schema import ChangeIntent
 
     p = _project(project)
@@ -604,13 +624,8 @@ def analyze_impact(project: str, change: dict) -> dict:
         return _impact_answer(p, profiles.title(intent.app or "creator"), result)
     slug = service.org_for(p)
     org, reader = OrgRegistry().get(slug), _client(slug)
-    loaded_at, wide = _org_wide.get(slug, (0.0, None))
-    if wide is None or time.monotonic() - loaded_at > _ORG_WIDE_SECONDS:
-        wide = collect.collect_org(reader, metadata.list_modules(reader))
-        if all(s.status == "checked" for s in wide.sources):  # never keep a failed read
-            _org_wide[slug] = (time.monotonic(), wide)
     apps = linked.load(p, cached=_app_cache())
-    result = service.run(p, intent, org, reader, wide, apps=apps)
+    result = service.run(p, intent, org, reader, _wide(slug), apps=apps)
     return _impact_answer(p, f"Zoho org {slug}", result)
 
 

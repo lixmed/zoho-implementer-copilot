@@ -601,7 +601,7 @@ def cmd_apps_list(args: argparse.Namespace) -> int:
     if not rows:
         print("No other app connected. Run: copilot connect-app books --name 'Client Books'")
     for c in rows:
-        print(f"{c.slug:24} {c.app:8} {c.account:20} {c.stage or 'production':12} {c.name}")
+        print(f"{c.slug:24} {c.account:20} {c.label()}")
     return 0
 
 
@@ -621,22 +621,18 @@ def cmd_apps_remove(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_links(args: argparse.Namespace) -> int:
-    from copilot.apps.service import link_report, render
-    from copilot.impact.service import org_for
+def cmd_overview(args: argparse.Namespace) -> int:
+    from copilot.apps import overview
     from copilot.projects.workspace import open_project
 
     p = open_project(args.project)
-    _, reader = open_read_client(org_for(p))
-    report = link_report(p, reader)
-    md = render(report)
-    out = p.path / "apps" / "links.md"
-    out.parent.mkdir(exist_ok=True)
-    out.write_text(md, encoding="utf-8")
+    crm = p.info.production_org or p.info.org
+    o = overview.load(p, open_read_client(crm)[1] if crm else None)
+    out = overview.save(p, o)
     _utf8_output()
-    print(md)
-    print(f"Saved: {out}")
-    return 3 if report.problems or any(s.status != "checked" for s in report.sources) else 0
+    print(overview.render(o, with_picture=False))
+    print("\n".join([*(f"Saved: {f}" for f in out.files), *out.notes]))
+    return 3 if o.report.problems or any(s.status != "checked" for s in o.report.sources) else 0
 
 
 def cmd_orgs_list(args: argparse.Namespace) -> int:
@@ -1600,9 +1596,12 @@ def build_parser() -> argparse.ArgumentParser:
     ar.add_argument("slug")
     ar.add_argument("--revoke", action="store_true", help="also revoke the token at Zoho")
     ar.set_defaults(func=cmd_apps_remove)
-    li = sub.add_parser("links", help="which code connects CRM, Creator, Books and other services")
-    li.add_argument("project")
-    li.set_defaults(func=cmd_links)
+    ov = sub.add_parser(
+        "overview", aliases=["links"],
+        help="how the client's Zoho apps work together: what passes data to what, and what starts it",
+    )  # fmt: skip
+    ov.add_argument("project")
+    ov.set_defaults(func=cmd_overview)
     im = sub.add_parser(
         "impact", help="what depends on something you want to change in CRM or another Zoho app"
     )

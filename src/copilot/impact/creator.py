@@ -23,8 +23,11 @@ from copilot.impact.code_refs import Code
 from copilot.impact.creator_refs import (
     Finder,
     Place,
+    calls,
     function_place,
     report_place,
+    runners,
+    runs,
     workflow_place,
 )
 from copilot.impact.elsewhere import RANK, Source, finding
@@ -84,7 +87,7 @@ def run(
             f"into {ds_dir(project)}, or connect Creator (copilot connect-app creator)")  # fmt: skip
     try:
         export, live = mine.pick(intent.creator_app or "")
-        app = _merged(export, live)
+        app = creator_app.merged(export, live)
         target = _target(app, intent)
     except UnresolvedError as exc:
         return exc.unresolved.model_copy(update={"sources": list(intent.sources)})
@@ -140,18 +143,6 @@ def _load(project: Project, apps) -> _Apps:
         out.notes.append(f"Older exports of the same app were left out: {', '.join(old)}.")
     out.sources += [s for s in apps.sources if s.area.startswith("Creator apps of")]
     return out
-
-
-def _merged(export: App | None, live: App | None) -> App:
-    """The export says more. The connection knows the link name, and what is new since then."""
-    if export is None or live is None:
-        return export or live
-    export.link = live.link
-    for link, form in live.forms.items():
-        known = export.forms.setdefault(link, creator_app.Form(link, form.label))
-        for name, f in form.fields.items():
-            known.fields.setdefault(name, f).label = f.label  # as people see it now
-    return export
 
 
 def _status_of(project, export, live, mine: _Apps) -> list[SourceStatus]:
@@ -253,25 +244,14 @@ def _evidence(app: App, t: Target, place: Place, positions: set[int], cls: str =
 
 def _references(app: App, t: Target, kind: str) -> list[Finding]:
     finder, out = Finder(app, t, kind), []
-    runs = finder.runs() if app.root else {}
+    called = runs(app) if app.root else {}
     for place, uses in finder.all().items():
         for cls, positions in uses.items():
             severity = creator_severity(cls, kind)
             if severity:
                 out.append(_finding(app, t, kind, place, cls, severity, CREATOR_RULES[cls], _evidence(app, t, place, positions, cls),
-                                    cls in _EXACT, _runners(runs, place.id)))  # fmt: skip
+                                    cls in _EXACT, runners(called, place.id)))  # fmt: skip
     return out
-
-
-def _runners(runs: dict[str, set[Place]], start: str) -> list[str]:
-    """What starts this function, directly or through another one."""
-    found, queue = {}, [start]
-    while queue:
-        for p in runs.get(queue.pop(), ()):
-            if p.id not in found and p.id != start:
-                found[p.id] = p
-                queue.append(p.id)
-    return sorted(p.label + ("" if p.active else " [inactive]") for p in found.values())
 
 
 def _switched_off(app: App, t: Target) -> tuple[list[Finding], list[str]]:
@@ -280,9 +260,9 @@ def _switched_off(app: App, t: Target) -> tuple[list[Finding], list[str]]:
     me, finder, out, notes = workflow_place(w), Finder(app, t, "deactivate_workflow"), {}, []
     severity, rule = CREATOR_WORKFLOW_RULES["runs"]
     functions = {f.link: f for f in app.functions}
-    for name in finder.calls(w):
+    for name in calls(app, app.code.bare[w.node.start : w.node.end]):
         place = function_place(functions[name])
-        others = [x for x in _runners(finder.runs(), place.id) if not x.startswith(me.label)]
+        others = [x for x in runners(runs(app), place.id) if not x.startswith(me.label)]
         text = [f"also run by: {', '.join(others)}" if others else "nothing else that was read runs it"]  # fmt: skip
         f = _finding(app, t, "deactivate_workflow", place, "runs", severity, rule, text, False)
         out[f.id] = f

@@ -394,6 +394,7 @@ def _impact_step(p, units, v2: dict, reader, human) -> None:
 
 def _apps_step(p, units) -> None:
     """Read-only connections to Books and Creator, the link map, and the same change again."""
+    from copilot.apps import overview
     from copilot.apps import service as linked
     from copilot.apps.connection import SCOPES, AppConnection, AppRegistry
     from copilot.apps.setup import ds_dir
@@ -418,10 +419,13 @@ def _apps_step(p, units) -> None:
         "[ok] Books and Creator connected read-only (settings only); the Creator app's export is in apps/"
     )
     profile, reader = open_read_client("acme-live", http=http)
-    report = linked.link_report(p, reader, http)
-    for x in report.links:
+    page = overview.load(p, reader, http)
+    for x in page.report.links:
         problem = f"  <- {'; '.join(x.problems)}" if x.problems else ""
-        print(f"  {x.source:40} {x.text()}{problem}")
+        print(f"  {x.source}: {x.text()}{problem}")
+        print(f"      started by: {'; '.join(x.started_by) or 'nothing found'}")
+    files = overview.save(p, page).files
+    print(f"[ok] how the apps work together, on one page: {' and '.join(f.name for f in files)}")
     source = _uid(load_units(p.requirements_dir), "Please remove the Negotiation")
     again = impact.run(p, ChangeIntent(kind="remove_picklist_value", module="Deals", value="Negotiation", sources=[source]),
                        profile, reader, apps=linked.load(p, http))  # fmt: skip

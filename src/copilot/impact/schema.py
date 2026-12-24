@@ -149,6 +149,9 @@ class FunctionSource(BaseModel):
     by_line: bool = (
         False  # not pure Deluge (a Creator export): a stray quote must not hide the rest
     )
+    label: str | None = None  # how reports name it, if its category and name don't say enough
+    own_app: str | None = None  # the Creator app it is in: a workspace has many
+    started_by: list[str] = Field(default_factory=list)  # as far as it can be seen
 
 
 class Snapshot(BaseModel):

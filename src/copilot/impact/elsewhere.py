@@ -11,7 +11,7 @@ import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from copilot.apps import links, profiles
+from copilot.apps import creator_code, links, profiles
 from copilot.apps.creator_app import App
 from copilot.apps.setup import AppSetup
 from copilot.impact import collect
@@ -84,6 +84,9 @@ def sources(
         for place, part in scripts(x):  # one by one, so the lines shown are of the right script
             place = Place(f"{key}{place.id}", place.label + of, place.active)
             out.append(Source(place, x.text[part.node.start : part.node.end], True, "Creator"))
+        for s in creator_code.scripts(x):  # in a page, or in the form as older exports have it
+            if not s.id.startswith(("workflow:", "function:")):
+                out.append(Source(Place(f"{key}{s.id}", s.label + of), s.code.lstrip("\n"), True, "Creator"))  # fmt: skip
     for app, functions in apps.saved.items():
         for f in functions:
             name = profiles.short(app)

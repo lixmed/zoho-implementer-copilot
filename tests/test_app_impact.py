@@ -446,7 +446,9 @@ def test_the_link_map_shows_saved_functions(suite):  # noqa: F811
     from copilot.orgs.session import open_read_client
 
     links = linked.link_report(p, open_read_client("live")[1]).links
-    assert any(x.source == "People function 'hire'" and (x.app, x.target) == ("CRM", "Contacts") for x in links)  # fmt: skip
+    (x,) = [x for x in links if x.own == "People"]
+    assert x.source == "People function 'hire' (employee), as saved in this project"
+    assert (x.app, x.target, x.started_by) == ("CRM", "Contacts", ["an employee is added"])
 
 
 # ---------------------------------------------------------------- commands, tools and plans
