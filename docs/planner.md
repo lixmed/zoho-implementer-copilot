@@ -9,6 +9,8 @@ uv run copilot project new "Acme Realty" "Phase 1" --org my-dev-org
 # put everything the client sent into the project's requirements/ folder
 uv run copilot project ingest acme-realty/phase-1
 ```
+`copilot status client/project` shows where the project stands at any time: files nobody has read, open questions, what is approved, built and checked, and the next steps with their commands. It only reads the project's files. For what is really in the org it relies on the last `copilot verify`, and says if that is out of date.
+
 `project ingest` shows the sentences it found, what was left out, and which files nobody could read. Which files it reads, and how, is in [client files](client-files.md).
 
 Then in Claude Code (with the MCP server added, see setup.md), use the **`plan_project`** prompt, or just say:

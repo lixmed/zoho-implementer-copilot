@@ -776,6 +776,26 @@ def cmd_project_ingest(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_status(args: argparse.Namespace) -> int:
+    """Only reads the project's files: no call to Zoho."""
+    from copilot.projects.status import render_status, status
+    from copilot.projects.workspace import list_projects, open_project
+
+    _utf8_output()
+    if args.project:
+        print(render_status(status(open_project(args.project))))
+        return 0
+    projects = list_projects()
+    if not projects:
+        print("No projects yet. Run: copilot project new 'Client' 'Project' --org <slug>")
+    for p in projects:
+        s = status(p)
+        plan = "no plan" if s.plan is None else f"plan v{s.plan}" + ("" if s.approved == s.plan else ", not approved")  # fmt: skip
+        done = f", {sum(i.state == 'done' for i in s.items)} of {len(s.items)} done" if s.approved else ""  # fmt: skip
+        print(f"{p.slug:36} {plan}{done}\n    next: {s.next[0].command or s.next[0].what}")
+    return 0
+
+
 def cmd_plan_show(args: argparse.Namespace) -> int:
     from copilot.planner.store import NotApprovedError, load_plan, require_approved_plan
     from copilot.projects.workspace import open_project
@@ -1437,6 +1457,10 @@ def build_parser() -> argparse.ArgumentParser:
     pi = pr_sub.add_parser("ingest", help="extract requirement units from the files")
     pi.add_argument("project")
     pi.set_defaults(func=cmd_project_ingest)
+
+    st = sub.add_parser("status", help="where a project stands and what to do next")
+    st.add_argument("project", nargs="?", help="without it: all projects")
+    st.set_defaults(func=cmd_status)
 
     pl = sub.add_parser("plan", help="review, approve, diff and export plans")
     pl_sub = pl.add_subparsers(dest="plan_cmd", required=True)

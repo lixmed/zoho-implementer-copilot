@@ -11,7 +11,6 @@ appended to <name>.history.json, which gives "passed on first placement" for the
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import time
@@ -164,8 +163,7 @@ def _subst(value, record_id: str | None):
     return value
 
 
-def code_sha(code: str) -> str:
-    return hashlib.sha256(code.strip().encode()).hexdigest()[:12]
+code_sha = handoff.code_sha
 
 
 # ---------------------------------------------------------------- run

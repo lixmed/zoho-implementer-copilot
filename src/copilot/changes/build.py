@@ -82,6 +82,7 @@ class ChangeSet(BaseModel):
     errors: list[str] = Field(default_factory=list)
     zoho_org_id: str | None = None
     signature: str | None = None  # by the human's key, from the moment something was applied
+    changed_at: datetime | None = None  # last time it was applied from, or rolled back
 
     @property
     def credits(self) -> int:

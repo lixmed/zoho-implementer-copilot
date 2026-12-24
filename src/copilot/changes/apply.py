@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +54,7 @@ def _signed_bytes(data: dict) -> bytes:
 
 
 def save(project: Project, cs: ChangeSet, key: UnlockedKey | None = None, **extra: Any) -> Path:
+    cs.changed_at = datetime.now(UTC)
     if key:
         cs.signature = key.sign(_signed_bytes(cs.model_dump(mode="json")))
     folder = changesets_dir(project) / cs.id

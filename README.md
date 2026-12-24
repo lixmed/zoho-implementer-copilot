@@ -122,6 +122,8 @@ copilot doctor
 copilot client set --dc us
 copilot connect --name "My Dev Org" --env developer
 ```
+`copilot status` shows where every client project stands, and the next step for each.
+
 Then add it to Claude Code:
 ```powershell
 claude mcp add zoho-copilot -- copilot serve

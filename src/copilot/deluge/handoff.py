@@ -9,6 +9,7 @@ handoff/
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import threading
@@ -274,6 +275,15 @@ def save_function(project: Project, name: str, code: str, tests: list[TestCase])
     _write_whole(dg, render_header(plan, fn) + "\n" + code)
     write_connections_md(project, plan)
     return {"saved": str(dg), "tests": len(tests)}
+
+
+def code_sha(code: str) -> str:
+    return hashlib.sha256(code.strip().encode()).hexdigest()[:12]
+
+
+def has_tests(project: Project, name: str) -> bool:
+    path = handoff_dir(project) / f"{name}.tests.json"
+    return path.exists() and bool(json.loads(path.read_text("utf-8")))
 
 
 def load_function_code(project: Project, name: str) -> str:

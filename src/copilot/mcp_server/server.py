@@ -164,6 +164,16 @@ def list_projects() -> list[dict]:
 
 
 @_read_tool
+def get_project_status(project: str) -> dict:
+    """Where a project stands: files nobody has read, plan and approval, what is built, checked and
+    left to do, and in `next` the steps in order. `who` says whose step it is: "agent" is you, "you"
+    is the human. Read from the project's files, not from Zoho. Never run a step of the human."""
+    from copilot.projects.status import status
+
+    return label("project files", status(_project(project)).model_dump(mode="json"))
+
+
+@_read_tool
 def get_requirements(project: str) -> dict:
     """Requirement units for a project. Each has an id (e.g. 'kickoff:3') that plan items
     MUST cite in `sources`. Contact details are masked, and people in a chat are "person 1".

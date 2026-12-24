@@ -155,7 +155,7 @@ def confirm(project: Project, prepared: Confirmation, key: UnlockedKey) -> Confi
     return signed
 
 
-def _apply_confirmations(
+def apply_confirmations(
     project: Project, plan: Plan, org: str, checks: list[ItemCheck]
 ) -> list[str]:
     public, notes = keys.public_key(), []
@@ -179,6 +179,11 @@ def _apply_confirmations(
             check.status = "confirmed_by_hand"
             check.evidence.append(f"confirmed by {c.confirmed_by} on {c.confirmed_at:%Y-%m-%d}: {c.note}")  # fmt: skip
     return notes
+
+
+def last_confirmation(project: Project, org: str, items: set[str]) -> datetime | None:
+    rows = [c for c in _load_confirmations(project) if c.org == org and c.item_id in items]
+    return max((c.confirmed_at for c in rows), default=None)
 
 
 # ---------------------------------------------------------------- verify
@@ -225,7 +230,7 @@ def verify(project: Project, org: OrgProfile, reader) -> tuple[VerifyReport, boo
         apps = linked.load(project).setups
     checks = check_items(plan, state, codes, saved, tests, apps, _exports(project))
     _from_browser(project, plan, checks)
-    notes = _apply_confirmations(project, plan, org.slug, checks)
+    notes = apply_confirmations(project, plan, org.slug, checks)
     _from_changesets(project, org.slug, checks)
     newest = store.versions(project)[-1]
     if newest != plan.version:
