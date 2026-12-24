@@ -3,7 +3,7 @@
 Both commands only read. Tested on a fake Zoho only.
 
 ## `copilot verify client/project`
-Compares the org with the approved plan and writes a report per requirement (`verify/verify.vN.md`), with the evidence. `--live` checks the production org instead, for example after the sandbox was deployed.
+Compares the org with the approved plan and writes a report per requirement (`verify/verify.vN.md`), with the evidence. `--live` checks the production org instead, for example after the sandbox was deployed. It also compares the linked live accounts of the other apps, and expects their ids in the code. Without a CRM org, only the other apps are compared.
 
 | Status | Meaning |
 |---|---|

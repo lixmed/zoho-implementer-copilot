@@ -55,9 +55,9 @@ python -m uv run copilot impact test/real --creator-app "<app name>" --kind dele
 ```
 Compare the report with what you know about the app: what is missing, and what is wrong?
 ```powershell
-python -m uv run copilot links test/real
+python -m uv run copilot overview test/real
 ```
-Check: are all links you know of there? Does "What was read" say `checked` for Books functions? If not, the function format differs from Zoho's file.
+Check: are all connections you know of there, and is "What starts it" right? If "What this can't show" names Books functions, their format differs from Zoho's file.
 
 People (read-only):
 ```powershell

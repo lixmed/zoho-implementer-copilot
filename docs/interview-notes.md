@@ -49,6 +49,15 @@ An agent does it in the browser, in a development environment, after I start a s
 **Q: Clients link CRM with Creator and Books. Does it understand that?**
 It reads Creator's and Books' setup, read-only, and finds the links in the Deluge code of all three apps. A CRM function writing to a Creator form gets checked against that form's real fields, including required ones. Creator has no API for its scripts, so it reads the app's exported file instead, and says how old that file is. Built-in syncs have no API at all, and every report says that it didn't see them.
 
+**Q: Someone takes over a client from a colleague. What do they get?**
+`copilot overview` writes one page: which function, script or webhook passes data to which app, what starts it, what is planned, and which names in the code are wrong. It says what it can't know, too. For example, Zoho lists the workflows in Books, but not which function each one runs, so the page names the possible ones instead of picking one.
+
+**Q: What usually goes wrong when a tested integration goes live?**
+The id of the Books organization is written in the code. You test against a test organization, deploy the sandbox, and the live CRM keeps writing to the test one. My tool finds such ids, writes the live version of the code, and lists what to replace after the deploy. `verify --live` then expects the live id.
+
+**Q: Does it need Zoho CRM?**
+No. A project can be only Books and Creator, for example. That took some work, because everything was first built around a CRM org.
+
 ## Phase 8: Packaging and demo
 
 **Q: How would I try your project without a Zoho account?**

@@ -52,7 +52,7 @@ copilot impact acme/crm --app people --kind delete_form --module Asset --sources
 | Read from | What |
 |---|---|
 | The app's connection | modules, forms and fields. People: which form a lookup points to and which field it shows. Books: options of custom fields, functions |
-| CRM and Books functions, exported Creator apps | code that uses the module, by task or by URL. A Books custom field counts under its API name, its id and its label |
+| CRM and Books functions, exported Creator apps (workflows, functions, pages, and the forms of older exports) | code that uses the module, by task or by URL. A Books custom field counts under its API name, its id and its label |
 | This project's own files | functions it wrote for apps that have no API to read them back, as last saved |
 | Zoho's API docs | the fields that Books and Inventory come with, because their settings list only custom fields |
 

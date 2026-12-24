@@ -55,6 +55,7 @@ This compares the latest version against the last version you signed. The change
 - **In an order that works:** connections, then fields, functions, buttons, rules and at last a try of each integration. `depends_on` in the plan changes the order.
 - **Nothing is left out:** what waits for a client's answer is at the end, with the question.
 - **`live` instead of `steps`** lists the whole plan, for a live org without a sandbox to deploy from. Rules stay off until everything they use is there. Creator apps are published from Development, not built twice.
+- **Code with the id of a test account** is written again for the [live account](apps.md#test-accounts-and-live-accounts), and the list says which functions to replace.
 - The menu names come from Zoho's help pages (December 2026) and can change. Only the Creator steps were tried in a real account.
 
 ## How traceability works

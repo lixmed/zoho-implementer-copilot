@@ -14,6 +14,43 @@
 
 One plan can hold work for all of them, and you approve it once. `copilot apply` builds the CRM and Books parts. For the others, start a [browser session](browser-build.md) or follow the [click list](planner.md#click-lists-for-you). Afterwards, `copilot verify` checks the fields in every connected app.
 
+## How the apps work together, on one page
+```powershell
+copilot overview client/project
+```
+Writes `apps/overview.md`, with a picture, and `exports/overview.docx`. For whoever takes over a client, or has to explain the setup:
+
+- **Connections:** which function, Creator script or webhook passes something to another app, what it creates, updates or reads there, through which connection, and what starts it. Lookups between two Creator apps are listed too.
+- **To fix:** names in the code that don't exist in the other app.
+- **Planned:** the integrations of the project's plan, and how far each one is.
+- **What is in each app:** its own fields and modules, workflows, functions, and in Creator the forms with what they look up.
+- **What it can't show,** and why.
+
+What starts a connection is only as exact as Zoho's data:
+
+| Code in | What the page can say |
+|---|---|
+| CRM | the workflow rules, blueprints and other functions that run it. For a button or a schedule only that it is one |
+| Books | only the module. Zoho lists workflows and buttons, but not which function each one runs, so the page names the possible ones |
+| Creator | the form and event, the button, the schedule or the page, from the exported file |
+| Other apps | what the plan says, for functions of this project |
+
+It only reads. The exit code is 3 if a name is wrong or something couldn't be read. The AI gets the same through `get_app_links`.
+
+## A client without Zoho CRM
+Create the project without `--org`, and link the apps. The plan, the approval, building in Books, the lists, `verify` and `status` work as usual. `copilot drift` only exists for CRM.
+
+## Test accounts and live accounts
+Link both. The plan is checked against the test account and built there. The live one is only read, by `copilot verify client/project --live`.
+```powershell
+copilot connect-app books --name "Test Books" --test --allow-writes
+copilot connect-app books --name "Client Books"
+copilot project link client/project --app test-books --app client-books
+```
+- **The id of a Books organization is part of the code.** Deploying a sandbox or publishing a Creator app takes the code along as it is, so it would keep writing to the test organization. `copilot plan export client/project live` therefore writes the code with the live id into `handoff/live`, and its list says which functions to replace, and when.
+- **Without a linked live account** the list warns that the code still has the test id.
+- **A test run that could write to a live account** asks you every time, and so does code whose organization can't be seen.
+
 ## Integrations between apps
 An `integration` item in the plan says: when this happens in one app, create or update a record in another, with this field mapping. Any app can be the source or the target.
 
@@ -101,7 +138,7 @@ The profiles that come with the tool are in `src/copilot/apps/builtin`. What is 
 
 ## What it does
 - **Shows the setup to the AI:** Creator apps with their forms, fields and reports. Books custom fields, custom modules, workflows, buttons, schedulers, webhooks and functions.
-- **Maps the links** between CRM, Creator, Books and outside services, found in the Deluge code of all three. Each link says whether its names were checked against the connected app (`copilot links`, MCP `get_app_links`).
+- **Maps the links** between CRM, Creator, Books and outside services, found in the Deluge code of all three ([overview](#how-the-apps-work-together-on-one-page), MCP `get_app_links`). Each link says whether its names were checked against the connected app.
 - **Finds problems in the links:** a Creator form, report or app that doesn't exist, a form field that doesn't exist, a required form field the code leaves empty, and a Books custom field or module that doesn't exist.
 - **Adds them to impact reports.** A Books function or Creator script that uses the CRM field or option is a finding like any CRM function. A CRM function that also writes to Books or Creator says so.
 - **Checks new Deluge code:** `check_deluge` reports names that don't exist in any connected app.
@@ -113,7 +150,7 @@ copilot connect-app creator --name "Client Creator"
 copilot connect-app people --name "Client People"
 copilot connect-app books --name "Test Books" --test --allow-writes   # may be built in
 copilot project link client/project --app client-books --app client-creator
-copilot links client/project
+copilot overview client/project
 ```
 You see the permissions and the list of organizations or workspaces, and type the one to connect. Use `--stage development` for a Creator development environment.
 
@@ -143,11 +180,11 @@ What reaches the AI is limited too: Books webhooks only by host (their URLs can 
 |---|---|
 | Books custom fields, workflows, functions, webhooks, buttons, schedulers | Zoho publishes OpenAPI files for them, but they aren't in the menu of its API docs. The answer for one function is only described as "object". The code is read from `script`, the name used when creating one. If it's missing, the function counts as not checked |
 | Books module names | Zoho names `invoice`, `contact`, `bill` and `expense` for fields. The others (`salesorder`, `estimate`, ...) follow the same pattern, but are unverified. A wrong one shows up as not read |
-| Creator export format | The tool finds the scripts that use CRM by their braces. A form definition inside the same block can cause a false match |
+| Creator export format | Zoho doesn't document it. Scripts are found by their brackets: in workflows, functions and pages, and in the forms of older exports. Code in a layout this tool doesn't know is still searched, but named only by its lines |
 | Books writes | The request shapes are from the same unlisted spec files. The answer for a new function is described only as "object", so its id is looked for under the names Books uses in lists. If none is found, the step counts as failed |
 | People | The forms API pages ask for `ZOHOPEOPLE.form.READ`, the scopes page lists `ZOHOPEOPLE.forms.READ`. The second is requested. People has its own host per data centre (`people.zoho.com` is documented; others are assumed by pattern) |
 | Hosts outside the US | Apps with their own host (People, Desk, Recruit) follow the pattern `desk.zoho.eu`. Mostly only the US host is documented |
 | Menu paths in the handoff pack | Taken from Zoho's help pages, which change between versions |
 | Built-in syncs | The CRM integration in Books, Zoho Flow and similar are settings without a public API, so they aren't seen. Every report says so |
 
-Run `copilot check-org` and `copilot links` on a real account to see where the fakes were wrong.
+Run `copilot check-org` and `copilot overview` on a real account to see where the fakes were wrong.

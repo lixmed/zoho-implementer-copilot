@@ -68,6 +68,7 @@ The ones marked * ask for your passphrase, so you run them yourself.
 copilot workspace set C:/Users/you/ZohoProjects
 copilot project new "Client" "Project" --org my-sandbox --production-org client-live
 copilot project link client/project --production-org client-live   # for an existing project
+copilot project new "Client" "Project"       # a client without Zoho CRM: link the other apps
 copilot project ingest client/project
 copilot impact client/project                # repeat the impact analyses, read-only
 copilot plan approve client/project          # *
@@ -78,7 +79,7 @@ copilot verify client/project                # is it in the org as approved? rea
 copilot drift client/project                 # what changed since then? read-only
 copilot check-org my-org                     # does this org answer as Zoho's docs say? read-only
 copilot connect-app books --name "Client Books"   # also creator; read-only, see apps.md
-copilot links client/project                 # which code connects the apps
+copilot overview client/project              # how the apps work together, on one page
 copilot app-profile list                     # which Zoho apps can be connected
 copilot build start client/project --app creator  # * let an agent build in the browser
 copilot deluge loop client/project my_function  # *

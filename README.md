@@ -42,9 +42,10 @@ flowchart LR
 6. **Apply as a change set.** It previews every API call and its credits, applies after you confirm and enter your passphrase, stops at the first failure, and rolls back softly (hide or deactivate, never delete data). → [builder](docs/builder.md)
 7. **Prove it.** `copilot verify` compares the org with the approved plan and gives each requirement a status with evidence. Handoff items stay open until you sign for them. `copilot drift` shows what changed since, and which requirements it touches. → [verify](docs/verify.md)
 8. **Test in the sandbox.** Automation logic is written as a testable core function. Fake test records are created, checked and always cleaned up. The agent fixes failures, and you confirm each re-push. → [test loop](docs/test-loop.md)
-9. **Work across Zoho apps.** One plan can cover CRM, Books, Creator, People, Desk, Recruit, Inventory, Bigin, and any other Zoho app you describe in a small file. Integrations between them create or update records, look up the customer and the items, and copy the lines of an order. They are checked on both sides, and their Deluge is generated. Where Zoho has no API for building, an AI agent can do the approved steps in your browser, in a development or test account, after you start a session. You publish. → [apps](docs/apps.md), [browser builds](docs/browser-build.md)
-10. **Hand off the rest.** What Zoho has no API for (connections, validation rules, blueprints…) becomes a click list: where to click, what to enter, in an order that works. A second one covers going live without a sandbox. → [click lists](docs/planner.md#click-lists-for-you)
-11. **Write to the client.** The scope to sign, a test script and change requests come as Word files, in English or Arabic, with your letterhead. They quote the client's own sentences and say what each one gets. → [documents](docs/planner.md#documents-for-the-client)
+9. **See how the apps work together.** `copilot overview` puts it on one page: which function or script passes data to which app, what starts it, what is planned, which names in the code are wrong, and what no API shows. → [overview](docs/apps.md#how-the-apps-work-together-on-one-page)
+10. **Work across Zoho apps.** One plan can cover CRM, Books, Creator, People, Desk, Recruit, Inventory, Bigin, and any other Zoho app you describe in a small file. Integrations between them create or update records, look up the customer and the items, and copy the lines of an order. They are checked on both sides, and their Deluge is generated. Where Zoho has no API for building, an AI agent can do the approved steps in your browser, in a development or test account, after you start a session. You publish. It also works for clients without Zoho CRM. → [apps](docs/apps.md), [browser builds](docs/browser-build.md)
+11. **Hand off the rest.** What Zoho has no API for (connections, validation rules, blueprints…) becomes a click list: where to click, what to enter, in an order that works. A second one covers going live, with the ids of the live accounts already in the code. → [click lists](docs/planner.md#click-lists-for-you)
+12. **Write to the client.** The scope to sign, a test script and change requests come as Word files, in English or Arabic, with your letterhead. They quote the client's own sentences and say what each one gets. → [documents](docs/planner.md#documents-for-the-client)
 
 ## Safety model: rules in the server, not in the prompt
 
@@ -109,7 +110,7 @@ The API research that shaped all of it: [docs/zoho-api-coverage.md](docs/zoho-ap
 | OAuth with PKCE, localhost redirect, all data centres | ✅ real org. Found and fixed a Zoho quirk: PKCE verifiers containing `.` or `~` intermittently fail. |
 | Free/trial org detection (reports itself as "production") | ✅ real org. Accepted as `test` only if unpaid and you type its id. |
 | All 11 metadata read tools | ✅ real org |
-| Other Zoho apps: reading, integrations, Books building, browser builds | ⏳ tested against fakes built from Zoho's docs. Creator functions and form workflows were also built and run in a real account, in the browser |
+| Other Zoho apps: reading, overview, integrations, Books building, browser builds | ⏳ tested against fakes built from Zoho's docs. Creator functions and form workflows were also built and run in a real account, in the browser |
 | Change-impact analysis, delivery check, drift | ⏳ tested against a fake built from Zoho's docs. [How to test it for real](docs/real-org-test.md) |
 | Deluge function create via API | ⏳ the free tier has no custom functions; waiting for a paid sandbox |
 | Read-only connection to a production org | ⏳ tested against a fake |
@@ -146,9 +147,10 @@ Step-by-step guide: [docs/setup.md](docs/setup.md). Testing for free: [docs/test
 | – | Change-impact analysis in Books, Inventory, People and other apps, and for planned integrations | ✅ (fake only) |
 | 6 | Evaluation: [engine numbers](docs/evals.md) in CI, model evals opt-in | engine ✅, model evals not run yet |
 | – | Proof of delivery, drift, pre-sale scope | ✅ (fake only) |
+| – | Overview of all apps, projects without CRM, live ids in the code | ✅ (fake only) |
 | 7 | Read-only production connections ✅, credit budgets | partly |
 
-**Tests:** 800+ tests including a full end-to-end "story" (connect → plan → approve → Deluge → test loop → apply → rollback → change request → revoke). They run on Windows and Linux in CI.
+**Tests:** 900+ tests including a full end-to-end "story" (connect → plan → approve → Deluge → test loop → apply → rollback → change request → revoke). They run on Windows and Linux in CI.
 
 **Stack:** Python 3.12 · MCP Python SDK 2.x · httpx · pydantic · keyring · SQLite · pytest + respx · ruff · uv · GitHub Actions.
 
