@@ -140,6 +140,15 @@ def test_status_says_what_a_deployed_sandbox_still_has(built, suite):  # noqa: F
     assert "live" in render_status(s)
 
 
+def test_the_list_says_which_code_to_replace_after_a_deploy(built, suite):  # noqa: F811
+    p = add_live_books(suite, built)
+    org = OrgRegistry().get("dev")
+    OrgRegistry().upsert(org.model_copy(update={"environment": "sandbox"}))
+    intro = render_click_list(p, store.load_plan(p), live=True).split("## 1.")[0]
+    assert "After the deploy" in intro and "`push_it`" in intro
+    assert "send_invoice" not in intro and "renumber" not in intro  # not in the CRM sandbox
+
+
 # ---------------------------------------------------------------- tests must not surprise the client
 
 

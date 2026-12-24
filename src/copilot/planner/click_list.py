@@ -304,16 +304,24 @@ def _together(i) -> tuple:
     return (i.id,)
 
 
-def _intro(project: Project, live: bool) -> list[str]:
+def _intro(project: Project, plan: Plan, live: bool, swaps: dict) -> list[str]:
+    """`swaps`: the functions with the id of a test account in them."""
     org = OrgRegistry()
     build = org.get(project.info.org) if project.info.org else None
+    crm = any(i.kind == "function" for i in plan.items)
     if not live:
         where = f" In the org '{build.name}' ({build.environment})." if build else ""
-        return [f"What no API can do, in an order that works.{where} The rest is built by `copilot apply` and `copilot deluge push`.", ""]  # fmt: skip
-    out = ["Everything in the plan, in an order that works, for a live org without a sandbox to deploy from. "
-           "Start when the client has tried it and agreed. This tool never writes to a live org.", ""]  # fmt: skip
+        rest = "`copilot apply`" + (" and `copilot deluge push`" if crm else "")
+        return [f"What no API can do, in an order that works.{where} The rest is built by {rest}.", ""]  # fmt: skip
+    whose = "a live org without a sandbox to deploy from" if build else "the client's live accounts"
+    out = [f"Everything in the plan, in an order that works, for {whose}. "
+           "Start when the client has tried it and agreed. This tool never writes to a live account.", ""]  # fmt: skip
     if build and build.environment == "sandbox":
         out += [f"**You built in a sandbox, so deploy it instead:** {SANDBOX}. Use this list only for what stays behind.", ""]  # fmt: skip
+        mine = {i.name for i in plan.items if i.kind == "function"}
+        if names := [f"`{n}`" for n in swaps if n.removesuffix(handoff.CORE_SUFFIX) in mine]:
+            out += [f"**After the deploy, replace the code of {', '.join(names)}.** It still has the id of a test account in it. "
+                    "The step for each function below says where the right code is.", ""]  # fmt: skip
     return [
         *out,
         "Back up the data first if anything here changes a field that is already in use.",
@@ -332,7 +340,7 @@ def render_click_list(project: Project, plan: Plan, live: bool = False) -> str:
             waits[i.id] = f"it needs {title[need[0]]} ({need[0]})"
 
     build = _List(project, plan, live)
-    out = [f"# {'Going live' if live else 'Steps by hand'}: {project.slug} (plan v{plan.version})", "", *_intro(project, live)]  # fmt: skip
+    out = [f"# {'Going live' if live else 'Steps by hand'}: {project.slug} (plan v{plan.version})", "", *_intro(project, plan, live, build.swaps)]  # fmt: skip
     now = [i for i in todo if i.id not in waits]
 
     def key(i) -> tuple:
@@ -357,8 +365,8 @@ def render_click_list(project: Project, plan: Plan, live: bool = False) -> str:
         rules = [i.title for i in now if i.kind == "workflow"]
         out += ["## At the end", ""]
         out += [f"- Switch the workflow rules on, one by one: {', '.join(rules)}."] if rules else []
-        return "\n".join([*out, f"- `copilot verify {project.slug} --live` compares the live org with the plan, "
-                          "once it is connected (read-only) and linked.", ""])  # fmt: skip
+        what = "the live org with the plan, once it is" if project.info.org else "the live accounts with the plan, once they are"  # fmt: skip
+        return "\n".join([*out, f"- `copilot verify {project.slug} --live` compares {what} connected (read-only) and linked.", ""])  # fmt: skip
     example = next((i.id for i in now), "P-001")
     return "\n".join([*out, "## Afterwards", "",
                       f"- `copilot verify {project.slug}` compares what is there with the plan.",

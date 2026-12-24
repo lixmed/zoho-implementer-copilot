@@ -203,6 +203,15 @@ def test_going_live_without_crm(project, suite, monkeypatch):  # noqa: F811
     assert s.live_checked and not s.live_checked.problems and "It is live" in render_status(s)
 
 
+def test_the_lists_do_not_send_people_to_crm(project):
+    approved(project)
+    plan = store.load_plan(project)
+    steps, live = (render_click_list(project, plan, live=x) for x in (False, True))
+    assert "copilot apply" in steps.split("## 1.")[0] and "deluge push" not in steps
+    assert "sandbox" not in live.split("## 1.")[0] and "live org " not in live
+    assert "live accounts" in live.split("## At the end")[1]
+
+
 # ---------------------------------------------------------------- where a connection is made
 
 
