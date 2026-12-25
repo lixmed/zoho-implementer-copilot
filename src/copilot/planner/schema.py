@@ -197,19 +197,96 @@ OtherApp = Annotated[
 ]  # fmt: skip
 
 
-class AppFieldItem(_Item):
-    """A field in another Zoho app. Books: built through the API (experimental). Every other app: a
-    step in the handoff pack, done by hand or by an agent in the browser."""
+class AppField(BaseModel):
+    """A field in another Zoho app."""
+
+    model_config = ConfigDict(extra="forbid")
+    label: str
+    data_type: str = Field(description="books: string, number, amount, date, dropdown, check_box, multiline, email, url, "
+                           "phone, percent, decimal, lookup, formula; creator: single line, multi line, number, decimal, "
+                           "currency, date, date-time, dropdown, radio, checkbox, decision box, email, phone, name, address, "
+                           "lookup, subform, ...; other apps: as in their UI")  # fmt: skip
+    name: str | None = Field(
+        default=None, pattern=r"^[A-Za-z]\w*$",
+        description="creator: link name. Left out, it is the label with _ for spaces. Books makes its own: cf_<label>",
+    )  # fmt: skip
+    options: list[str] = Field(default_factory=list)
+    required: bool = False
+    unique: bool = Field(default=False, description="no two records may have the same value")
+    lookup_to: str | None = Field(
+        default=None, pattern=r"^[\w/-]+$",
+        description="lookup: what it points to. books: contact, item, invoice, cm_contract; creator: '<app>/<form>'",
+    )  # fmt: skip
+    lookup_shows: list[str] = Field(default_factory=list, description="creator lookup: the fields of that form to show, by link name")  # fmt: skip
+    related_list: str | None = Field(
+        default=None, max_length=75, description="books lookup: the list that the other record gets, e.g. 'Contracts' on a customer")  # fmt: skip
+    default: str | None = None
+    formula: str | None = Field(default=None, max_length=1000)
+    max_length: int | None = Field(default=None, ge=1)
+    help_text: str | None = Field(default=None, max_length=255)
+    currency: str | None = Field(
+        default=None,
+        pattern=r"^[A-Z]{3}$",
+        description="creator currency field: EGP. Left out: USD",
+    )
+    columns: list[AppField] = Field(
+        default_factory=list, description="creator subform: its columns"
+    )
+
+
+class AppFieldItem(_Item, AppField):
+    """A field in a form or module that another Zoho app already has. Books: built through the API
+    (experimental). Every other app: a step in the handoff pack, done by hand or by an agent in the
+    browser. The fields of a new form or module belong into its app_module item."""
 
     kind: Literal["app_field"] = "app_field"
     app: OtherApp
     where: str = Field(description="books: entity such as invoice or contact; creator: "
                        "'<app link name>/<form link name>'; other apps: the form or module name from get_app_setup")  # fmt: skip
+
+
+class Condition(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    field: str = Field(pattern=r"^\w+(\.\w+)?$")
+    comparator: Literal["equal", "not_equal", "contains", "greater_than", "less_than", "empty", "not_empty"]  # fmt: skip
+    value: str = Field(default="", description="not used with empty and not_empty")
+
+
+class AppReport(BaseModel):
+    """creator: a list of the form's records, for the menu of the app."""
+
+    model_config = ConfigDict(extra="forbid")
     label: str
-    data_type: str = Field(description="books: string, number, amount, date, dropdown, check_box, "
-                           "multiline, email, url, phone, percent, decimal; other apps: as in their UI")  # fmt: skip
-    options: list[str] = Field(default_factory=list)
-    required: bool = False
+    columns: list[str] = Field(
+        default_factory=list, description="link names. Left out: every field"
+    )
+    conditions: list[Condition] = Field(default_factory=list, description="only records for which all of these are true")  # fmt: skip
+
+
+class AppModuleItem(_Item):
+    """A new form or module in another Zoho app, together with its fields. Books: a custom module, made
+    through the API (experimental). Creator: a form. If its app is new too, the app comes as a file to
+    import. Every other app: a step in the handoff pack."""
+
+    kind: Literal["app_module"] = "app_module"
+    app: OtherApp
+    where: str = Field(
+        pattern=r"^[\w-]+(/[A-Za-z]\w*)?$",
+        description="its name in the app. creator: '<app link name>/<form link name>', also when the app is new: "
+        "leave-desk/Leave_Request; books: cm_contract; other apps: the form or module name",
+    )  # fmt: skip
+    label: str = Field(description="what people see, for one record: 'Leave Request'")
+    plural: str | None = Field(default=None, description="'Leave Requests'")
+    app_label: str | None = Field(default=None, description="creator: the name of the new app, on its first form")  # fmt: skip
+    time_zone: str | None = Field(
+        default=None, pattern=r"^[A-Za-z_]+(/[A-Za-z_+-]+)+$",
+        description="creator: the time zone of the new app, on its first form: Africa/Cairo. Its schedules follow it",
+    )  # fmt: skip
+    record_name: str | None = Field(
+        default=None, max_length=30, description="books: the label of the text field that every record starts with, e.g. 'Contract No.'")  # fmt: skip
+    description: str | None = Field(default=None, max_length=150)
+    fields: list[AppField] = Field(default_factory=list)
+    reports: list[AppReport] = Field(default_factory=list, description="creator only. One list with every field is always made")  # fmt: skip
 
 
 class AppFunctionItem(_Item):
@@ -289,6 +366,9 @@ class LineMap(BaseModel):
 
 
 AnyApp = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{1,30}$", description="crm, or an app from list_apps")]  # fmt: skip
+Link = Annotated[str | None, Field(pattern=r"^[a-z][a-z0-9_]{0,49}$")]
+LINK = ("connection link name. Leave it out where the app's own tasks take none: code in Creator that writes "
+        "to CRM, People or Inventory")  # fmt: skip
 
 
 class IntegrationItem(_Item):
@@ -309,7 +389,10 @@ class IntegrationItem(_Item):
     function: str = Field(
         pattern=r"^[a-z][a-z0-9_]*$", description="name of the function item with the code"
     )
-    connection: str = Field(pattern=r"^[a-z][a-z0-9_]{0,49}$", description="connection link name")
+    connection: Link = Field(default=None, description=LINK)
+    source_connection: Link = Field(
+        default=None, description="code in Books only: the connection to Books itself, when `connection` goes to "
+        "another app. Needed to write back to the record, and to read a record of a custom module")  # fmt: skip
     mapping: list[FieldMap] = Field(min_length=1)
     lines: LineMap | None = Field(default=None, description="for records with lines: invoices, orders, subforms")  # fmt: skip
     store_id_in: str | None = Field(
@@ -331,6 +414,86 @@ class IntegrationItem(_Item):
     )  # fmt: skip
     result_in: str | None = Field(
         default=None, pattern=r"^\w+$", description="text field of the source record for the outcome, so failures are seen")  # fmt: skip
+
+
+class AppWorkflowItem(_Item):
+    """What starts a function in another Zoho app. Books: a workflow rule, made through the API and
+    always switched off; a person switches it on. Creator: part of the app file, or a step by hand."""
+
+    kind: Literal["app_workflow"] = "app_workflow"
+    app: OtherApp
+    where: str = Field(pattern=r"^[\w/-]+$", description="entity, module or form, as in app_field")
+    trigger: Literal["create", "edit", "create_or_edit", "delete", "field_input", "button", "schedule"] = Field(
+        description="field_input: somebody fills in a field of the open form. button: on each record of the list")  # fmt: skip
+    on_fields: list[str] = Field(
+        default_factory=list, description="field_input: the field. edit: only when one of these changes")  # fmt: skip
+    conditions: list[Condition] = Field(
+        default_factory=list, description="all have to be true. The function's code checks them first")  # fmt: skip
+    runs: str = Field(pattern=r"^[a-z][a-z0-9_]*$", description="name of the app_function item it starts")  # fmt: skip
+    label: str | None = Field(default=None, max_length=30, description="button: its text")
+    every: Literal["hour", "day", "week", "month"] | None = Field(default=None, description="schedule: how often")  # fmt: skip
+    at: str | None = Field(
+        default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$", description="schedule: 06:00"
+    )
+
+
+class CommandItem(_Item):
+    """When something happens in one Zoho app, tell another one to do something that is more than
+    writing a record: add a leave, check somebody in, void an invoice. What each app can be told is in
+    get_app_operations. The code lives in `function`; draft_integration writes its first version."""
+
+    kind: Literal["command"] = "command"
+    source_app: AnyApp
+    source_where: str = Field(
+        pattern=r"^[\w/-]+$", description="module, form or entity; creator: '<app>/<form>'"
+    )
+    event: str = Field(description="what starts it, e.g. 'the request is approved'")
+    target_app: AnyApp
+    operation: str = Field(pattern=r"^[a-z][a-z0-9_]*$", description="from get_app_operations, e.g. add_leave")  # fmt: skip
+    function: str = Field(
+        pattern=r"^[a-z][a-z0-9_]*$", description="name of the function item with the code"
+    )
+    connection: Link = Field(default=None, description="connection link name. Commands always need one")  # fmt: skip
+    source_connection: Link = Field(
+        default=None, description="code in Books only: the connection to Books itself, when `connection` goes to "
+        "another app. Needed to write back to the record, and to read a record of a custom module")  # fmt: skip
+    mapping: list[ValueMap] = Field(default_factory=list, description="`target` is an argument of the operation")  # fmt: skip
+    store_id_in: str | None = Field(
+        default=None, pattern=r"^\w+$",
+        description="field of the source record that keeps the id of what was made. When it is filled, nothing is done",
+    )  # fmt: skip
+    result_in: str | None = Field(
+        default=None, pattern=r"^\w+$", description="text field of the source record for the outcome, so failures are seen")  # fmt: skip
+
+
+class PullItem(_Item):
+    """Read records of another Zoho app into this one. `target_app` runs the code and keeps the data.
+    sync: on a schedule, every record becomes or updates one here. fill: somebody types a value into the
+    open form, and the matching record fills in the rest."""
+
+    kind: Literal["pull"] = "pull"
+    mode: Literal["sync", "fill"]
+    source_app: AnyApp
+    source_where: str = Field(
+        pattern=r"^[\w/-]+$", description="where the records are: employee, Contacts, contact"
+    )
+    target_app: AnyApp
+    target_where: str = Field(
+        pattern=r"^[\w/-]+$", description="where they go; creator: '<app>/<form>'"
+    )
+    event: str = Field(description="when it happens, e.g. 'every night' or 'the mail address is typed in'")  # fmt: skip
+    function: str = Field(
+        pattern=r"^[a-z][a-z0-9_]*$", description="name of the function item with the code"
+    )
+    connection: Link = Field(default=None, description=LINK)
+    mapping: list[ValueMap] = Field(min_length=1)
+    match_by: str = Field(
+        pattern=r"^\w+$",
+        description="target field of the mapping that tells which record is which. sync: best the id in the source app, "
+        "People: Zoho_ID. fill: the field somebody types in",
+    )  # fmt: skip
+    only: list[Condition] = Field(default_factory=list, description="sync: source records for which all of these are true")  # fmt: skip
+    max_records: int = Field(default=1000, ge=1, le=10000, description="sync: what is over it is reported, not read")  # fmt: skip
 
 
 class ScopeReason(BaseModel):
@@ -357,7 +520,8 @@ class UiOnlyItem(_Item):
 
 PlanItem = Annotated[
     FieldItem | PicklistChangeItem | ModuleItem | LayoutItem | WorkflowItem | FunctionItem
-    | ConnectionItem | UiOnlyItem | AppFieldItem | AppFunctionItem | IntegrationItem,
+    | ConnectionItem | UiOnlyItem | AppModuleItem | AppFieldItem | AppFunctionItem | AppWorkflowItem
+    | IntegrationItem | CommandItem | PullItem,
     Field(discriminator="kind"),
 ]  # fmt: skip
 
@@ -458,6 +622,7 @@ class Plan(PlanDraft):
     based_on_version: int | None = None
     requirements_sha256: str | None = None  # of the requirement units it was written for
     delivery: dict[str, Delivery] = Field(default_factory=dict)
+    new_apps: list[str] = Field(default_factory=list)  # Creator apps it makes from nothing
     coverage: list[CoverageEntry] = Field(default_factory=list)
     issues: list[Issue] = Field(default_factory=list)
     impact: list[ImpactRef] = Field(default_factory=list)

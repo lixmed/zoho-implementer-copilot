@@ -228,17 +228,9 @@ def books_fields(client: AppClient, entity: str) -> list[dict]:
 
 
 def _books(out: AppSetup, client: AppClient) -> None:
-    problems, count = [], 0
-    for entity in BOOKS_ENTITIES.values():
-        try:
-            out.fields[entity] = books_fields(client, entity)
-            count += len(out.fields[entity])
-        except ERRORS as exc:
-            problems.append(f"{entity}: {reason(exc)}")
-    out.sources.append(_status("Books custom fields", count, problems, failed=not out.fields))
     plain = (
         ("Books custom modules", "modules", "/books/v3/settings/modules", "modules",
-         ("module_api_name", "module_name", "is_active")),
+         ("module_api_name", "module_name", "is_active", "module_id")),
         ("Books workflows", "workflows", "/books/v3/settings/workflows", "workflows",
          ("workflow_id", "workflow_name", "entity", "rule_type", "is_active")),
         ("Books buttons", "buttons", "/books/v3/settings/custombuttons", "custom_buttons",
@@ -253,6 +245,17 @@ def _books(out: AppSetup, client: AppClient) -> None:
             out.sources.append(_status(area, len(rows), []))
         except ERRORS as exc:
             out.sources.append(_status(area, 0, [reason(exc)], failed=True))
+    problems, count = [], 0
+    # That this call takes a custom module as `entity` follows from its answers for others. It is
+    # not said anywhere, so a refusal is only reported.
+    own = [str(m["module_api_name"]) for m in out.modules if m.get("module_api_name")]
+    for entity in [*BOOKS_ENTITIES.values(), *own]:
+        try:
+            out.fields[entity] = books_fields(client, entity)
+            count += len(out.fields[entity])
+        except ERRORS as exc:
+            problems.append(f"{entity}: {reason(exc)}")
+    out.sources.insert(0, _status("Books custom fields", count, problems, failed=not out.fields))
     try:  # a webhook's URL can hold a key, so only the host is kept
         for w in client.books_list("/books/v3/settings/webhooks", "webhooks"):
             row = pick(w, ("webhook_id", "webhook_name", "entity", "method", "is_active"))

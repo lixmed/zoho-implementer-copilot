@@ -34,6 +34,12 @@
       "Options, in this order: {options}.",
       "Save the form."
     ],
+    "module_steps": [
+      "Open the app '{app}' in the Creator builder, in the Development environment. Choose + next to its name > Form > From Scratch (an older help page calls it Blank). Name it {label}. Create Form.",
+      "Look at the form's properties: its link name has to be `{form}`, because code and lookups use it.",
+      "Add the fields of the table, in this order: {fields}.",
+      "Save the form. Creator makes a list of its records by itself."
+    ],
     "function_steps": [
       "Open the app '{app}' in the Creator builder, in the Development environment, and go to Workflow > Functions > New Function.",
       "Choose the name, return type and arguments of the first line of the code. If the namespace shows -Select-, choose Default. Then Create Function. Wait until the editor shows that first line.",
@@ -62,6 +68,27 @@
       "Reload the page, click the script to open it, and check that it is the one from this pack. Leave with Cancel.",
       "Connections it needs: {connections}."
     ],
+    "rule_steps": {
+      "record": [
+        "Open the app '{app}' in the Creator builder, in the Development environment. Go to Workflow > Form workflows > New Workflow. Form: {form}. Record event: {event}. Form event: {moment}. Name: {title}. Create Workflow.",
+        "Add New Action > Deluge script, with this script: {script}. Save. Never choose Notification or Integrations."
+      ],
+      "field_input": [
+        "Open the app '{app}' in the Creator builder, in the Development environment. Go to Workflow > Form workflows > New Workflow. Form: {form}. Record event: Created or Edited. Form event: User input of the field {on_fields}. Name: {title}. Create Workflow.",
+        "Add New Action > Deluge script, with this script: {script}. Save.",
+        "Open the form, type a value that exists, and leave the field: the others fill in."
+      ],
+      "button": [
+        "Open the app '{app}' in the Creator builder, in the Development environment. Go to Workflow > Report workflows > New Workflow. Form: {form}. Name: {title}. It runs for each record, not for the whole collection.",
+        "Add New Action > Deluge script, with this script: {script}. Save.",
+        "Show the button: open the design of the list > Web > Detail View > Actions > +. Its text: {label}. Only for records for which this is true: {conditions}."
+      ],
+      "schedule": [
+        "Open the app '{app}' in the Creator builder, in the Development environment. Choose + > Workflow > On a scheduled date (or Workflow > Schedules > New Workflow). Start: {at}. Run: {every}. Name: {title}.",
+        "Add New Action > Deluge script, with this script: {script}. Save.",
+        "Switch it off until everything it uses is there and tried. Custom schedules need a paid Creator plan."
+      ]
+    },
     "connection_path": "Microservices > + Create New > Connections: Pick & Create",
     "connection_hint": "Creator uses the same sign-in for Development and Production. If Development has to reach a test account, check \"Use different authorizations for each environment\"."
   },

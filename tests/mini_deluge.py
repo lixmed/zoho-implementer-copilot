@@ -1,4 +1,4 @@
-"""Runs the small part of Deluge that `integrate.generate` writes, against fake apps in memory.
+"""Runs the small part of Deluge that the code generators write, against fake apps in memory.
 
 Not a Deluge interpreter: it turns the generated lines into Python and fails on anything else. It
 shows what the logic does (which calls, in which order, how often), not how Zoho behaves.
@@ -6,6 +6,7 @@ shows what the logic does (which calls, in which order, how often), not how Zoho
 
 import datetime
 import hashlib
+import json
 import re
 from types import SimpleNamespace
 from urllib.parse import parse_qsl, quote_plus
@@ -20,6 +21,12 @@ def _written(day: datetime.date, form: str) -> "Text":
 
 
 class Text(str):
+    def __add__(self, other):
+        return Text(str.__add__(self, str(other)))
+
+    def length(self):
+        return len(self)
+
     def toString(self, form=None):  # noqa: N802
         """With a format: a text that holds a date, which CRM and Books accept and Creator doesn't."""
         return self if form is None else _written(datetime.date.fromisoformat(self[:10]), form)
@@ -32,10 +39,29 @@ class Text(str):
         return Text(self.replace(old, new))
 
     def toLong(self):  # noqa: N802
-        return Text(int(self))
+        return Whole(int(self))
 
     def toLowerCase(self):  # noqa: N802
         return Text(self.lower())
+
+    def subString(self, a, b):  # noqa: N802
+        return Text(self[a:b])
+
+    def toDecimal(self):  # noqa: N802
+        return float(self)
+
+    def toDate(self, form):  # noqa: N802
+        """The separators have to match, and a wrong text stops the script. Both are in its docs."""
+        for letters, code in _LETTERS:
+            form = form.replace(letters, code)
+        d = datetime.datetime.strptime(self, form).date()
+        return Date(d.year, d.month, d.day)
+
+    def toMap(self):  # noqa: N802
+        return deluge(json.loads(self))
+
+    def toJSONList(self):  # noqa: N802
+        return deluge(json.loads(self))
 
     def contains(self, other):
         return other in self
@@ -51,8 +77,14 @@ class Map(dict):
     def put(self, k, v):
         self[k] = v
 
+    def keys(self):
+        return List(self)
+
+    def size(self):
+        return len(self)
+
     def toString(self):  # noqa: N802
-        return Text(repr(dict(self)))
+        return Text(json.dumps(self, default=str))
 
 
 class Date(datetime.date):
@@ -60,6 +92,22 @@ class Date(datetime.date):
 
     def toString(self, form="dd-MMM-yyyy"):  # noqa: N802
         return _written(self, form)
+
+
+class Moment(datetime.datetime):
+    """A date with time, like zoho.currenttime."""
+
+    def toString(self, form):  # noqa: N802
+        for letters, code in (*_LETTERS, ("HH", "%H"), ("mm", "%M"), ("ss", "%S")):
+            form = form.replace(letters, code)
+        return Text(self.strftime(form))
+
+
+class Whole(int):
+    """A number in a map, such as the answer of a call. Comparing it with a text is allowed there."""
+
+    def toString(self):  # noqa: N802
+        return Text(int(self))
 
 
 class Number(int):
@@ -85,6 +133,61 @@ class Number(int):
 class Record(SimpleNamespace):
     """A record in Creator code: input.Field, line.Field, input.Lookup.Field."""
 
+    def __init__(self, **values):
+        super().__init__(**{k: Text(v) if type(v) is str else v for k, v in values.items()})
+
+
+_HOLDS = {"number": (int, float), "date": Date, "boolean": bool, "text": str}
+
+
+def _right_type(form, name, value):
+    kind = form.kinds.get(name) if form else None
+    if kind and value is not None:
+        assert isinstance(value, _HOLDS[kind]), f"{name} holds a {kind}, not {value!r}"
+
+
+class Found:
+    """What Form[criteria] gives. A field of it is that of the first record, for reading and writing."""
+
+    def __init__(self, rows, form=None):
+        self.__dict__["rows"], self.__dict__["form"] = rows, form
+
+    def __iter__(self):
+        return iter(self.rows)
+
+    def count(self):
+        return len(self.rows)
+
+    def __getattr__(self, name):
+        return getattr(self.rows[0], name) if self.rows else None
+
+    def __setattr__(self, name, value):
+        assert self.rows, "there is no record to write to"
+        _right_type(self.form, name, value)
+        setattr(self.rows[0], name, value)
+
+
+class Form:
+    """A form of a Creator app. `required`: a new record without one of them stops the script, and
+    so does an empty value for one of them. `unique`: no two records may have the same value.
+    `kinds`: what a field holds, where it matters."""
+
+    def __init__(self, rows=(), required=(), unique=(), **kinds):
+        self.rows, self.required, self.unique, self.kinds = list(rows), required, unique, kinds
+
+    def where(self, test):
+        return Found([r for r in self.rows if test(r)], self)
+
+    def insert(self, **values):
+        for name in self.required:
+            assert values.get(name) not in (None, ""), f"mandatory field {name} is empty"
+        for name, value in values.items():
+            _right_type(self, name, value)
+        for name in self.unique:
+            assert all(getattr(r, name) != values[name] for r in self.rows), f"{name} is not unique"
+        self.rows.append(Record(**values, ID=(new := Number(1000 + len(self.rows)))))
+        return new
+
 
 class List(list):
     def add(self, v):
@@ -109,6 +212,8 @@ def deluge(value):
         return Map({k: deluge(v) for k, v in value.items()})
     if isinstance(value, list):
         return List(deluge(v) for v in value)
+    if type(value) is int:
+        return Whole(value)
     return Text(value) if type(value) is str else value
 
 
@@ -116,7 +221,15 @@ def ifnull(value, other):
     return other if value is None else value
 
 
+def _criteria(m: re.Match) -> str:
+    """Orders[ID == input.ID && Status == "New"]: the names on the left are fields of the form."""
+    inside = re.sub(r"(^|&&|\|\|)\s*(\w+)(?=\s*[=!<>])", r"\1 r.\2", m[2])
+    return f"{m[1]}.where(lambda r: {inside})"
+
+
 def _expression(text: str) -> str:
+    text = re.sub(r"\b([A-Z]\w*)\[([^\]]+)\]", _criteria, text)
+    text = re.sub(r"\{(\d+(?:, \d+)*)\}", r"List([\1])", text)
     out = []
     for part in re.split(r'("(?:[^"\\]|\\.)*")', text):
         if part.startswith('"'):
@@ -129,9 +242,39 @@ def _expression(text: str) -> str:
     return "".join(out)
 
 
+def _brackets(lines: list[str]) -> list[str]:
+    """`response = invokeurl [ url: ... ];` and `insert into Form [ Field = value ... ];`, which go
+    over several lines, as one line each."""
+    out, at = [], 0
+    while at < len(lines):
+        line = lines[at].strip()
+        call = re.search(r"(invokeurl|insert into (\w+))$", line)
+        if not call:
+            out.append(lines[at])
+            at += 1
+            continue
+        assert lines[at + 1].strip() == "[", line
+        rows, at = [], at + 2
+        while lines[at].strip() not in ("]", "];"):
+            rows.append(lines[at].strip())
+            at += 1
+        sign = r"\s*=\s*" if call[2] else r"\s*:\s*"
+        given = [re.split(sign, r, maxsplit=1) for r in rows]
+        if call[2]:
+            args = ", ".join(f"{k}={v}" for k, v in given)
+            out.append(f"{line[: call.start()]}{call[2]}.insert({args});")
+        else:
+            args = ", ".join(
+                f'{k}="{v}"' if k == "type" else f"{k.replace('-', '_')}={v}" for k, v in given
+            )
+            out.append(f"{line[: call.start()]}zoho.invokeurl({args});")
+        at += 1
+    return out
+
+
 def to_python(lines: list[str]) -> str:
     out, depth = ["def run():"], 1
-    for raw in lines:
+    for raw in _brackets(lines):
         line = raw.strip()
         if not line or line.startswith("//"):
             continue
@@ -147,9 +290,11 @@ def to_python(lines: list[str]) -> str:
             out.append(f"{pad}{line}:")
         elif re.fullmatch(r"catch \(e\)", line):
             out.append(f"{pad}except Exception as e:")
-        elif m := re.fullmatch(r"for each (\w+) in ([\w.()]+)", line):
+        elif m := re.fullmatch(r"for each (\w+) in (.+)", line):
             assert m[1] not in RESERVED, f"Creator reserves the word {m[1]!r}"
-            out.append(f"{pad}for {m[1]} in {m[2]}:")
+            out.append(f"{pad}for {m[1]} in {_expression(m[2])}:")
+        elif m := re.fullmatch(r"alert (.*);", line):
+            out.append(f"{pad}log.append(('alert', {_expression(m[1])}))")
         elif m := re.fullmatch(r"info (.*);", line):
             out.append(f"{pad}log.append({_expression(m[1])})")
         elif line.endswith(";"):
@@ -163,13 +308,38 @@ def to_python(lines: list[str]) -> str:
 def run(code: str, zoho, **names) -> tuple[str, list]:
     """(status, log). `names`: what the app gives the code, such as input or record_id."""
     lines = code.splitlines()
-    if lines[0].startswith("string standalone."):
+    if lines[0].startswith("string standalone.") or re.match(r"void \w+\(", lines[0]):
         lines = [x for x in lines[2:-1] if not x.strip().startswith("return")]
     log = []
+    if (own := re.search(r"own = (\w+)\[ID == input\.ID\];", code)) and own[1] not in names:
+        record = names["input"]  # the open form shows this record
+        record.ID = getattr(record, "ID", Number(1))
+        names[own[1]] = Form([record])
     scope = {"Text": Text, "Map": Map, "List": List, "ifnull": ifnull, "log": log, "zoho": zoho,
              "encodeUrl": lambda t: Text(quote_plus(t))} | names  # fmt: skip
     exec(to_python(lines), scope)  # noqa: S102  (code generated by this repo, in a test)
     return str(scope["run"]()), log
+
+
+class FakeRest:
+    """zoho.invokeurl. `answers`: (method, end of the path) -> the answer, or a function of the call."""
+
+    def __init__(self, answers, **more):
+        self.answers, self.calls = answers, []
+        self.__dict__.update(more)
+
+    def invokeurl(self, url, type, connection=None, parameters=None, body=None, headers=None):  # noqa: A002
+        address, _, query = str(url).partition("?")
+        call = SimpleNamespace(method=type, url=address, query=dict(parse_qsl(query)), parameters=parameters,
+                               body=body and json.loads(body), headers=headers, connection=connection)  # fmt: skip
+        self.calls.append(call)
+        for (method, end), answer in self.answers.items():
+            if method == type and address.endswith(end):
+                return deluge(answer(call) if callable(answer) else answer)
+        raise AssertionError(f"no answer for {type} {address}")
+
+    def did(self, end):
+        return [c for c in self.calls if c.url.endswith(end)]
 
 
 class FakeModules:

@@ -23,6 +23,21 @@
     "search_refuses": "",
     "date_format": "yyyy-MM-dd"
   },
+  "custom_module": {
+    "service": "books",
+    "container_at": 0,
+    "create": {},
+    "create_call": "invokeurl\n[\n\turl: \"{api}/books/v3/{where}?organization_id={org}\"\n\ttype: POST\n\tbody: {values}.toString()\n\theaders: {\"content-type\": \"application/json\"}\n\tconnection: \"{connection}\"\n]",
+    "new_id_in": "module_record",
+    "update_call": "invokeurl\n[\n\turl: \"{api}/books/v3/{where}/\" + {record} + \"?organization_id={org}\"\n\ttype: PUT\n\tbody: {values}.toString()\n\theaders: {\"content-type\": \"application/json\"}\n\tconnection: \"{connection}\"\n]",
+    "updated": "response.get(\"code\") == 0",
+    "update_needs": "record_name",
+    "search_call": "invokeurl\n[\n\turl: \"{api}/books/v3/{where}?search_text=\" + encodeUrl({match}) + \"&organization_id={org}\"\n\ttype: GET\n\tconnection: \"{connection}\"\n]",
+    "search_rows": "response.get(\"module_record\")",
+    "search_id": "module_record_id",
+    "search_refuses": "",
+    "date_format": "yyyy-MM-dd"
+  },
   "records": {
     "invoice": {
       "required": ["customer_id", "line_items"],
@@ -142,6 +157,260 @@
       "scope": "ZohoBooks.customerpayments"
     }
   },
+  "operations": {
+    "mark_invoice_sent": {
+      "does": "mark a draft invoice as sent",
+      "on": "invoice",
+      "method": "POST",
+      "path": "/books/v3/invoices/{record}/status/sent",
+      "arguments": {"record": {"kind": "id", "of": "invoice", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.invoices.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/invoices/#mark-an-invoice-as-sent",
+      "unverified": ["Whether Books mails the customer when this is called is not in the docs of the call."]
+    },
+    "void_invoice": {
+      "does": "void an invoice. Its payments and credits are taken off it",
+      "on": "invoice",
+      "method": "POST",
+      "path": "/books/v3/invoices/{record}/status/void",
+      "arguments": {"record": {"kind": "id", "of": "invoice", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.invoices.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/invoices/#void-an-invoice"
+    },
+    "draft_invoice": {
+      "does": "make a voided invoice a draft again",
+      "on": "invoice",
+      "method": "POST",
+      "path": "/books/v3/invoices/{record}/status/draft",
+      "arguments": {"record": {"kind": "id", "of": "invoice", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.invoices.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/invoices/#mark-as-draft"
+    },
+    "comment_on_invoice": {
+      "does": "add a comment to an invoice",
+      "on": "invoice",
+      "method": "POST",
+      "path": "/books/v3/invoices/{record}/comments",
+      "arguments": {"record": {"kind": "id", "of": "invoice", "required": true}, "text": {"send_as": "description", "required": true, "means": "the comment"}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.invoices.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/invoices/#add-comment",
+      "send": "json",
+      "repeatable": false,
+      "fixed": {"show_comment_to_clients": false}
+    },
+    "mark_estimate_sent": {
+      "does": "mark a draft estimate as sent",
+      "on": "estimate",
+      "method": "POST",
+      "path": "/books/v3/estimates/{record}/status/sent",
+      "arguments": {"record": {"kind": "id", "of": "estimate", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.estimates.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/estimates/#mark-an-estimate-as-sent",
+      "unverified": ["Whether Books mails the customer when this is called is not in the docs of the call."]
+    },
+    "accept_estimate": {
+      "does": "mark an estimate as accepted",
+      "on": "estimate",
+      "method": "POST",
+      "path": "/books/v3/estimates/{record}/status/accepted",
+      "arguments": {"record": {"kind": "id", "of": "estimate", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.estimates.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/estimates/#mark-an-estimate-as-accepted"
+    },
+    "decline_estimate": {
+      "does": "mark an estimate as declined",
+      "on": "estimate",
+      "method": "POST",
+      "path": "/books/v3/estimates/{record}/status/declined",
+      "arguments": {"record": {"kind": "id", "of": "estimate", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.estimates.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/estimates/#mark-an-estimate-as-declined"
+    },
+    "open_salesorder": {
+      "does": "mark a sales order as open",
+      "on": "salesorder",
+      "method": "POST",
+      "path": "/books/v3/salesorders/{record}/status/open",
+      "arguments": {"record": {"kind": "id", "of": "salesorder", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.salesorders.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/sales-order/#mark-a-sales-order-as-open"
+    },
+    "void_salesorder": {
+      "does": "mark a sales order as void",
+      "on": "salesorder",
+      "method": "POST",
+      "path": "/books/v3/salesorders/{record}/status/void",
+      "arguments": {"record": {"kind": "id", "of": "salesorder", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.salesorders.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/sales-order/#mark-a-sales-order-as-void"
+    },
+    "comment_on_salesorder": {
+      "does": "add a comment to a sales order",
+      "on": "salesorder",
+      "method": "POST",
+      "path": "/books/v3/salesorders/{record}/comments",
+      "arguments": {"record": {"kind": "id", "of": "salesorder", "required": true}, "text": {"send_as": "description", "required": true, "means": "the comment"}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.salesorders.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/sales-order/#add-comment",
+      "send": "json",
+      "repeatable": false
+    },
+    "open_purchaseorder": {
+      "does": "mark a purchase order as open",
+      "on": "purchaseorder",
+      "method": "POST",
+      "path": "/books/v3/purchaseorders/{record}/status/open",
+      "arguments": {"record": {"kind": "id", "of": "purchaseorder", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.purchaseorders.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/purchase-order/#mark-a-purchase-order-as-open"
+    },
+    "cancel_purchaseorder": {
+      "does": "cancel a purchase order",
+      "on": "purchaseorder",
+      "method": "POST",
+      "path": "/books/v3/purchaseorders/{record}/status/cancelled",
+      "arguments": {"record": {"kind": "id", "of": "purchaseorder", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.purchaseorders.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/purchase-order/#cancel-a-purchase-order"
+    },
+    "comment_on_purchaseorder": {
+      "does": "add a comment to a purchase order",
+      "on": "purchaseorder",
+      "method": "POST",
+      "path": "/books/v3/purchaseorders/{record}/comments",
+      "arguments": {"record": {"kind": "id", "of": "purchaseorder", "required": true}, "text": {"send_as": "description", "required": true, "means": "the comment"}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.purchaseorders.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/purchase-order/#add-comment",
+      "send": "json",
+      "repeatable": false
+    },
+    "void_bill": {
+      "does": "void a bill",
+      "on": "bill",
+      "method": "POST",
+      "path": "/books/v3/bills/{record}/status/void",
+      "arguments": {"record": {"kind": "id", "of": "bill", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.bills.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/bills/#void-a-bill"
+    },
+    "open_bill": {
+      "does": "mark a void bill as open",
+      "on": "bill",
+      "method": "POST",
+      "path": "/books/v3/bills/{record}/status/open",
+      "arguments": {"record": {"kind": "id", "of": "bill", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.bills.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/bills/#mark-a-bill-as-open"
+    },
+    "open_creditnote": {
+      "does": "mark a credit note as open",
+      "on": "creditnote",
+      "method": "POST",
+      "path": "/books/v3/creditnotes/{record}/status/open",
+      "arguments": {"record": {"kind": "id", "of": "creditnote", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.creditnotes.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/credit-notes/#convert-to-open"
+    },
+    "void_creditnote": {
+      "does": "void a credit note",
+      "on": "creditnote",
+      "method": "POST",
+      "path": "/books/v3/creditnotes/{record}/status/void",
+      "arguments": {"record": {"kind": "id", "of": "creditnote", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.creditnotes.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/credit-notes/#void-a-credit-note"
+    },
+    "activate_contact": {
+      "does": "mark a customer or vendor as active",
+      "on": "contact",
+      "method": "POST",
+      "path": "/books/v3/contacts/{record}/active",
+      "arguments": {"record": {"kind": "id", "of": "contact", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.contacts.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/contacts/#mark-as-active"
+    },
+    "deactivate_contact": {
+      "does": "mark a customer or vendor as inactive",
+      "on": "contact",
+      "method": "POST",
+      "path": "/books/v3/contacts/{record}/inactive",
+      "arguments": {"record": {"kind": "id", "of": "contact", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.contacts.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/contacts/#mark-as-inactive"
+    },
+    "comment_on_contact": {
+      "does": "add a comment to a customer or vendor",
+      "on": "contact",
+      "method": "POST",
+      "path": "/books/v3/contacts/{record}/comments",
+      "arguments": {"record": {"kind": "id", "of": "contact", "required": true}, "text": {"send_as": "description", "required": true, "means": "the comment"}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.contacts.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/contacts/#add-a-comment-to-a-contact",
+      "send": "json",
+      "repeatable": false
+    },
+    "activate_item": {
+      "does": "mark an item as active",
+      "on": "item",
+      "method": "POST",
+      "path": "/books/v3/items/{record}/active",
+      "arguments": {"record": {"kind": "id", "of": "item", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.settings.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/items/#mark-as-active"
+    },
+    "deactivate_item": {
+      "does": "mark an item as inactive",
+      "on": "item",
+      "method": "POST",
+      "path": "/books/v3/items/{record}/inactive",
+      "arguments": {"record": {"kind": "id", "of": "item", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.settings.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/items/#mark-as-inactive"
+    },
+    "stop_recurring_invoice": {
+      "does": "stop a recurring invoice",
+      "on": "recurring_invoice",
+      "method": "POST",
+      "path": "/books/v3/recurringinvoices/{record}/status/stop",
+      "arguments": {"record": {"kind": "id", "of": "recurring_invoice", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.invoices.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/recurring-invoices/#stop-a-recurring-invoice"
+    },
+    "resume_recurring_invoice": {
+      "does": "resume a stopped recurring invoice",
+      "on": "recurring_invoice",
+      "method": "POST",
+      "path": "/books/v3/recurringinvoices/{record}/status/resume",
+      "arguments": {"record": {"kind": "id", "of": "recurring_invoice", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.invoices.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/recurring-invoices/#resume-a-recurring-invoice"
+    }
+  },
+  "lists": {"call": "invokeurl\n[\n\turl: \"{api}/books/v3/{where}?per_page=200&page=\" + at + \"&organization_id={org}\"\n\ttype: GET\n\tconnection: \"{connection}\"\n]", "rows": "response.get(\"{where}\")", "counts": "pages", "id": "{singular}_id"},
   "build": {
     "editor_url": "https://books.zoho.{tld}/app/{account}",
     "field_steps": [
@@ -160,6 +429,30 @@
       "Make it run: {runs_when}. That is Settings > Workflow Rules (under Automation) > New Workflow Rule, with the action Functions.",
       "Connections it needs: {connections}."
     ],
+    "module_steps": [
+      "In Zoho Books open Settings > Overview (under Custom Modules) > Create Module. Only an administrator can.",
+      "Name: {label}. Plural name: {plural}. Label of the first field, the name of a record: {record_name}. Save.",
+      "Its API name has to be `{where}`: rules and code use it.",
+      "Add the fields of the table in the module's Fields: {fields}.",
+      "Settings > Roles > the role > Custom Modules: choose who can see and change its records."
+    ],
+    "rule_steps": {
+      "record": [
+        "In Zoho Books open Settings > Workflow Rules (under Automation) > New Workflow Rule. Name: {title}. Module: {where}.",
+        "Workflow type Event Based, when a record is {event}. Fields it watches: {on_fields}.",
+        "Criteria: {conditions}.",
+        "Immediate action: Functions > `{function}`. Save. Then Mark as Inactive, until everything it uses is there and tried."
+      ],
+      "button": [
+        "In Zoho Books open Settings > the module of '{where}' > Buttons > New Button. Name: {label}. Action type: Execute Task. Location: Details Page. Proceed.",
+        "Put in the code of `{function}`, only the part below the header. Save.",
+        "Show it only when: {conditions}. Choose who can use it."
+      ],
+      "schedule": [
+        "In Zoho Books open Settings > Workflow Actions (under Automation) > Schedules > New Schedule. Name: {title}. Frequency: {every}. Start: {at}.",
+        "Put in the code of `{function}`, only the part below the header. Save, never Save and Execute. Then Mark as Inactive until everything was tried."
+      ]
+    },
     "connection_path": "the Deluge editor of a function > Connections > Go To Connections > the + next to Add Connections"
   },
   "docs": "https://www.zoho.com/books/api/v3/",

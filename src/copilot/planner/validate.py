@@ -14,7 +14,10 @@ from typing import TYPE_CHECKING
 from copilot.planner.schema import (
     AppFieldItem,
     AppFunctionItem,
+    AppModuleItem,
+    AppWorkflowItem,
     ClientQuestion,
+    CommandItem,
     ConnectionItem,
     CoverageEntry,
     Delivery,
@@ -27,6 +30,7 @@ from copilot.planner.schema import (
     OutOfScope,
     PicklistChangeItem,
     PlanDraft,
+    PullItem,
     UiOnlyItem,
     WorkflowItem,
 )
@@ -78,10 +82,14 @@ def unread_error(unit_id: str, instead: str) -> str:
 
 def delivery_for(item) -> Delivery:
     """Phase 0 coverage table, encoded. See docs/zoho-api-coverage.md section 9."""
-    if isinstance(item, (ConnectionItem, UiOnlyItem, IntegrationItem)):
+    if isinstance(item, (ConnectionItem, UiOnlyItem, IntegrationItem, CommandItem, PullItem)):
         return "handoff"
-    if isinstance(item, (AppFieldItem, AppFunctionItem)):
+    if isinstance(item, (AppFieldItem, AppFunctionItem, AppModuleItem)):
         return "api" if item.app == "books" else "handoff"
+    if isinstance(item, AppWorkflowItem):
+        from copilot.apps.design import BY_API
+
+        return "api" if item.app == "books" and item.trigger in BY_API else "handoff"
     if isinstance(item, LayoutItem):
         # new layouts have no API; edits need structured placements to be applied by the Builder
         return "api" if (not item.create_new and item.field_placements) else "handoff"
@@ -130,89 +138,14 @@ def _split_ref(ref: str) -> tuple[str, str] | None:
     return (parts[0], parts[1]) if len(parts) == 2 and all(parts) else None
 
 
-BOOKS_TYPES = {"string", "number", "amount", "date", "dropdown", "check_box", "multiline", "email",
-               "url", "phone", "percent", "decimal", "lookup", "autonumber", "formula", "image", "attachment"}  # fmt: skip
+APP_ITEMS = (AppModuleItem, AppFieldItem, AppFunctionItem, AppWorkflowItem)
 
 
 def _in_crm(item) -> bool:
     """Does it name anything in CRM that could be compared with an org?"""
-    if isinstance(item, IntegrationItem):
+    if isinstance(item, (IntegrationItem, CommandItem, PullItem)):
         return "crm" in (item.source_app, item.target_app)
-    return not isinstance(item, (AppFieldItem, AppFunctionItem, ConnectionItem))
-
-
-def app_item_name(i) -> str:
-    return f"{i.app}:{i.where}.{i.label if isinstance(i, AppFieldItem) else i.name}"
-
-
-def check_app_item(i, apps: list | None) -> list[tuple[str, str]]:
-    """Does the place exist in the connected app, and is the field new there?"""
-    from copilot.apps import profiles
-    from copilot.apps.setup import BOOKS_ENTITIES
-
-    if i.app not in profiles.all_profiles():
-        return [
-            (
-                "error",
-                f"unknown app '{i.app}' (known: {', '.join(sorted(profiles.all_profiles()))})",
-            )
-        ]
-    name, out = profiles.short(i.app), []
-    if isinstance(i, AppFieldItem) and i.app == "books" and i.data_type not in BOOKS_TYPES:
-        out.append(
-            (
-                "error",
-                f"Books has no field type {i.data_type!r} (one of: {', '.join(sorted(BOOKS_TYPES))})",
-            )
-        )
-    if isinstance(i, AppFieldItem) and i.data_type in ("dropdown",) and not i.options:
-        out.append(("warning", "a dropdown without options"))
-    mine = [s for s in apps or [] if s.connection.app == i.app]
-    if not mine:
-        return out + [
-            ("warning", f"no {profiles.title(i.app)} connected, so '{i.where}' was not checked")
-        ]
-    if i.app == "books":
-        entities = set(BOOKS_ENTITIES.values()) | {
-            m.get("module_api_name") for s in mine for m in s.modules
-        }
-        if i.where not in entities:
-            out.append(("error", f"Books has no entity '{i.where}' this tool knows"))
-        elif isinstance(i, AppFieldItem):
-            labels = {
-                f.get("label", "").casefold() for s in mine for f in s.fields.get(i.where, [])
-            }
-            if i.label.strip().casefold() in labels:
-                out.append(("error", f"Books already has a field '{i.label}' on {i.where}"))
-        if isinstance(i, AppFunctionItem) and any(
-            f.api_name == i.name for s in mine for f in s.functions
-        ):
-            out.append(("error", f"Books already has a function '{i.name}'"))
-        return out
-    if i.app == "creator":
-        app, _, form = i.where.partition("/")
-        entry = next((s.apps[app] for s in mine if app in s.apps), None)
-        if entry is None:
-            return out + [("error", f"the connected Creator workspace has no app '{app}'")]
-        if isinstance(i, AppFieldItem):
-            forms = entry["forms"] or {}
-            if form not in forms:
-                return out + [("error", f"the Creator app '{app}' has no form '{form}'")]
-            names = {
-                (f.get("display_name") or "").strip().casefold()
-                for f in forms[form]["fields"] or []
-            }
-            if i.label.strip().casefold() in names:
-                out.append(("error", f"the form '{form}' already has a field '{i.label}'"))
-        return out
-    entry = next((s.forms[i.where] for s in mine if i.where in s.forms), None)
-    if entry is None:
-        return out + [("error", f"{name} has no form '{i.where}'")]
-    if isinstance(i, AppFieldItem):
-        names = {(f.get("display_name") or "").strip().casefold() for f in entry["fields"] or []}
-        if i.label.strip().casefold() in names:
-            out.append(("error", f"the {name} form '{i.where}' already has a field '{i.label}'"))
-    return out
+    return not isinstance(item, (*APP_ITEMS, ConnectionItem))
 
 
 def reports_in_scope(
@@ -460,9 +393,11 @@ def validate(
                         f"connection {link!r} not in this plan; it must already exist in "
                         "the org (cannot be checked via API)",
                     )
-        elif isinstance(i, (AppFieldItem, AppFunctionItem)):
-            before = (i.id, app_item_name(i)) in planned_before
-            for level, message in check_app_item(i, org.apps):
+        elif isinstance(i, APP_ITEMS):
+            from copilot.apps import design
+
+            before = (i.id, design.app_item_name(i)) in planned_before
+            for level, message in design.check(i, draft.items, org):
                 if level == "error" and before and " already has a " in message:
                     warn(i.id, f"{message} (planned in an earlier version)")
                 else:
@@ -471,6 +406,12 @@ def validate(
             from copilot.apps import integrate
 
             for level, message in integrate.check(i, draft.items, org):
+                (err if level == "error" else warn)(i.id, message)
+        elif isinstance(i, (CommandItem, PullItem)):
+            from copilot.apps import commands, pulls
+
+            found = commands.check if isinstance(i, CommandItem) else pulls.check
+            for level, message in found(i, draft.items, org):
                 (err if level == "error" else warn)(i.id, message)
         elif isinstance(i, ConnectionItem):
             for s in i.scopes:

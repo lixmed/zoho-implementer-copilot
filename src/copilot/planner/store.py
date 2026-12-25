@@ -17,14 +17,16 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from copilot.apps.design import app_item_name
+from copilot.apps.sides import new_apps
 from copilot.auth import keys
 from copilot.auth.keys import UnlockedKey
 from copilot.impact.render import describe
 from copilot.impact.service import latest_reports
 from copilot.planner.schema import ImpactRef, Plan, PlanDraft
 from copilot.planner.validate import (
+    APP_ITEMS,
     OrgMetadata,
-    app_item_name,
     expand_ranges,
     impact_issues,
     reports_in_scope,
@@ -83,7 +85,7 @@ def _planned_before(project: Project) -> frozenset[tuple[str, str]]:
                 found.add((i.id, f"{i.module}.{i.api_name}"))
             elif i.kind == "module":
                 found.add((i.id, i.api_name))
-            elif i.kind in ("app_field", "app_function"):
+            elif isinstance(i, APP_ITEMS):
                 found.add((i.id, app_item_name(i)))
     return frozenset(found)
 
@@ -103,6 +105,7 @@ def save_plan(project: Project, draft: PlanDraft, units: list[Unit], org: OrgMet
         org=project.info.org,
         requirements_sha256=requirements_hash(units),
         delivery=delivery,
+        new_apps=new_apps(draft.items, org),
         coverage=coverage,
         issues=issues,
         impact=[

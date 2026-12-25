@@ -11,9 +11,10 @@ import re
 from datetime import date
 
 from copilot.apps import profiles
-from copilot.apps.codegen import CAN_STORE, READS_RECORD, generate
+from copilot.apps.codegen import generate, only_custom_fields
 from copilot.apps.sides import (
     CRM,
+    CUSTOM_MODULE,
     FINANCE,
     HELD,
     FieldInfo,
@@ -22,6 +23,12 @@ from copilot.apps.sides import (
     record_spec,
     side,
     spec,
+)
+from copilot.apps.start_record import (
+    CAN_STORE,
+    CUSTOM_FIELD_CALLS,
+    READS_RECORD,
+    own_connection,
 )
 from copilot.planner.schema import (
     AppFunctionItem,
@@ -58,14 +65,22 @@ def check(it: IntegrationItem, items: list, org) -> list[tuple[str, str]]:
     return _Check(it, items, org).run()
 
 
-def why_not(it: IntegrationItem, org) -> str | None:
+def why_not(it: IntegrationItem, org, items: list = ()) -> str | None:
     """Why no code can be written for it, whatever its fields are."""
     if spec(it.target_app) is None:
         return f"how Deluge creates records in {profiles.title(it.target_app)} is not known"
-    bad = _cant(it)
+    bad = _cant(it) + [
+        m for lv, m in connections(it, list(items)) if lv == "error" and "needs" in m
+    ]
     if it.action != "create":
         bad += [m for lv, m in _check_update(it, org) if lv == "error" and "no report" not in m]
     return "; ".join(bad) or None
+
+
+def in_the_way(found: list[tuple[str, str]]) -> str | None:
+    """The errors that keep code from being written. Where it will be placed is not one of them."""
+    later = ("to hold the code", "must list the connection")
+    return "; ".join(m for lv, m in found if lv == "error" and not any(s in m for s in later)) or None  # fmt: skip
 
 
 def _cant(it: IntegrationItem) -> list[str]:
@@ -84,6 +99,69 @@ def _cant(it: IntegrationItem) -> list[str]:
     if d and finds(it) and d.search_call is None:
         out.append(f"{target} can't be searched in generated code, so `find` does not work there")
     return out
+
+
+def connections(it, items: list) -> list[tuple[str, str]]:
+    """Does the code have the connections it needs? For integrations, commands and reads."""
+    out: list[tuple[str, str]] = []
+    runs_in = it.target_app if it.kind == "pull" else it.source_app
+    goes_to = it.source_app if it.kind == "pull" else it.target_app
+    here, there = profiles.title(runs_in), profiles.title(goes_to)
+    d = spec(goes_to)
+    none = it.kind != "command" and d is not None and runs_in in d.no_connection_in and not getattr(it, "lines", None)  # fmt: skip
+    if none and it.connection:
+        out.append(("warning", f"code in {here} takes no connection for {there}, so '{it.connection}' is left out of it"))  # fmt: skip
+    elif not none and not it.connection:
+        out.append(("error", f"code in {here} needs a connection to {there}: name it in `connection`"))  # fmt: skip
+    if runs_in == "books" and it.kind != "pull" and not own_connection(it):
+        writes = any(getattr(it, n, None) for n in ("store_id_in", "result_in", "last_sent_in"))
+        if it.source_where.startswith(CUSTOM_MODULE) or writes:
+            why = "to read a record of a custom module" if it.source_where.startswith(CUSTOM_MODULE) else "to write back to the record"  # fmt: skip
+            out.append(("error", f"code in {here} needs a connection to Zoho Books itself {why}: name it in `source_connection`"))  # fmt: skip
+    fn = next((i for i in items if isinstance(i, (FunctionItem, AppFunctionItem)) and i.name == it.function), None)  # fmt: skip
+    for link in dict.fromkeys(x for x in (None if none else it.connection, getattr(it, "source_connection", None)) if x):  # fmt: skip
+        if fn and link not in fn.connections:
+            out.append(("error", f"the function '{it.function}' must list the connection '{link}'"))
+        if not any(isinstance(i, ConnectionItem) and i.link_name == link for i in items):
+            out.append(("warning", f"connection '{link}' is not in this plan, so it must exist already"))  # fmt: skip
+    return out
+
+
+def holds_code(it, runs_in: str, items: list) -> list[tuple[str, str]]:
+    """Is there a function for its code, in the app where it has to run?"""
+    fn = next((i for i in items if isinstance(i, (FunctionItem, AppFunctionItem)) and i.name == it.function), None)  # fmt: skip
+    if fn is None:
+        return [("error", f"the plan has no function '{it.function}' to hold the code")]
+    has = fn.app if isinstance(fn, AppFunctionItem) else "crm"
+    if has != runs_in:
+        what = {"command": "command", "pull": "data"}.get(it.kind, "integration")
+        verb = "belongs in" if it.kind == "pull" else "starts in"
+        return [("error", f"'{it.function}' runs in {profiles.title(has)}, but the {what} {verb} {profiles.title(runs_in)}")]  # fmt: skip
+    others = [i.id for i in items if i.kind in ("integration", "command", "pull") and i.id != it.id and i.function == it.function]  # fmt: skip
+    if others:
+        return [("warning", f"{', '.join(others)} uses the function '{it.function}' as well: draft_integration writes code for one item, so join them by hand or give each its own")]  # fmt: skip
+    return []
+
+
+def missing_scopes(it, needed: set[str], items: list, link: str | None = None) -> list[tuple[str, str]]:  # fmt: skip
+    """What the connection must allow and doesn't list."""
+    link = link or it.connection
+    conn = next((i for i in items if isinstance(i, ConnectionItem) and i.link_name == link), None)
+    if conn is None:
+        return []
+    has = {s.scope.casefold() for s in conn.scopes}
+    missing = [n for n in sorted(needed) if not {n.casefold(), f"{n.rpartition('.')[0]}.all".casefold()} & has]  # fmt: skip
+    if missing and not any("fullaccess" in h for h in has):
+        return [("warning", f"connection '{link}' also needs {', '.join(missing)}")]
+    return []
+
+
+def custom_field_scopes(where: str) -> set[str]:
+    """What writing the custom fields of a record in Books needs."""
+    if where.startswith(CUSTOM_MODULE):
+        return {"ZohoBooks.custommodules.ALL"}
+    doc = record_spec("books", where)
+    return {"ZohoBooks.settings.READ", *([f"{doc.scope}.UPDATE"] if doc else [])}
 
 
 class _Check:
@@ -129,8 +207,14 @@ class _Check:
         if it.action != "create":
             self.out += _check_update(it, self.org)
         self.out += _check_circles(it, self.items)
+        if it.last_sent_in and it.action == "create":
+            self.error("last_sent_in is only for updates: a new record is sent once, see store_id_in")  # fmt: skip
+        if it.store_id_in is None and it.action == "create":
+            self.warning("without store_id_in, running twice creates the record twice")
         self.stored()
         self.scopes()
+        if it.source_app == "books":
+            self.out += notes_for_books(it, self.items)
         if it.target_app != "crm":  # what the docs leave open about something this code does
             said = [*(["Updating:"] if it.action != "create" else []), *(["Searching:"] if it.match_by or finds(it) else [])]  # fmt: skip
             for note in profiles.get(it.target_app).unverified:
@@ -141,57 +225,50 @@ class _Check:
     # ------------------------------------------------------------ around the code
 
     def function(self) -> None:
-        it = self.it
-        fn = next((i for i in self.items if isinstance(i, (FunctionItem, AppFunctionItem)) and i.name == it.function), None)  # fmt: skip
-        if fn is None:
-            self.error(f"the plan has no function '{it.function}' to hold the code")
-        else:
-            runs_in = fn.app if isinstance(fn, AppFunctionItem) else "crm"
-            if runs_in != it.source_app:
-                self.error(f"'{it.function}' runs in {profiles.title(runs_in)}, but the integration starts in {self.from_title}")  # fmt: skip
-            if it.connection not in fn.connections:
-                self.error(f"the function '{it.function}' must list the connection '{it.connection}'")  # fmt: skip
-        if self.connection() is None:
-            self.warning(f"connection '{it.connection}' is not in this plan, so it must exist already")  # fmt: skip
-
-    def connection(self) -> ConnectionItem | None:
-        return next((i for i in self.items if isinstance(i, ConnectionItem) and i.link_name == self.it.connection), None)  # fmt: skip
+        self.out += holds_code(self.it, self.it.source_app, self.items)
+        self.out += connections(self.it, self.items)
 
     def stored(self) -> None:
         """The fields of the source record that the code writes to."""
         it, can = self.it, self.it.source_app in CAN_STORE
         for name in ("last_sent_in", "result_in"):
-            value = getattr(it, name)
+            value = getattr(it, name, None)
             if value is None:
                 continue
             if not can:
-                self.error(f"{name} works only for integrations that start in CRM or Creator")
-            elif name == "last_sent_in" and it.action == "create":
-                self.error("last_sent_in is only for updates: a new record is sent once, see store_id_in")  # fmt: skip
+                self.error(
+                    f"{name} works only for integrations that start in CRM, Creator or Books"
+                )
             elif self.source and value not in self.source.names | self.source.planned:
                 self.error(f"{name}: '{value}' does not exist on '{it.source_where}'")
-        if it.store_id_in is None:
-            if it.action == "create":
-                self.warning("without store_id_in, running twice creates the record twice")
-        elif not can:
+        if it.store_id_in and not can:
             self.warning(f"generated code can't write store_id_in back in {self.from_title}: add that part by hand")  # fmt: skip
-        elif self.source and it.store_id_in not in self.source.names | self.source.planned:
+        elif (
+            it.store_id_in
+            and self.source
+            and it.store_id_in not in self.source.names | self.source.planned
+        ):
             self.error(f"store_id_in: '{it.store_id_in}' does not exist on '{it.source_where}'")
+        self.out += can_write_back(it)
 
     def scopes(self) -> None:
         """What the connection must allow, as far as the profile of the app says it."""
-        it, conn = self.it, self.connection()
-        if conn is None:
-            return
+        it = self.it
         verbs = {"create": ["CREATE"], "update": ["UPDATE"], "update_or_create": ["CREATE", "UPDATE"]}  # fmt: skip
         uses = [(it.target_where, v) for v in (*verbs[it.action], *(["READ"] if it.match_by else []))]  # fmt: skip
         for _, f in finds(it):
             uses += [(f.where, "READ"), *([(f.where, "CREATE")] if f.if_missing == "create" else [])]  # fmt: skip
         needed = {f"{doc.scope}.{verb}" for where, verb in uses if (doc := record_spec(it.target_app, where))}  # fmt: skip
-        has = {s.scope.casefold() for s in conn.scopes}
-        missing = [n for n in sorted(needed) if not {n.casefold(), f"{n.rpartition('.')[0]}.all".casefold()} & has]  # fmt: skip
-        if missing and not any("fullaccess" in h for h in has):
-            self.warning(f"connection '{it.connection}' also needs {', '.join(missing)}")
+        if it.target_app == "books" and any(w.startswith(CUSTOM_MODULE) for w, _ in uses):
+            needed.add("ZohoBooks.custommodules.ALL")
+        if it.action != "create" and only_custom_fields(it):
+            needed |= custom_field_scopes(it.target_where)
+        own = own_scopes(it)
+        if (link := own_connection(it)) == it.connection:
+            needed |= own
+        elif own:
+            self.out += missing_scopes(it, own, self.items, link)
+        self.out += missing_scopes(it, needed, self.items)
 
     # ------------------------------------------------------------ fields
 
@@ -214,9 +291,10 @@ class _Check:
             return False
         if source is None:
             return True
-        info = source.fields.get(base)
+        info, end = source.fields.get(base), "source" if where == self.it.source_where else "line"
         if info is None:
-            return self.unknown("source" if where == self.it.source_where else "line", base, source, where)  # fmt: skip
+            return self.unknown(end, base, source, where)
+        self.guessed(end, base, source)
         why = None
         if info.kind == "file":
             why = f"'{base}' is a file: generated code can't send it"
@@ -250,7 +328,11 @@ class _Check:
         if target is None:
             return None
         info = target.fields.get(name)
-        if info is None:
+        if info:
+            self.guessed("target", name, target)
+        if name == "ID" and self.it.target_app == "creator":
+            self.error("Creator gives every record its ID: it can't be filled")
+        elif info is None:
             known = self.unknown("target", name, target, where)
             if known and target.documented and name not in target.planned:
                 self.warning(f"'{name}' is not in Zoho's docs for a new '{where}': check the name")
@@ -264,10 +346,14 @@ class _Check:
             return info
         return None
 
+    def guessed(self, end: str, name: str, where_from: Side) -> None:
+        if name in where_from.planned:
+            self.warning(f"{end} field '{name}' is new in this plan. The app decides its real name: check it after it was created")  # fmt: skip
+
     def unknown(self, end: str, name: str, where_from: Side, where: str) -> bool:
         """Says what is known about a field that was not found. False: it can't be right."""
         if name in where_from.planned:
-            self.warning(f"{end} field '{name}' is new in this plan. The app decides its real name: check it after it was created")  # fmt: skip
+            self.guessed(end, name, where_from)
         elif where_from.complete or name.startswith("cf_"):
             self.error(f"{end} field '{name}' does not exist on '{where}'")
             return False
@@ -415,14 +501,18 @@ def _check_report(where: str, report: str | None, org, needed: str) -> list[tupl
 
 def _check_update(it: IntegrationItem, org) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
-    d, name = spec(it.target_app), profiles.title(it.target_app)
+    d, name = spec(it.target_app, it.target_where), profiles.title(it.target_app)
     if d is None:
         return out  # already said: no code is generated
     if d.update_call is None:
         return [("error", f"how Deluge updates records in {name} is not known: write that function by hand")]  # fmt: skip
-    if it.target_where in d.no_update:
+    if it.target_where in d.no_update and not only_custom_fields(it):
+        more = (". Its custom fields can: map only cf_ fields, or look for a command in get_app_operations"
+                if it.target_app == "books" and it.target_where in CUSTOM_FIELD_CALLS else ". Write that function by hand")  # fmt: skip
         out.append(("error", f"{name} '{it.target_where}' can't be updated from a field mapping: its docs require the whole "
-                    "list of lines (line_items) and delete the ones left out. Write that function by hand"))  # fmt: skip
+                    f"list of lines (line_items) and delete the ones left out{more}"))  # fmt: skip
+    if only_custom_fields(it) and it.action == "update_or_create":
+        out.append(("error", f"a new '{it.target_where}' needs more than custom fields: use action update"))  # fmt: skip
     if it.store_id_in is None and it.match_by is None:
         out.append(("error", f"action '{it.action}' needs store_id_in or match_by to find the record"))  # fmt: skip
     elif it.action == "update_or_create" and it.match_by is None and it.source_app not in CAN_STORE:
@@ -430,7 +520,8 @@ def _check_update(it: IntegrationItem, org) -> list[tuple[str, str]]:
                     "would create a record: add match_by"))  # fmt: skip
     if it.match_by:
         doc = record_spec(it.target_app, it.target_where)
-        if d.search_call is None or (it.match_by.startswith("cf_") and it.target_app != "creator"):
+        flat = it.target_app == "creator" or it.target_where.startswith(CUSTOM_MODULE)
+        if d.search_call is None or (it.match_by.startswith("cf_") and not flat):
             out.append(("error", f"{name} can't be searched by '{it.match_by}' in generated code: use store_id_in"))  # fmt: skip
         elif doc and it.match_by not in doc.search_by:
             said = f"its docs name: {', '.join(doc.search_by)}" if doc.search_by else "its docs name no field for this"  # fmt: skip
@@ -444,6 +535,35 @@ def _check_update(it: IntegrationItem, org) -> list[tuple[str, str]]:
     if it.target_app == "creator":
         out += _check_report(it.target_where, it.target_report, org,
                              "updating Creator needs target_report: records are updated through a report")  # fmt: skip
+    return out
+
+
+def own_scopes(it) -> set[str]:
+    """What code in Books needs to read its record and to write back to it."""
+    if it.source_app != "books":
+        return set()
+    if it.source_where.startswith(CUSTOM_MODULE):
+        return {"ZohoBooks.custommodules.ALL"}
+    writes = any(getattr(it, n, None) for n in ("store_id_in", "result_in", "last_sent_in"))
+    return custom_field_scopes(it.source_where) if writes else set()
+
+
+def can_write_back(it) -> list[tuple[str, str]]:
+    """Books lets code write custom fields only, and not on every kind of record."""
+    names = {n: v for n in ("store_id_in", "result_in", "last_sent_in") if (v := getattr(it, n, None))}  # fmt: skip
+    if it.source_app != "books" or not names:
+        return []
+    if not it.source_where.startswith(CUSTOM_MODULE) and it.source_where not in CUSTOM_FIELD_CALLS:
+        return [("error", f"how to write a custom field of '{it.source_where}' is not in Zoho's docs, so {', '.join(names)} can't be used there")]  # fmt: skip
+    return [("error", f"{n}: '{v}' is not a custom field, and generated code in Books writes only those") for n, v in names.items() if not v.startswith("cf_")]  # fmt: skip
+
+
+def notes_for_books(it, items: list) -> list[tuple[str, str]]:
+    """What Zoho's docs leave open about code that starts in Books."""
+    out = []
+    if it.source_where.startswith(CUSTOM_MODULE):
+        out.append(("warning", f"what a function gets from a record of '{it.source_where}' is not in Zoho's docs: when you place the code, "
+                    "check the name of the variable in its first line"))  # fmt: skip
     return out
 
 
