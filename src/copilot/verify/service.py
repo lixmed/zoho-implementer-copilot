@@ -241,7 +241,7 @@ def _from_changesets(project: Project, org: OrgProfile | NoCrm, checks: list[Ite
                 by_id[op.item_id].evidence.append(f"{op.status.replace('_', ' ')} in {cs.id}: {op.summary}{made}")  # fmt: skip
 
 
-def verify(project: Project, org: OrgProfile | NoCrm, reader) -> tuple[VerifyReport, bool | None]:
+def verify(project: Project, org: OrgProfile | NoCrm, reader, http=None) -> tuple[VerifyReport, bool | None]:  # fmt: skip
     """(report, whether this state is the new baseline for `drift`, None without a CRM org)."""
     plan = signed_plan(project)
     if isinstance(org, NoCrm):
@@ -254,7 +254,7 @@ def verify(project: Project, org: OrgProfile | NoCrm, reader) -> tuple[VerifyRep
     if project.info.apps and any(isinstance(i, APP_ITEMS) for i in plan.items):
         from copilot.apps import service as linked
 
-        apps = linked.load(project).setups
+        apps = linked.load(project, http).setups
     checks = check_items(plan, state, codes, saved, tests, apps, _exports(project),
                          (lambda code: golive.swaps(project, code)) if live else None)  # fmt: skip
     _from_browser(project, plan, checks)

@@ -336,6 +336,13 @@ def _run(out: Path) -> int:
     _say("10. The client also uses Zoho Books and Zoho Creator")
     _apps_step(p, units)
 
+    from copilot.demo import building
+
+    _say("11. A new Creator app that reads from People and tells People what to do")
+    building.leave_desk(human)
+    _say("12. A custom module in Books that changes invoices and customers")
+    building.contracts(human)
+
     _say("Done")
     print(f"Open the files: {p.path}")
     print("  plans/plan.v1.md ... v3.md   impact/impact.v1.md   exports/   handoff/   changesets/")
