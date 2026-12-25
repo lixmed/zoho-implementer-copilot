@@ -60,7 +60,7 @@ copilot impact acme/crm --app people --kind delete_form --module Asset --sources
 - **To look at by hand:** Books workflows, webhooks and buttons on the module are listed by name, because the API gives nothing more.
 
 ## Integrations of the plan
-Every report, also for CRM and Creator, includes the integrations of the project's plan. The mapping says exactly what an integration reads, fills, searches by and keeps ids in, on both sides, for lines and looked-up records too, so this is not guessed from code. The approved plan counts because it may be running, and the newest plan counts because it may be built next.
+Every report, also for CRM and Creator, includes what the project's plan has: integrations, commands to another app, reads from one, the rules that start them, and lookups of new forms. The mapping says exactly what is read, filled, searched by and used to keep ids, on both sides, for lines and looked-up records too, so this is not guessed from code. The approved plan counts because it may be running, and the newest plan counts because it may be built next.
 
 ## What is read in CRM
 | Source | Used for | Cost |
@@ -160,7 +160,7 @@ For a change in Books, Inventory, People or another app:
 | Lookup in another form | – | – | – | – | – | – | – | high | 30–90 |
 | Lookup that shows the field | low | high | – | medium | – | – | – | – | 5–15 |
 
-For an integration of the plan, in whichever app the change is:
+For what the plan has, in whichever app the change is. A command to another app and a read from one count as integrations:
 
 | Reference | hide field | delete field | rename field | change field type | require field | rename picklist value | remove picklist value | delete form | delete report | Minutes |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -169,6 +169,8 @@ For an integration of the plan, in whichever app the change is:
 | Integration that writes the option | – | – | – | – | – | medium | high | – | – | 5–15 |
 | Integration that copies the option | – | – | – | – | – | medium | low | – | – | 5–15 |
 | Integration that may start with it | low | medium | low | medium | – | medium | medium | – | – | 10–20 |
+| Rule in the plan | medium | high | low | high | – | medium | high | high | – | 10–20 |
+| Lookup in the plan | low | high | low | medium | – | – | – | high | – | 10–20 |
 
 Two things change a severity:
 - A rule or blueprint that is inactive is **low**. So is a field update that only inactive automation runs, if everything could be read and Zoho doesn't say that something else uses it.

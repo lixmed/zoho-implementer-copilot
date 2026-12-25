@@ -188,6 +188,10 @@ PLAN_RULES: dict[str, Rule] = {
         "the other app gets the option as text, and may not know a new one", "Check that the other app accepts the new option.", (5, 15)),
     "starts": Rule("Integration that may start with it", (L, M, L, M, _, M, M, _, _),
         "what starts the integration mentions this", "Check the condition that starts the integration.", (10, 20)),
+    "compares": Rule("Rule in the plan", (M, H, L, H, _, M, H, H, _),
+        "it decides when code starts, what a list shows, or which records are read", "Change the rule in the plan, and in the app if it is built already.", (10, 20)),
+    "points": Rule("Lookup in the plan", (L, H, L, M, _, _, _, H, _),
+        "a planned lookup points to the form, or shows the field", "Let the lookup point to another form, or show another field.", (10, 20)),
 }  # fmt: skip
 
 INACTIVE = "inactive or not attached to anything active: nothing runs it now, but it would break if switched on again"
