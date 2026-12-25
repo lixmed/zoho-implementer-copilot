@@ -286,7 +286,7 @@ class _Writer(StartRecord):
             send = when('stop == ""', send, ["status = stop;"])
         else:
             prepare = ["values = Map();", *prepare]
-        core = [*send, *self.after(), "info status;"]
+        core = [*send, *self.after()]
         if it.last_sent_in:
             same = f'fingerprint == ifnull({self.read(it.last_sent_in)}, "")' + (' && stop == ""' if self.careful else "")  # fmt: skip
             core = ["fingerprint = zoho.encryption.md5(values.toString());",
