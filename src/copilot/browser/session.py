@@ -23,7 +23,7 @@ from pydantic import BaseModel
 
 from copilot.apps import creator_file, drafts, profiles
 from copilot.apps.connection import AppRegistry
-from copilot.apps.handoff import Script, steps
+from copilot.apps.handoff import Names, Script, steps
 from copilot.apps.handoff import scripts as rule_scripts
 from copilot.audit.log import AuditLog
 from copilot.auth import keys
@@ -32,7 +32,7 @@ from copilot.browser import editor
 from copilot.deluge import handoff
 from copilot.orgs.registry import WRITABLE_ENVS, OrgRegistry
 from copilot.planner import store
-from copilot.planner.schema import Plan
+from copilot.planner.schema import AppWorkflowItem, Plan
 from copilot.planner.validate import APP_ITEMS
 from copilot.projects.workspace import Project
 
@@ -245,7 +245,7 @@ def instructions(project: Project, app: str) -> dict:
     s, plan = current(project, app)
     done = {x["item_id"]: x["status"] for x in log(project) if x["app"] == app and x["plan_version"] == s.plan_version}  # fmt: skip
     out = []
-    by_id = {i.id: i for i in plan.items}
+    by_id, names = {i.id: i for i in plan.items}, Names(plan.items)
     for i in (by_id[x] for x in s.items):
         row = {"item_id": i.id, "title": i.title, "kind": i.kind, "status": done.get(i.id, "to do")}
         if app == "crm":
@@ -254,11 +254,16 @@ def instructions(project: Project, app: str) -> dict:
             code = handoff.load_function_code(project, i.name)
             if fingerprint(code) != s.code.get(i.name):
                 raise _changed(i.name)
-            row |= {"steps": steps(i, code), "code": code, **_editor(app, code, i.name)}
+            rules = [r for r in plan.items if isinstance(r, AppWorkflowItem) and r.runs == i.name]
+            row |= {
+                "steps": steps(i, code, names, rules),
+                "code": code,
+                **_editor(app, code, i.name),
+            }
         elif scripts := _scripts(project, i):
             if _prints(scripts) != s.code.get(i.id):
                 raise _changed(i.runs)
-            row["steps"] = steps(i, handoff.load_function_code(project, i.runs))
+            row["steps"] = steps(i, handoff.load_function_code(project, i.runs), names)
             row["scripts"] = [{"workflow": x.place or i.title, "code": x.text, **_editor(app, x.text, i.runs)} for x in scripts]  # fmt: skip
         else:
             row["steps"] = steps(i)

@@ -43,6 +43,16 @@ def app_titles(plan: Plan) -> list[str]:
     return [profiles.title(a) for a in sorted(apps, key=lambda a: (a != "crm", a))]
 
 
+def parts_of(plan: Plan) -> dict[str, str]:
+    """Functions and rules -> what they are a part of: the integration, command or read they carry
+    out. A rule that starts a function of its own belongs to that function."""
+    whole = {i.name: i.id for i in plan.items if i.kind in ("function", "app_function")}
+    whole |= {i.function: i.id for i in plan.items if i.kind in ("integration", "command", "pull")}
+    named = {i.id: getattr(i, "name", None) if i.kind in ("function", "app_function") else i.runs
+             for i in plan.items if i.kind in ("function", "app_function", "app_workflow")}  # fmt: skip
+    return {i: whole[f] for i, f in named.items() if whole.get(f, i) != i}
+
+
 class _Doc:
     """One plan in one language."""
 
@@ -52,6 +62,7 @@ class _Doc:
         self.tickets = {t.id: t for t in plan.tickets}
         self.questions = {q.id: q for q in plan.questions}
         self.text_of = {u.id: u.text for u in units}
+        self.inside = parts_of(plan)
 
     def title(self, ref: str) -> str:
         obj = self.items.get(ref) or self.tickets.get(ref)
@@ -81,8 +92,13 @@ class _Doc:
         return [(unit_ids, list(refs)) for refs, unit_ids in groups.items()]
 
     def worth_naming(self, refs: list[str]) -> list[str]:
-        """Without connections: they are a means, and listed under what we need from the client."""
-        rest = [r for r in refs if not isinstance(self.items.get(r), ConnectionItem)]
+        """Without connections: they are a means, and listed under what we need from the client. And
+        without the function and the rule that carry out something else in the list."""
+        rest = [
+            r
+            for r in refs
+            if not isinstance(self.items.get(r), ConnectionItem) and self.inside.get(r) not in refs
+        ]
         return rest or refs
 
 
@@ -141,8 +157,9 @@ def render_signoff(plan: Plan, units: list[Unit], client: str, say: Say | None =
 
 def untested(plan: Plan) -> list[str]:
     """Items the client will find in the test script without a test."""
-    covered = {r for c in plan.coverage if c.status == "covered" for r in c.refs}
-    return [i.id for i in plan.items if i.id in covered and not i.acceptance_test
+    d = _Doc(plan, [], Say())
+    listed = {r for c in plan.coverage if c.status == "covered" for r in d.worth_naming(c.refs)}
+    return [i.id for i in plan.items if i.id in listed and not i.acceptance_test
             and not isinstance(i, ConnectionItem)]  # fmt: skip
 
 

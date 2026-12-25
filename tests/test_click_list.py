@@ -9,6 +9,7 @@ import pytest
 
 from copilot import cli
 from copilot.deluge import handoff
+from copilot.demo.app_plans import CONTRACTS, CONTRACTS_BRIEF
 from copilot.planner import service as planner
 from copilot.planner import store
 from copilot.planner.click_list import render_click_list
@@ -114,7 +115,7 @@ def parts(md: str) -> dict[str, str]:
 def test_steps_are_what_no_api_can_do(project):
     md = shown(project)
     assert set(parts(md)) == {"P-001", "P-004", "P-007", "P-009", "P-011", "P-012", "P-013", "P-014", "P-016", "P-017", "P-019",
-                              *(f"P-0{n}" for n in range(23, 33))}  # fmt: skip
+                              *(f"P-0{n}" for n in range(22, 33))}  # fmt: skip
     waiting = md.split("## Not yet")[1]
     assert "Colour (P-018)" in waiting and "Which colour?" in waiting
     assert f"copilot verify {project.slug}" in md and "--confirm" in md
@@ -229,7 +230,7 @@ def test_what_starts_a_function_by_hand(project):
     assert "| P-029 | Mail typed | somebody fills in the form, field Mail | `fill_name` |" in text
     p = parts(shown(project, live=True))
     rule = p["P-022"]
-    assert "Settings > Workflow Rules" in rule and "Fields it watches: cf_fee" in rule and "cf_fee is more than 0" in rule  # fmt: skip
+    assert "Settings > Workflow Rules" in rule and "Fields it watches: Fee" in rule and "Fee is more than 0" in rule and "**Contracts** (`cm_contract`)" in rule  # fmt: skip
     assert "Functions > `bill_contract`" in rule
     other = p["P-032"]
     assert "a record of 'Leave' is created" in other and "`remind`" in other and "not known to this tool" in other  # fmt: skip
@@ -244,17 +245,42 @@ def test_a_module_of_books(project):
 
 
 def test_rules_that_apply_makes_are_switched_on_by_a_person(project):
-    end = shown(project).split("## Rules to switch on")[1]
-    assert "**Signed contracts** (P-022) on cm_contract: when a record is edited, field cf_fee, if cf_fee is more than 0" in end  # fmt: skip
+    p = parts(shown(project))
+    text = p["P-022"]
+    assert (
+        "Complete the rules in Zoho Books and switch them on" in text
+        and "Settings > Workflow Rules" in text
+    )
+    assert "**Signed contracts**, on **Contracts** (`cm_contract`): Fields it watches: Fee. Criteria: Fee is more than 0. Save, then Mark as Active." in text  # fmt: skip
+    # the code is not one that this tool generated, so nobody knows whether it checks the criteria
+    assert "Do this after `copilot apply`" in text and "The code checks" not in text
+
+
+def test_a_rule_is_made_once_and_switched_on_before_somebody_tries_it(tmp_path, monkeypatch):
+    monkeypatch.setenv("COPILOT_PROJECTS", str(tmp_path / "p"))
+    p = create_project("Acme", "Contracts")
+    (p.requirements_dir / "brief.md").write_text(CONTRACTS_BRIEF, "utf-8")
+    assert planner.save(p, CONTRACTS, lambda: None)["saved"]
+    here = parts(shown(p))
+    rules, tried = here["P-007"], here["P-005"]
+    assert rules == here["P-010"] == here["P-013"] and list(here).index("P-013") < list(here).index("P-005")  # fmt: skip
+    assert "The code checks the criteria too" in rules
+    assert "**Signed contracts** starts `sign_contract` when a contract is signed" in tried
+    assert "| Contract No. | Contract No |" in tried and "| Service | item_id, each line |" in tried
+    assert "Nothing more may change" in here["P-008"]
+    live = parts(shown(p, live=True))
+    assert "What starts it is a part of its own: **Signed contracts** (P-007)" in live["P-006"] and "New Workflow Rule" not in live["P-006"]  # fmt: skip
+    assert "Switch on the rule **Signed contracts** now" in live["P-005"]
+    assert "one by one" not in shown(p, live=True)  # they are switched on where they are tried
 
 
 def test_commands_and_reads_end_with_a_try(project):
     p = parts(shown(project))
     text = p["P-026"]
-    assert "`check_in` runs when a request is saved" in text and '| time | "now" |' in text and "`Outcome`" in text  # fmt: skip
+    assert "**On saving** starts `check_in` when a request is saved" in text and '| time | "now" |' in text and "**Outcome**" in text  # fmt: skip
     assert "second time" not in text  # it runs when a record is made, so there is no second time
     fill = p["P-027"]
-    assert "type a value of an existing record into `Mail`" in fill and "| EmailID | Mail, which tells the records apart |" in fill  # fmt: skip
+    assert "type a value of an existing record into **Mail**" in fill and "| EmailID | Mail, which tells the records apart |" in fill  # fmt: skip
 
 
 def test_the_app_file_is_written_with_the_list(project, capsys):

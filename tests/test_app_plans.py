@@ -16,7 +16,12 @@ from copilot.demo.app_plans import LEAVE_BRIEF, LEAVE_DESK
 from copilot.mcp_server import server as mcp
 from copilot.planner import service as planner
 from copilot.planner import store
-from copilot.planner.client_docs import render_change_request, render_signoff
+from copilot.planner.client_docs import (
+    render_change_request,
+    render_signoff,
+    render_uat_script,
+    untested,
+)
 from copilot.projects.requirements import load_units
 from copilot.projects.workspace import create_project, open_project
 
@@ -50,6 +55,27 @@ def test_the_plan_is_saved_and_can_be_read(project):
         "Zoho Creator `leave-desk/Employee`: when every day at 02:00 → `sync_employees`",
     ):  # fmt: skip
         assert text in md, text
+
+
+def test_the_client_reads_each_thing_once(project):
+    """The function and the rule behind a command are how it is done, not something more to get."""
+    plan, units = save(project, LEAVE_DESK), load_units(project.requirements_dir)
+    signed, tested = render_signoff(plan, units, "Acme"), render_uat_script(plan, units, "Acme")
+    for text in (signed, tested):
+        assert "(P-007)" in text or "| P-007 |" in text
+        assert "P-008" not in text and "P-009" not in text and "P-006" not in text
+    assert "An approved request becomes a leave** (P-007): People stays the place where leaves count" in signed  # fmt: skip
+    assert "An approved request is in People, once" in tested
+    assert not {"P-008", "P-009"} & set(untested(plan)) and "P-010" in untested(plan)
+
+
+def test_a_function_of_its_own_is_named_with_its_rule_inside(project):
+    draft = copy.deepcopy(LEAVE_DESK)
+    draft["items"] = [
+        i for i in draft["items"] if i["id"] != "P-014"
+    ]  # nothing says what check_in does
+    text = render_signoff(save(project, draft), load_units(project.requirements_dir), "Acme")
+    assert "(P-015)" in text and "(P-016)" not in text
 
 
 def test_the_client_reads_what_the_app_does(project):

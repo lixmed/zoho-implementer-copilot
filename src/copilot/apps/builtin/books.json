@@ -414,7 +414,7 @@
   "build": {
     "editor_url": "https://books.zoho.{tld}/app/{account}",
     "field_steps": [
-      "In Zoho Books open Settings > the module of '{where}' > Fields > New Field. Some accounts still have it under Settings > Preferences > the module > Field Customization.",
+      "In Zoho Books open Settings > the module of {module} > Fields > New Field. Some accounts still have it under Settings > Preferences > the module > Field Customization.",
       "Data type: {type}.",
       "Label name, exactly: {label}. The tool finds the field by it.",
       "Is Mandatory: {required}.",
@@ -423,7 +423,7 @@
     ],
     "type_names": {"string": "Text Box (Single Line)", "multiline": "Text Box (Multi-line)"},
     "function_steps": [
-      "In Zoho Books open Settings > Workflow Actions (under Automation) > Functions > New Function. Module: {where}. Language: Deluge. Then Proceed.",
+      "In Zoho Books open Settings > Workflow Actions (under Automation) > Functions > New Function. Module: {module}. Language: Deluge. Then Proceed.",
       "Put in the code, only the part below the header. Save.",
       "Reload the page, and check that the saved code is the one from this pack.",
       "Make it run: {runs_when}. That is Settings > Workflow Rules (under Automation) > New Workflow Rule, with the action Functions.",
@@ -438,13 +438,13 @@
     ],
     "rule_steps": {
       "record": [
-        "In Zoho Books open Settings > Workflow Rules (under Automation) > New Workflow Rule. Name: {title}. Module: {where}.",
+        "In Zoho Books open Settings > Workflow Rules (under Automation) > New Workflow Rule. Name: {title}. Module: {module}.",
         "Workflow type Event Based, when a record is {event}. Fields it watches: {on_fields}.",
         "Criteria: {conditions}.",
         "Immediate action: Functions > `{function}`. Save. Then Mark as Inactive, until everything it uses is there and tried."
       ],
       "button": [
-        "In Zoho Books open Settings > the module of '{where}' > Buttons > New Button. Name: {label}. Action type: Execute Task. Location: Details Page. Proceed.",
+        "In Zoho Books open Settings > the module of {module} > Buttons > New Button. Name: {label}. Action type: Execute Task. Location: Details Page. Proceed.",
         "Put in the code of `{function}`, only the part below the header. Save.",
         "Show it only when: {conditions}. Choose who can use it."
       ],
