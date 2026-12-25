@@ -221,6 +221,8 @@ class AppField(BaseModel):
     related_list: str | None = Field(
         default=None, max_length=75, description="books lookup: the list that the other record gets, e.g. 'Contracts' on a customer")  # fmt: skip
     default: str | None = None
+    later: bool = Field(default=False, description="creator: not asked for in a new record, which starts with the default. For what "
+                        "somebody else decides, such as a status. Fields that code fills need no `later`")  # fmt: skip
     formula: str | None = Field(default=None, max_length=1000)
     max_length: int | None = Field(default=None, ge=1)
     help_text: str | None = Field(default=None, max_length=255)

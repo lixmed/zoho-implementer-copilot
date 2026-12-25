@@ -60,19 +60,30 @@ class PlayedApp:
         run(self._text(script), self.zoho, thisapp=self.thisapp, status="", **self.forms, **names)
 
     def _event(self, form: str, event: str, **names) -> None:
-        for w in self.app.workflows:
-            if w.kind == "form" and w.form == form and w.active and prop(self.app, w.node, "record event") == event:  # fmt: skip
+        for w in self._waiting(form, event):
+            if "on load" not in [n.header for n in w.node.walk()]:
                 self._start(w, **names)
+
+    def _waiting(self, form: str, event: str) -> list[Part]:
+        return [w for w in self.app.workflows if w.kind == "form" and w.form == form and w.active
+                and prop(self.app, w.node, "record event") == event]  # fmt: skip
+
+    def _typed(self, form: str, event: str, values: dict) -> None:
+        """Nobody can fill in a field that the form hides or locks when it opens."""
+        shut = {n for w in self._waiting(form, event) for n in re.findall(r"(?:hide|disable) (\w+);", self._text(w.node))}  # fmt: skip
+        assert not (typed := shut & set(values)), f"the form does not let anybody fill in {typed}"
 
     # ---------------------------------------------------------------- what people do in it
 
     def submit(self, form: str, **values) -> Record:
+        self._typed(form, "on add", values)
         new = self.forms[form].insert(**values)
         record = next(r for r in self.forms[form].rows if new == r.ID)
         self._event(form, "on add", input=record)
         return record
 
     def edit(self, form: str, record: Record, **values) -> None:
+        self._typed(form, "on edit", values)
         old = copy.copy(record)
         for name, value in Record(**values).__dict__.items():
             setattr(record, name, value)

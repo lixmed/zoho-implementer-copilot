@@ -693,6 +693,8 @@ Steps:
      from an app_module of this plan:
      app_module: a new form (Creator), custom module (Books) or form with its fields, lookups and
      lists. app_field: one more field on something that exists. app_function: the code.
+     In Creator, `later` on a field that somebody else decides, such as a status: a new record does
+     not ask for it. What code fills (store_id_in, result_in) is locked for people by itself.
      app_workflow: what starts it: a record is created, edited or deleted, a field is typed in, a
      button, a schedule. Give it `conditions` and `on_fields`: the generated code checks the
      conditions as well.

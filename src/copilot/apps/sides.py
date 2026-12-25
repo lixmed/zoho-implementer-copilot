@@ -148,6 +148,19 @@ def name_of(app: str, f: AppField) -> str:
     return (app == "creator" and f.name) or word
 
 
+def filled_by_code(items: Iterable) -> dict[tuple[str, str], list[str]]:
+    """(app, form or module) -> its fields that only functions write: ids, outcomes, what was sent."""
+    out: dict[tuple[str, str], list[str]] = {}
+    for i in items:
+        names = [getattr(i, n, None) for n in ("result_in", "last_sent_in")]
+        if getattr(i, "action", None) != "update":  # an update only reads the id
+            names.append(getattr(i, "store_id_in", None))
+        for name in filter(None, names):
+            mine = out.setdefault((i.source_app, i.source_where), [])
+            mine += [] if name in mine else [name]
+    return out
+
+
 def planned_module(app: str, where: str, items: Iterable) -> AppModuleItem | None:
     return next((i for i in items if isinstance(i, AppModuleItem) and (i.app, i.where) == (app, where)), None)  # fmt: skip
 

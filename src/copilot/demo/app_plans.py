@@ -59,7 +59,7 @@ LEAVE_DESK = {
               fields=[_field("Employee", "lookup", lookup_to=_EMPLOYEE, lookup_shows=["Full_Name", "Department"], required=True),
                       _field("Leave Type", "dropdown", options=["Annual", "Sick"], required=True),
                       _field("From Date", "date", required=True), _field("To Date", "date", required=True), _field("Reason", "multi line"),
-                      _field("Status", "dropdown", options=["New", "Approved", "Rejected", "Cancelled"], default="New"),
+                      _field("Status", "dropdown", options=["New", "Approved", "Rejected", "Cancelled"], default="New", later=True),
                       _field("Leave ID", "single line"), _field("Outcome", "single line"), _field("Cancel Outcome", "single line")],
               reports=[{"label": "To Approve", "columns": ["Employee", "Leave_Type", "From_Date", "To_Date"],
                         "conditions": [{"field": "Status", "comparator": "equal", "value": "New"}]}],

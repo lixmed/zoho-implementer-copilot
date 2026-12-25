@@ -16,6 +16,7 @@ from copilot.apps.setup import BOOKS_ENTITIES, CREATOR_TYPES
 from copilot.apps.sides import (
     CUSTOM_MODULE,
     Side,
+    filled_by_code,
     makes_app,
     name_of,
     new_apps,
@@ -82,7 +83,20 @@ def check(i, items: Iterable, org) -> Found:
 
 def field(app: str, where: str, f: AppField, items: list, org, in_file: bool = False, inside: str = "") -> Found:  # fmt: skip
     """`in_file`: it has to go into an app file. `inside`: the subform it is a column of."""
-    return {"books": _books_field, "creator": _creator_field}.get(app, _other_field)(app, where, f, items, org, in_file, inside)  # fmt: skip
+    checks = {"books": _books_field, "creator": _creator_field}.get(app, _other_field)
+    return checks(app, where, f, items, org, in_file, inside) + _who_fills(app, where, f, items, inside)  # fmt: skip
+
+
+def _who_fills(app: str, where: str, f: AppField, items: list, inside: str) -> Found:
+    """A field that people don't fill in can't be one that a record needs to be saved."""
+    out: Found = []
+    if f.required and not inside and name_of(app, f) in filled_by_code(items).get((app, where), []):
+        out.append(("error", f"'{f.label}' is mandatory, but only code fills it, after the record was saved"))  # fmt: skip
+    if f.later and (app != "creator" or inside):
+        out.append(("warning", f"'{f.label}': `later` works for the fields of a form in Creator only. Everywhere else a new record asks for it"))  # fmt: skip
+    elif f.later and f.required and not f.default:
+        out.append(("error", f"'{f.label}' is mandatory, but a new record doesn't ask for it (`later`): give it a default"))  # fmt: skip
+    return out
 
 
 def _other_field(app, where, f, items, org, in_file, inside) -> Found:
@@ -340,7 +354,20 @@ def _workflow(i: AppWorkflowItem, items: list, org) -> Found:
     for x in items:
         if isinstance(x, (IntegrationItem, CommandItem, PullItem)) and x.function == i.runs:
             out += _fits(i, x)
+            out += _decided_at_once(i, x, items) if isinstance(x, CommandItem) else []
     return out
+
+
+def _decided_at_once(i: AppWorkflowItem, x: CommandItem, items: list) -> Found:
+    """Whoever fills in a new record could approve it as well."""
+    made = planned_module(i.app, i.where, items)
+    if i.app != "creator" or not made or i.trigger not in ("create", "create_or_edit"):
+        return []
+    fields = {name_of(i.app, f): f for f in made.fields}
+    chosen = [(f, c.value) for c in i.conditions if (f := fields.get(c.field)) and c.comparator == "equal"
+              and f.data_type in CHOICES and not f.later and f.default != c.value]  # fmt: skip
+    return [("warning", f"whoever fills in '{made.label}' can choose '{f.label}': {value} straight away, and {x.id} is done. "
+             f"If somebody else decides that, set `later` on '{f.label}'") for f, value in chosen]  # fmt: skip
 
 
 def _trigger(i: AppWorkflowItem, title: str) -> Found:

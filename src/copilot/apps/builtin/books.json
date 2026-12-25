@@ -433,8 +433,13 @@
       "In Zoho Books open Settings > Overview (under Custom Modules) > Create Module. Only an administrator can.",
       "Name: {label}. Plural name: {plural}. Label of the first field, the name of a record: {record_name}. Save.",
       "Its API name has to be `{where}`: rules and code use it.",
-      "Add the fields of the table in the module's Fields: {fields}.",
-      "Settings > Roles > the role > Custom Modules: choose who can see and change its records."
+      "Add the fields of the table in the module's Fields: {fields}."
+    ],
+    "access_steps": [
+      "Settings > Roles (under Users & Roles) > Edit, for each role that works with {module}: under Custom Modules mark what it may do. Save. No role gets a new module by itself."
+    ],
+    "lock_steps": [
+      "Settings > the module of {module} > Fields: the arrow next to {locked} > Configure Access. Read Only for every role, because only code fills this in. Save. Administrators can still change it."
     ],
     "rule_steps": {
       "record": [

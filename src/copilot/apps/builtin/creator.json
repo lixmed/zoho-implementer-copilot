@@ -40,6 +40,13 @@
       "Add the fields of the table, in this order: {fields}.",
       "Save the form. Creator makes a list of its records by itself."
     ],
+    "access_steps": [
+      "Settings of the app > User Permissions > Permissions: say in each permission set what it may do with {module}. More > Field Permissions next to it can make single fields Read Only."
+    ],
+    "lock_steps": [
+      "A new record must not ask for what code or somebody else fills in later. Go to Workflow > Form workflows > New Workflow. Form: {form}. Record event: Created. Form event: Load of form. Add New Action > Deluge script: {hide}",
+      "And nobody may type over what code has written. The same with Record event: Edited, and this script: {lock}"
+    ],
     "function_steps": [
       "Open the app '{app}' in the Creator builder, in the Development environment, and go to Workflow > Functions > New Function.",
       "Choose the name, return type and arguments of the first line of the code. If the namespace shows -Select-, choose Default. Then Create Function. Wait until the editor shows that first line.",

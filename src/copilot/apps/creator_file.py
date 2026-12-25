@@ -17,7 +17,7 @@ from pathlib import Path
 from copilot.apps import conditions, creator_app
 from copilot.apps.deluge_text import block, indent, quoted
 from copilot.apps.design import FILE_TYPES
-from copilot.apps.sides import Side, name_of, side
+from copilot.apps.sides import Side, filled_by_code, name_of, side
 from copilot.browser.editor import is_function
 from copilot.planner.schema import (
     AppField,
@@ -33,6 +33,7 @@ from copilot.projects.workspace import Project
 
 EVENTS = {"create": "on add", "edit": "on edit", "create_or_edit": "on add or edit"}
 REPEATS = {"day": "daily", "week": "weekly"}  # how the others are written was not seen
+LOCKS = {"on add": "hidden at first", "on edit": "locked"}  # names of the workflows that do that
 _DAYS = "alloweddays = 0,1,2,3,4,5,6"
 _MORE = {
     "datetime": ['timedisplayoptions = "hh:mm:ss"', _DAYS], "date": [_DAYS], "upload file": ["file count = 10"],
@@ -63,9 +64,14 @@ class _File:
         self.zone = next((i.time_zone for i in self.forms if i.time_zone), None)
         self.rules = [i for i in items if isinstance(i, AppWorkflowItem) and i.app == "creator" and i.where.partition("/")[0] == link]  # fmt: skip
         self.functions = [i for i in items if isinstance(i, AppFunctionItem) and i.app == "creator" and i.where == link]  # fmt: skip
+        by_code = filled_by_code(items)
+        self.locks = {(i.where, event): (i, lines) for i in self.forms
+                      for event, lines in locks(i.fields, by_code.get(("creator", i.where), [])).items()}  # fmt: skip
+        named = {i.id: link_name(i.title) or i.id.replace("-", "_") for i in self.rules}
+        named |= {k: link_name(f"{i.label} {LOCKS[k[1]]}") for k, (i, _) in self.locks.items()}
         self.links = _unique(
-            {i.id: link_name(i.title) or i.id.replace("-", "_") for i in self.rules}
-        )
+            {k: name[:40].rstrip("_") for k, name in named.items()}
+        )  # the longest seen has 42
 
     def side(self, form: str) -> Side:
         found = side("creator", f"{self.link}/{form}", self.items, self.org)
@@ -165,6 +171,9 @@ class _File:
     def workflows(self, today: date) -> dict[str, list[str]]:
         """Group -> its workflows, as they stand in a file."""
         out: dict[str, list[str]] = {"form": [], "schedule": [], "functions": []}
+        for key, (i, lines) in self.locks.items():
+            out["form"] += block(f"{self.links[key]} as {quoted(lock_title(i, key[1]))}", [
+                "type = form", f"form = {i.where.partition('/')[2]}", f"record event = {key[1]}", *block("on load", _script(lines))])  # fmt: skip
         for i in (i for i in self.rules if i.id in self.out.inside):
             head, form = f"{self.links[i.id]} as {quoted(i.title)}", i.where.partition("/")[2]
             code = self.code[i.runs]
@@ -261,6 +270,21 @@ def _unique(names: dict[str, str]) -> dict[str, str]:
 # ---------------------------------------------------------------- what stands in a workflow
 
 
+def locks(fields: list[AppField], by_code: list[str]) -> dict[str, list[str]]:
+    """Record event -> what runs when the form opens. A new record doesn't ask for what code or
+    somebody else fills in later, and nobody types over what code has written."""
+    # https://www.zoho.com/deluge/help/client-functions/hide-show.html and enable-disable.html: both
+    # work in "Load of form", and an auto number can't be named in them
+    named = {name_of("creator", f): f for f in fields if f.data_type != "auto number"}
+    hidden = [n for n, f in named.items() if f.later or n in by_code]
+    out = {"on add": [f"hide {n};" for n in hidden], "on edit": [f"disable {n};" for n in hidden if n in by_code]}  # fmt: skip
+    return {event: lines for event, lines in out.items() if lines}
+
+
+def lock_title(i: AppModuleItem, event: str) -> str:
+    return f"{i.label}: {LOCKS[event]}"
+
+
 def call(i: AppWorkflowItem, code: str) -> list[str]:
     """The script of the workflow: a call of the function, or the saved code itself."""
     if not is_function(code, i.runs):
@@ -338,11 +362,14 @@ def misread(out: AppFile, items: list, code: dict[str, str]) -> list[str]:
     app = creator_app.parse(out.text)
     found = [*app.problems, *(f"unknown part {p.label}" for p in app.unknown)]
     functions, workflows = {f.link for f in app.functions}, {w.label for w in app.workflows}
+    by_code = filled_by_code(items)
     for i in (i for i in items if i.id in out.inside):
         if isinstance(i, AppModuleItem):
             form = app.forms.get(i.where.partition("/")[2])
             missing = [f.label for f in i.fields if form is None or name_of("creator", f) not in form.fields]  # fmt: skip
             found += [f"{i.label}: {', '.join(missing)}"] if missing else []
+            mine = locks(i.fields, by_code.get(("creator", i.where), []))
+            found += [f"no workflow '{t}'" for t in (lock_title(i, e) for e in mine) if t not in workflows]  # fmt: skip
         elif isinstance(i, AppWorkflowItem):
             found += [] if i.title in workflows else [f"no workflow '{i.title}'"]
         elif is_function(code[i.name], i.name) and i.name not in functions:

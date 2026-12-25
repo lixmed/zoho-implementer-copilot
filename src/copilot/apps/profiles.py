@@ -203,6 +203,10 @@ class BuildSpec(_Spec):
         default_factory=list
     )  # code without a header: a workflow's script
     module_steps: list[str] = Field(default_factory=list, description="a new form or module. The table of its fields comes after the step with {fields}")  # fmt: skip
+    access_steps: list[str] = Field(default_factory=list, description="who may use a new form or module. Only for a person: an agent changes no permissions")  # fmt: skip
+    lock_steps: list[str] = Field(
+        default_factory=list, description="fields that people must not fill in. {locked}: their labels. {hide}, {lock}: Deluge for a "
+        "form that opens for a new and for an existing record. A step without anything to say is left out")  # fmt: skip
     rule_steps: dict[Literal["record", "field_input", "button", "schedule"], list[str]] = Field(
         default_factory=dict, description="what starts a function, by what it waits for")  # fmt: skip
     code_editor: Literal["codemirror"] | None = None  # the editor the place/read scripts work with

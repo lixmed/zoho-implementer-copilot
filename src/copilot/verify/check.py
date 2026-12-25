@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Literal
 from pydantic import BaseModel, Field
 
 from copilot.apps import drafts
+from copilot.apps.sides import filled_by_code
 from copilot.changes.build import _rule_name
 from copilot.impact.collect import action_id, rule_actions
 from copilot.impact.resolve import norm
@@ -135,7 +136,8 @@ class _Checker:
 
         live = self.live.environment == "production"
         setups = [s for s in self.apps or [] if s.connection.live or not live]
-        AppChecker(setups, live, self.saved, self.exports or [], self.left_from_testing).check(it, out)  # fmt: skip
+        by_code = filled_by_code(self.plan.items)
+        AppChecker(setups, live, self.saved, self.exports or [], self.left_from_testing, by_code).check(it, out)  # fmt: skip
 
     # ---- helpers
 

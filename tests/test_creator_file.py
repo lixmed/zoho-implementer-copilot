@@ -66,6 +66,7 @@ def test_the_file_holds_the_whole_app():
     assert request.fields["Status"].default == "New"
     assert {f.link for f in app.functions} == {"sync_employees", "book_leave", "cancel_leave", "check_in"}  # fmt: skip
     assert [(w.label, w.kind, w.form, w.active) for w in app.workflows] == [
+        *((f"{label}: {what}", "form", label.replace(" ", "_"), True) for label in ("Leave Request", "Check In") for what in ("hidden at first", "locked")),
         ("Book approved leaves", "form", "Leave_Request", True), ("Book approved leaves (2)", "form", "Leave_Request", True),
         ("Check in", "form", "Check_In", True), ("Employees every night", "schedule", None, False),
         ("Cancel in People", "functions", "Leave_Request", True)]  # fmt: skip
@@ -114,7 +115,7 @@ def test_what_can_not_be_written_is_said():
         "P-020": "fields of their own are added after the import"}  # fmt: skip
     app = creator_app.parse(out.text)
     assert "cancel" not in out.text.lower().replace('"cancelled"', "").replace("cancel outcome", "").replace("cancel_outcome", "").replace('displayname = "cancel"', "").replace("type = cancel", "").replace("cancel\n", "")  # fmt: skip
-    assert len(app.workflows) == 3
+    assert len(app.workflows) == 3 + 4  # and what the forms hide or lock
 
 
 def test_a_time_zone_is_needed_for_schedules():

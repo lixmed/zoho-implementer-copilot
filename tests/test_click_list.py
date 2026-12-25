@@ -114,7 +114,7 @@ def parts(md: str) -> dict[str, str]:
 
 def test_steps_are_what_no_api_can_do(project):
     md = shown(project)
-    assert set(parts(md)) == {"P-001", "P-004", "P-007", "P-009", "P-011", "P-012", "P-013", "P-014", "P-016", "P-017", "P-019",
+    assert set(parts(md)) == {"P-001", "P-004", "P-007", "P-009", "P-011", "P-012", "P-013", "P-014", "P-016", "P-017", "P-019", "P-020",
                               *(f"P-0{n}" for n in range(22, 33))}  # fmt: skip
     waiting = md.split("## Not yet")[1]
     assert "Colour (P-018)" in waiting and "Which colour?" in waiting

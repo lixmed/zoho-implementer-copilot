@@ -23,7 +23,7 @@ from pydantic import BaseModel
 
 from copilot.apps import creator_file, drafts, profiles
 from copilot.apps.connection import AppRegistry
-from copilot.apps.handoff import Names, Script, steps
+from copilot.apps.handoff import Names, Script, lock_scripts, steps
 from copilot.apps.handoff import scripts as rule_scripts
 from copilot.audit.log import AuditLog
 from copilot.auth import keys
@@ -117,8 +117,12 @@ def eligible(plan: Plan, app: str) -> list:
     return [i for i in items if isinstance(i, APP_ITEMS) and i.app == app]
 
 
-def _scripts(project: Project, i) -> list[Script]:
-    """What a rule in Creator runs. In the other apps a function is chosen in a menu."""
+def _scripts(project: Project, i, names: Names) -> list[Script]:
+    """What a rule in Creator runs, or a form when it opens. In the other apps a function is chosen
+    in a menu."""
+    if i.kind in ("app_module", "app_field"):
+        fields = i.fields if i.kind == "app_module" else [i]
+        return lock_scripts(i.app, fields, names.by_code.get((i.app, i.where), []))
     if i.kind != "app_workflow" or i.app != "creator":
         return []
     return rule_scripts(i, handoff.load_function_code(project, i.runs))
@@ -179,11 +183,11 @@ def prepare(project: Project, app: str) -> BuildSession:
             f"the approved plan has nothing to build by hand in {profiles.title(app)}"
         )
     account, place, url = _place(project, app, items)
-    code = {}
+    code, names = {}, Names(approved.plan.items)
     for i in items:
         if i.kind == "app_function":
             code[i.name] = fingerprint(handoff.load_function_code(project, i.name))
-        elif scripts := _scripts(project, i):
+        elif scripts := _scripts(project, i, names):
             code[i.id] = _prints(scripts)
     now = datetime.now(UTC).replace(microsecond=0)
     return BuildSession(
@@ -260,13 +264,16 @@ def instructions(project: Project, app: str) -> dict:
                 "code": code,
                 **_editor(app, code, i.name),
             }
-        elif scripts := _scripts(project, i):
+        elif scripts := _scripts(project, i, names):
+            runs = getattr(i, "runs", "")
             if _prints(scripts) != s.code.get(i.id):
-                raise _changed(i.runs)
-            row["steps"] = steps(i, handoff.load_function_code(project, i.runs), names)
-            row["scripts"] = [{"workflow": x.place or i.title, "code": x.text, **_editor(app, x.text, i.runs)} for x in scripts]  # fmt: skip
+                raise _changed(runs or i.title)
+            row["steps"] = steps(
+                i, handoff.load_function_code(project, runs) if runs else None, names
+            )
+            row["scripts"] = [{"workflow": x.place or i.title, "code": x.text, **_editor(app, x.text, runs)} for x in scripts]  # fmt: skip
         else:
-            row["steps"] = steps(i)
+            row["steps"] = steps(i, names=names)
         out.append(row)
     hints = profiles.get(app).build.hints if app != "crm" else []
     extra = []

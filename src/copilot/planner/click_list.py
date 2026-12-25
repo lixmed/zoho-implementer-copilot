@@ -10,8 +10,18 @@ import itertools
 import re
 
 from copilot.apps import commands, conditions, creator_file, drafts, golive, profiles
-from copilot.apps.handoff import Names, details, field_table, fill, module_steps, screen_type
+from copilot.apps.handoff import (
+    Names,
+    access_steps,
+    details,
+    field_table,
+    fill,
+    lock_steps,
+    module_steps,
+    screen_type,
+)
 from copilot.apps.handoff import steps as app_steps
+from copilot.apps.sides import name_of
 from copilot.deluge import handoff
 from copilot.orgs.registry import OrgRegistry
 from copilot.planner.schema import (
@@ -238,8 +248,21 @@ class _List:
         first = [fill(s, items[0], self.names) for s in raw[: middle[0]]]
         first.append("Add each field of the table, with exactly this label: the tool finds the field by it.")  # fmt: skip
         rows = ["| Ref. | Exact label | Type | Mandatory | Details |", "|---|---|---|---|---|"]
-        rows += [f"| {i.id} | {i.label} | {screen_type(i)} | {'yes' if i.required else 'no'} | {details(i)} |" for i in items]  # fmt: skip
-        return first, rows, [fill(s, items[0], self.names) for s in raw[middle[-1] + 1 :]]
+        rows += [f"| {i.id} | {i.label} | {screen_type(i)} | {'yes' if i.required else 'no'} | {details(i, by_code=self.by_code(i))} |" for i in items]  # fmt: skip
+        after = [fill(s, items[0], self.names) for s in raw[middle[-1] + 1 :]]
+        return first, rows, after + lock_steps(items[0], items, self.names)
+
+    def by_code(self, i: AppFieldItem) -> bool:
+        return name_of(i.app, i) in self.names.by_code.get((i.app, i.where), [])
+
+    def access(self, items: list):
+        """What `copilot apply` can't say of the modules and fields it made: who may use them."""
+        steps = [s for i in items if isinstance(i, AppModuleItem) for s in access_steps(i, self.names)]  # fmt: skip
+        for where in dict.fromkeys(i.where for i in items):
+            mine = [i for i in items if i.where == where]
+            fields = [f for i in mine for f in (i.fields if isinstance(i, AppModuleItem) else [i])]
+            steps += lock_steps(mine[0], fields, self.names)
+        return f"Say who may use what is new in {profiles.title(items[0].app)}", steps
 
     def rules_by_hand(self, items: list[AppWorkflowItem]):
         """What `copilot apply` could not tell the rules it made."""
@@ -344,9 +367,13 @@ class _List:
             *f.notes,
         ]  # fmt: skip
         rows: list[str] = []
-        for i in (i for i in items if isinstance(i, AppModuleItem)):
+        modules = [i for i in items if isinstance(i, AppModuleItem)]
+        decided = [f"**{x.label}** in {i.label}" for i in modules for x in i.fields if x.later]
+        steps.append("Before others work with it: Settings > User Permissions > Permissions. Make a permission set for each group, then add its users (that may send them a mail)."
+                     + (f" Whoever only asks must not decide: in their set, More > Field Permissions next to the form makes {', '.join(decided)} Read Only." if decided else ""))  # fmt: skip
+        for i in modules:
             lists = ", ".join([f"All {i.plural or i.label + 's'}", *(r.label for r in i.reports)])
-            rows += [f"**{i.label}** ({i.id}), form `{i.where.partition('/')[2]}`, lists: {lists}", "", *field_table(i.app, i.fields), ""]  # fmt: skip
+            rows += [f"**{i.label}** ({i.id}), form `{i.where.partition('/')[2]}`, lists: {lists}", "", *field_table(i.app, i.fields, self.names.by_code.get((i.app, i.where), [])), ""]  # fmt: skip
         if rules := [i for i in items if isinstance(i, AppWorkflowItem)]:
             rows += ["**What starts the functions**", "", "| Ref. | Name | Starts when | Function |", "|---|---|---|---|"]  # fmt: skip
             rows += [
@@ -383,16 +410,16 @@ class _List:
         elif i.id in self.in_file:
             title, steps, rows, notes = self.app_file(items)
             where, build = "", None
+        elif _half_done(i, self) and isinstance(i, AppWorkflowItem):
+            title, where, steps, notes = self.rules_by_hand(items)
+        elif _half_done(i, self):
+            title, steps = self.access(items)
+            where, notes = "", ["Do this after `copilot apply`."]
         elif isinstance(i, AppModuleItem):
             title, where, notes = f"{i.title}: '{i.label}' in {profiles.title(i.app)}, {i.where}", "", []  # fmt: skip
-            steps, after = module_steps(i)
-            rows = field_table(i.app, i.fields)
-        elif (
-            isinstance(i, AppWorkflowItem)
-            and self.plan.delivery.get(i.id) == "api"
-            and not self.live
-        ):
-            title, where, steps, notes = self.rules_by_hand(items)
+            steps, after = module_steps(i, self.names)
+            after += access_steps(i, self.names)
+            rows = field_table(i.app, i.fields, self.names.by_code.get((i.app, i.where), []))
         elif isinstance(i, AppWorkflowItem):
             title, where = f"{i.title}: starts `{i.runs}` in {profiles.title(i.app)}", ""
             saved = (self.folder / f"{i.runs}.dg").exists()
@@ -455,9 +482,12 @@ def _together(i) -> tuple:
     return (i.id,)
 
 
-def _half_done(i, plan: Plan) -> bool:
-    """A rule that the API makes, but not completely."""
-    return isinstance(i, AppWorkflowItem) and plan.delivery.get(i.id) == "api"
+def _half_done(i, build: _List) -> bool:
+    """`copilot apply` makes it, but its API can't say everything: what a rule watches, who may use a
+    module, which fields nobody should type into."""
+    if build.live or build.plan.delivery.get(i.id) != "api":
+        return False
+    return isinstance(i, (AppWorkflowItem, AppModuleItem)) or isinstance(i, AppFieldItem) and build.by_code(i)  # fmt: skip
 
 
 def _intro(project: Project, plan: Plan, live: bool, swaps: dict) -> list[str]:
@@ -493,26 +523,27 @@ def render_click_list(project: Project, plan: Plan, live: bool = False) -> str:
     waits = {i.id: "" for i in plan.items if plan.delivery.get(i.id) == "decision"}
     for q in plan.questions:
         waits |= {b: f"{q.question} ({q.id})" for b in q.blocks if b in waits}
-    todo = in_order([i for i in plan.items if live or plan.delivery.get(i.id) in ("handoff", "decision") or _half_done(i, plan)])  # fmt: skip
+    build = _List(project, plan, live)
+    todo = in_order([i for i in plan.items if live or plan.delivery.get(i.id) in ("handoff", "decision") or _half_done(i, build)])  # fmt: skip
     for i in todo:  # what needs something that waits, waits too
         if need := [d for d in i.depends_on if d in waits and i.id not in waits]:
             waits[i.id] = f"it needs {title[need[0]]} ({need[0]})"
 
-    build = _List(project, plan, live)
     out = [f"# {'Going live' if live else 'Steps by hand'}: {project.slug} (plan v{plan.version})", "", *_intro(project, plan, live, build.swaps)]  # fmt: skip
     now = [i for i in todo if i.id not in waits]
 
     def key(i) -> tuple:
         if live and isinstance(i, APP_ITEMS) and profiles.get(i.app).build.has_development:
             return ("app", i.app, i.where.split("/")[0])
-        if not live and _half_done(i, plan):
-            return ("rules", i.app)
+        if _half_done(i, build):
+            return ("rules" if isinstance(i, AppWorkflowItem) else "access", i.app)
         return ("app", build.in_file[i.id]) if i.id in build.in_file else _together(i)
 
-    whole = {k: [i for i in now if key(i) == k] for k in map(key, now) if k[0] in ("app", "rules")}
+    once = ("app", "rules", "access")  # one part of the list, wherever its items stand
+    whole = {k: [i for i in now if key(i) == k] for k in map(key, now) if k[0] in once}
     n = 0
     for k, group in itertools.groupby(now, key):
-        items = whole.pop(k, None) if k[0] in ("app", "rules") else list(group)
+        items = whole.pop(k, None) if k[0] in once else list(group)
         if items:  # an app is imported or published once
             n += 1
             head, *rest = build.part(items)

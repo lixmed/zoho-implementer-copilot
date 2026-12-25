@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 from copilot.apps import handoff, profiles
 from copilot.apps.creator_app import App, FieldDef, Part, prop
-from copilot.apps.creator_file import link_name
+from copilot.apps.creator_file import link_name, locks
 from copilot.apps.design import FILE_TYPES
 from copilot.apps.setup import CREATOR_TYPES, AppSetup
 from copilot.apps.sides import name_of
@@ -81,6 +81,7 @@ class AppChecker:
     saved: dict[str, str]  # function -> the code saved in this project
     exports: list[Export] = field(default_factory=list)
     left_from_testing: Callable[[str, ItemCheck], bool] = lambda code, out: False
+    by_code: dict[tuple[str, str], list[str]] = field(default_factory=dict)  # what only code fills
 
     def check(self, it, out: ItemCheck) -> None:
         if isinstance(it, AppFunctionItem):
@@ -165,6 +166,8 @@ class AppChecker:
         out.evidence.append(f"{form.source} has '{it.where}'")
         for f in it.fields:
             self.field(it.app, it.where, f, form, out)
+        if it.app == "creator":
+            self.typed(it, out)
         if it.app != "creator" or not it.reports:
             return
         if form.lists is None:
@@ -175,6 +178,21 @@ class AppChecker:
                 out.evidence.append(f"the list '{r.label}' is there. What it shows was not compared")  # fmt: skip
             else:
                 out.differences.append(f"there is no list '{r.label}' (link name {link_name(r.label)})")  # fmt: skip
+
+    def typed(self, it: AppModuleItem, out: ItemCheck) -> None:
+        """Does the form keep people from filling in what isn't theirs? Only an export shows that."""
+        form = it.where.partition("/")[2]
+        export = next((e for e in self.exports if form in e.app.forms), None)
+        for event, lines in locks(it.fields, self.by_code.get((it.app, it.where), [])).items() if export else ():  # fmt: skip
+            word, names = lines[0].split()[0], [x.split()[1].rstrip(";") for x in lines]
+            there = {n for w in export.app.workflows if w.form == form and event.split()[1] in (prop(export.app, w.node, "record event") or "")
+                     for found in re.findall(rf"\b{word}\s+([\w\s,]+);", export.app.text[w.node.start : w.node.end])
+                     for n in re.split(r"[\s,]+", found)}  # fmt: skip
+            said = {"hide": "a new record asks for", "disable": "people can type into"}[word]
+            if left := [n for n in names if n not in there]:
+                out.differences.append(f"{said} {', '.join(left)}")
+            else:
+                out.evidence.append(f"{export.called} has a rule for the form: {word} {', '.join(names)}")  # fmt: skip
 
     # ------------------------------------------------------------ one field
 

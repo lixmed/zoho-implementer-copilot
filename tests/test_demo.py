@@ -18,6 +18,13 @@ def test_demo_runs_offline_and_restores_environment(tmp_path, capsys, isolated):
     )
     assert "calculate_commission" in out and "Writes to the live org: 0" in out
     assert "plan v3 refused: 4 high-severity" in out and "saved plan v3" in out
+    assert (
+        "A new Creator app that reads from People" in out
+        and "7 verified in the org, 1 needs" in out
+    )
+    assert "A custom module in Books" in out and "applied 18 operations" in out
+    assert "Switched on: 0" in out  # no rule in Books runs before a person switches it on
+    assert list((tmp_path / "demo").rglob("leave-desk.ds"))
     project = tmp_path / "demo" / "projects" / "acme-realty" / "onboarding"
     for rel in ["plans/plan.v1.md", "plans/plan.v2.md", "exports/signoff-v1.md", "exports/uat-v1.md",
                 "exports/change-request-v1-to-v2.md", "handoff/functions/post_hot_lead.dg",

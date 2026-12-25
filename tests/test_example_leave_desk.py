@@ -129,3 +129,15 @@ def test_the_reception_checks_somebody_in_once(desk):
     assert "emailId=omar%40example.com" in query and "checkIn=07%2F01%2F2027+08%3A55%3A00" in query
     desk.edit("Check_In", r, Employee=omar(desk))
     assert len(desk.zoho.checked_in) == 1
+
+
+def test_nobody_approves_while_asking_or_types_over_what_the_code_wrote(desk):
+    for typed in ({"Status": "Approved"}, {"Leave_ID": "3000000248001"}, {"Outcome": "done"}):
+        with pytest.raises(AssertionError, match="does not let anybody"):
+            ask(desk, **typed)
+    request = ask(desk)
+    assert (request.Status, desk.zoho.leaves) == ("New", {})
+    with pytest.raises(AssertionError, match="does not let anybody"):
+        desk.edit("Leave_Request", request, Leave_ID="3000000248001")
+    desk.edit("Leave_Request", request, Status="Approved")
+    assert request.Leave_ID in desk.zoho.leaves
