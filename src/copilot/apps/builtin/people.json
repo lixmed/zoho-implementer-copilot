@@ -5,6 +5,7 @@
   "built_in_reader": true,
   "deluge": {
     "service": "people",
+    "no_connection_in": ["creator"],
     "container_at": 0,
     "create": {
       "create": 1

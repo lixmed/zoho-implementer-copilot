@@ -147,7 +147,7 @@ def to_python(lines: list[str]) -> str:
             out.append(f"{pad}{line}:")
         elif re.fullmatch(r"catch \(e\)", line):
             out.append(f"{pad}except Exception as e:")
-        elif m := re.fullmatch(r"for each (\w+) in ([\w.]+)", line):
+        elif m := re.fullmatch(r"for each (\w+) in ([\w.()]+)", line):
             assert m[1] not in RESERVED, f"Creator reserves the word {m[1]!r}"
             out.append(f"{pad}for {m[1]} in {m[2]}:")
         elif m := re.fullmatch(r"info (.*);", line):

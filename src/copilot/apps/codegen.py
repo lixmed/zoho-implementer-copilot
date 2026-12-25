@@ -18,8 +18,10 @@ from datetime import date
 
 from copilot.apps import profiles
 from copilot.apps.sides import (
+    CUSTOM_FIELDS_AS_TEXT,
     FINANCE,
     HELD,
+    RECORD_IN,
     ROLES,
     Side,
     account,
@@ -141,8 +143,7 @@ class _Writer:
             return name  # an argument, set under Edit Params (or its like) in that app
         if self.behind(name, line):
             return f'of_{base.lower()}.get("{part}")'
-        box = "line" if line else "source" if app == "crm" else self.it.source_where
-        value = f'{box}.get("{base}")'
+        value = f'{"line" if line else "source"}.get("{base}")'
         return f'ifnull({value}, Map()).get("{part}")' if part else value
 
     def kind(self, name: str, line: bool) -> str:
@@ -178,6 +179,8 @@ class _Writer:
         parts = {"org": self.account, "where": module_name(self.it.target_app, where), "singular": where, "app": app,
                  "form": form, "connection": self.it.connection, "RECRUIT": where.upper().removesuffix("S"),
                  "values": "values", "record": "target_id", "report": self.it.target_report or "", **more}  # fmt: skip
+        if self.it.source_app in self.d.no_connection_in:
+            template = template.replace(', "{connection}"', "")
         for k, v in parts.items():
             template = template.replace("{" + k + "}", v)
         return template
@@ -185,11 +188,14 @@ class _Writer:
     def create_call(self, where: str, values: str) -> str:
         if self.it.target_app != "crm":
             return self.fill(self.d.create_call, where, values=values)
-        task = "zoho.crm.v8.createRecord" if self.writes_v8 else "zoho.crm.createRecord"
         options = (
             "Map()" if self.it.action == "create" else "quiet"
         )  # a new record starts workflows
-        return f'{task}("{where}", {values}, {options}, "{self.it.connection}")'
+        if self.writes_v8:
+            return (
+                f'zoho.crm.v8.createRecord("{where}", {values}, {options}, "{self.it.connection}")'
+            )
+        return self.fill(self.d.create_call.replace("quiet", options), where, values=values)
 
     def puts(self, mapping: list, target: Side, into: str, line: bool = False) -> list[str]:
         """Fills the map `into`. Empty source fields are left out: an update erases nothing with
@@ -415,6 +421,28 @@ def _found(m: ValueMap) -> str:
     return f"found_{m.target.lower()}"
 
 
+def books_record(app: str, where: str, names: list[str], org) -> list[str]:
+    """The record a function in Books or Inventory was started with, in `source`. Its map lists the
+    custom fields by label, so they are put under the names the rest of the code uses."""
+    var = RECORD_IN.get(where, where)
+    out = [f"// {profiles.short(app)} gives the record in this variable. If the editor shows another name, change it in this line",
+           f"source = {var};"]  # fmt: skip
+    if not any(n.startswith("cf_") for n in names):
+        return out
+    rows = next((s.fields.get(where) or [] for s in org.apps or [] if s.connection.app == app), [])
+    put = ['name = "cf_" + ifnull(custom_field.get("label"), "").toLowerCase().replaceAll(" ", "_", true);',
+           'source.put(name, custom_field.get("value"));']  # fmt: skip
+    for f in rows:
+        label, api_name = str(f.get("label") or ""), f.get("api_name")
+        if api_name in names and api_name != "cf_" + label.lower().replace(" ", "_"):
+            put += _if(f'custom_field.get("label") == {_text(label)}',
+                       [f'source.put("{api_name}", custom_field.get("value"));'])  # fmt: skip
+    text = ".toString().toJSONList()" if where in CUSTOM_FIELDS_AS_TEXT else ""
+    return [*out, 'custom_fields = source.get("custom_fields");',
+            *_if('custom_fields != null && custom_fields.toString() != "[]"',
+                 _block(f"for each custom_field in custom_fields{text}", put))]  # fmt: skip
+
+
 def generate(it: IntegrationItem, org) -> dict[str, str]:
     """Function name -> Deluge. For CRM a testable core and a thin wrapper (house convention)."""
     from copilot.apps.integrate import why_not
@@ -448,7 +476,7 @@ def generate(it: IntegrationItem, org) -> dict[str, str]:
         used = [n for n in w.used() if it.action != "create" or n != it.store_id_in]
         top.append(f"// Arguments to add (Edit Params): {', '.join(used)}")
     if it.source_app in FINANCE:
-        top.append(f"// The record is expected in the variable `{it.source_where}`. Check this in the editor.")  # fmt: skip
+        top += books_record(it.source_app, it.source_where, w.used(), org)
     if it.store_id_in and not w.store:
         todo = "skip when it is filled, and store the new id in it"
         if it.action != "create":

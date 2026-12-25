@@ -95,6 +95,8 @@ class DelugeSpec(_Spec):
     search_refuses: str = Field(default="\"\\(),|", description="characters that could end the value in search_call")  # fmt: skip
     search_escapes: str = Field(default="", description="characters its docs want escaped with a backslash")  # fmt: skip
     modules: dict[str, str] = Field(default_factory=dict, description="where -> its name in Deluge")
+    no_connection_in: list[str] = Field(
+        default_factory=list, description="apps whose code must leave the connection out of these tasks")  # fmt: skip
     date_format: str | None = Field(default=None, description="how it wants dates")
 
 

@@ -30,6 +30,7 @@
   },
   "deluge": {
     "service": "inventory",
+    "no_connection_in": ["creator"],
     "container_at": 0,
     "create": {
       "createRecord": 2

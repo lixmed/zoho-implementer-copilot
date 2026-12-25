@@ -293,7 +293,7 @@ def test_generated_code_passes_the_tools_own_checks(project):
         ("books", "invoice", 'zoho.books.createRecord("invoices", "ORGANIZATION_ID", values, "c")'),
         ("people", "Onboarding", 'zoho.people.create("Onboarding", values, "c")'),
         ("recruit", "Candidates", 'zoho.recruit.addRecord("Candidates", values, 1, false, "c")'),
-        ("crm", "Leads", 'zoho.crm.createRecord("Leads", values, Map(), "c")'),
+        ("crm", "Leads", 'zoho.crm.createRecord("Leads", values, Map())'),  # from Creator, which takes no connection here
     ],
 )  # fmt: skip
 def test_code_for_each_target(project, app, where, call):

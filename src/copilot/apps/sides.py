@@ -21,8 +21,11 @@ CRM = profiles.DelugeSpec(
     update_call='zoho.crm.updateRecord("{where}", {record}.toLong(), {values}, quiet, "{connection}")',
     updated='response.get("id") != null', quiet=True, search_refuses='"\\', search_escapes="(),", date_format="yyyy-MM-dd",
     search_call='zoho.crm.searchRecords("{where}", "({key}:equals:" + {match} + ")", 1, 200, Map(), "{connection}")',
+    no_connection_in=["creator"],  # the V8 tasks take one there, too
 )  # fmt: skip
 FINANCE = ("books", "inventory")
+RECORD_IN = {"estimate": "quote"}  # what a function in Books calls its record, if not by the entity
+CUSTOM_FIELDS_AS_TEXT = ("purchaseorder", "expense", "bill")  # in the docs' samples for functions
 HELD = {"lookup": ("id", "name"), "owner": ("id", "name", "email")}  # what a CRM lookup carries
 ROLES = {"customer_id": "customer", "vendor_id": "vendor"}  # contact_type in Books and Inventory
 _KINDS = {
