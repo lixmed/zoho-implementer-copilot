@@ -12,7 +12,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from copilot.apps import golive, profiles
+from copilot.apps import drafts, golive, profiles
 from copilot.apps.connection import AppRegistry
 from copilot.changes.apply import list_changesets
 from copilot.deluge import handoff
@@ -31,6 +31,7 @@ from copilot.projects.workspace import Project
 from copilot.verify import service as delivery
 from copilot.verify.check import ItemCheck
 
+_IN_FILE = ("app_module", "app_function", "app_workflow")  # what the file of a new app makes
 State = Literal["problem", "write_code", "apply", "push", "test", "by_hand", "answer", "done"]
 STATE_LABEL: dict[str, str] = {
     "problem": "not as approved",
@@ -65,6 +66,7 @@ class ItemState(BaseModel):
     detail: str = ""
     function: str | None = None  # a function's name, or the function a rule runs
     to_confirm: bool = False  # the last check could not see it: a person has to sign for it
+    new_app: str | None = None  # the Creator app that comes as a file, if this is a part of it
 
 
 class Checked(BaseModel):
@@ -195,10 +197,13 @@ def _applied(project: Project) -> dict[str, _Event]:
             ops.setdefault(op.item_id, []).append(op)
         for item_id, mine in ops.items():
             got = {o.status for o in mine}
-            if got == {"applied"}:
+            if stopped := next((o for o in mine if o.status == "applied" and o.error), None):
+                event = ("problem", stopped.error)  # it is there, but not as planned
+            elif got == {"applied"}:
                 event = ("done", f"applied on {_day(at)}")
-            elif "rolled_back" in got:
-                event = ("apply", f"rolled back on {_day(at)}")
+            elif got & {"rolled_back", "manual"}:
+                left = next((f". {o.error}" for o in mine if o.status == "manual"), "")
+                event = ("apply", f"rolled back on {_day(at)}{left}")
             elif failed := next((o for o in mine if o.status == "failed"), None):
                 event = ("apply", f"failed on {_day(at)}: {failed.error}")
             else:
@@ -243,6 +248,13 @@ def _function(project: Project, item, applied: _Event | None) -> _Event | None:
     return _Event(state="test", detail=why, at=max(at, run.at))
 
 
+def _switched_off(rule, event: _Event) -> _Event:
+    """Rules in Books are made switched off, and its API can't be told their conditions."""
+    rest = "add its conditions, then " if rule.conditions or rule.on_fields else ""
+    todo = f"{event.detail}. Made switched off: {rest}Mark as Active in Settings > Workflow Rules"
+    return event.model_copy(update={"state": "by_hand", "detail": todo})
+
+
 def _in_browser(project: Project, plan: Plan) -> dict[str, _Event]:
     from copilot.browser.session import log
 
@@ -280,10 +292,9 @@ def _items(project: Project, plan: Plan) -> tuple[list[ItemState], Checked | Non
     seen = {c.item_id: c for c in report.items} if report else {}
     out, last = [], confirmed_at
     for i in plan.items:
-        app = getattr(i, "app", None) or getattr(i, "source_app", None) or "crm"
-        row = ItemState(
-            item_id=i.id, title=i.title, kind=i.kind, app=app, state="by_hand", function=_runs(i)
-        )
+        row = ItemState(item_id=i.id, title=i.title, kind=i.kind, app=_app_of(i), state="by_hand", function=_runs(i))  # fmt: skip
+        if i.kind in _IN_FILE and i.app == "creator":
+            row.new_app = next((x for x in plan.new_apps if x == i.where.partition("/")[0]), None)
         out.append(row)
         event = browser.get(i.id)
         if plan.delivery.get(i.id) == "api" or i.kind == "app_function":
@@ -295,6 +306,8 @@ def _items(project: Project, plan: Plan) -> tuple[list[ItemState], Checked | Non
                     and i.kind != "picklist_change" and _changed(project, i, event)):  # fmt: skip
                 was = f"applied as in plan v{event.plan_version}, and changed in the plan since. Apply leaves what exists as it is"
                 event = event.model_copy(update={"state": "by_hand", "detail": was})
+            elif i.kind == "app_workflow" and event and event.state == "done":
+                event = _switched_off(i, event)
         if event:
             row.state, row.detail = event.state, event.detail
             last = max(last, event.at) if last else event.at
@@ -313,14 +326,24 @@ def _items(project: Project, plan: Plan) -> tuple[list[ItemState], Checked | Non
     return out, checked
 
 
+def _app_of(item) -> str:
+    """Where it is built. What reads from another app runs where the records arrive."""
+    other = item.target_app if item.kind == "pull" else getattr(item, "source_app", None)
+    return getattr(item, "app", None) or other or "crm"
+
+
 def _runs(item) -> str | None:
     if item.kind in ("function", "app_function"):
         return item.name
+    if item.kind == "app_workflow":
+        return item.runs
     return next((a.function for a in getattr(item, "actions", []) if a.function), None)
 
 
 def _from_report(row: ItemState, c: ItemCheck, at: datetime) -> None:
     """What `verify` read from the org counts more than what was sent there."""
+    if row.state == "problem":  # from the run before this check, which looked again
+        row.state, row.detail = "done", f"in the org as planned on {_day(at)}"
     if c.status in ("verified_in_org", "test_passed"):
         if row.state in ("apply", "push", "by_hand"):
             row.state, row.detail = "done", f"in the org as planned on {_day(at)}"
@@ -450,9 +473,14 @@ def _build(s: ProjectStatus, target: str | None) -> list[Step]:
         for i in rows("test"):
             step("you", f"Test {_named([i])}", [i], f"copilot deluge test {slug} {i.function}")
 
-    links = [i for i in hand if i.kind == "integration"]
+    links = [i for i in hand if i.kind in drafts.KINDS]
+    there = {i.new_app for i in s.items if i.kind == "app_module" and i.state in ("done", "problem")}  # fmt: skip
+    files = {i.item_id: i.new_app for i in hand if i.new_app and i.new_app not in there}
+    for link in dict.fromkeys(files.values()):
+        step("you", f"Import the new Creator app '{link}' from its file, which makes {_named([i for i in hand if files.get(i.item_id) == link])}. The list says how",
+             [i for i in hand if files.get(i.item_id) == link], f"copilot plan export {slug} steps")  # fmt: skip
     for app in dict.fromkeys(i.app for i in hand):
-        mine = [i for i in hand if i.app == app and i not in links and i not in connections]
+        mine = [i for i in hand if i.app == app and i not in links and i not in connections and i.item_id not in files]  # fmt: skip
         if mine:
             step("you", f"Do by hand in {profiles.title(app)}: {_named(mine)}. The list says where to click",
                  mine, f"copilot plan export {slug} steps")  # fmt: skip

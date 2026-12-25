@@ -28,8 +28,10 @@ from copilot.impact.schema import SourceStatus
 from copilot.orgs.registry import NO_CRM, NO_CRM_LIVE, OrgProfile, OrgRegistry
 from copilot.planner import store
 from copilot.planner.schema import Plan
+from copilot.planner.validate import APP_ITEMS
 from copilot.projects.requirements import load_units
 from copilot.projects.workspace import Project
+from copilot.verify.apps import Export
 from copilot.verify.check import ItemCheck, check_items, combine, planned_modules
 from copilot.verify.state import NoCrm, OrgState, read_state
 
@@ -249,7 +251,7 @@ def verify(project: Project, org: OrgProfile | NoCrm, reader) -> tuple[VerifyRep
     live = org.environment == "production"
     saved, tests = _function_files(project, plan, live)
     apps = None
-    if project.info.apps and any(i.kind in ("app_field", "app_function") for i in plan.items):
+    if project.info.apps and any(isinstance(i, APP_ITEMS) for i in plan.items):
         from copilot.apps import service as linked
 
         apps = linked.load(project).setups
@@ -296,16 +298,15 @@ def _compared(plan: Plan, setups: list, live: bool) -> list[str]:
     return [out[a] for a in sorted({getattr(i, "app", None) for i in plan.items} & out.keys())]
 
 
-def _exports(project: Project) -> list[tuple[str, str, str]]:
-    """(file, date, text without white space) of the exported Creator apps in the project."""
+def _exports(project: Project) -> list[Export]:
+    """The exported Creator apps in the project, the newest first."""
+    from copilot.apps.creator_app import parse
     from copilot.apps.setup import ds_files
 
     out = []
-    for path in ds_files(project):
+    for path in sorted(ds_files(project), key=lambda p: p.stat().st_mtime, reverse=True):
         date = datetime.fromtimestamp(path.stat().st_mtime, UTC).strftime("%Y-%m-%d")
-        out.append(
-            (path.name, date, re.sub(r"\s+", "", path.read_text("utf-8-sig", errors="replace")))
-        )
+        out.append(Export(path.name, date, parse(path.read_text("utf-8-sig", errors="replace"))))
     return out
 
 
