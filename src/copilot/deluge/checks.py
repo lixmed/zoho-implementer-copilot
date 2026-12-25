@@ -36,13 +36,19 @@ DECL_KEYWORD = {
 DECL_RE = re.compile(r"^\s*(\w+)\s+([a-z_]+)\.([a-z][a-z0-9_]*)\s*\((.*?)\)\s*\{", re.M | re.S)
 INVOKEURL_RE = re.compile(r"invokeurl\s*\[(.*?)\]", re.S | re.I)
 CONNECTION_PARAM_RE = re.compile(r"connection\s*:\s*\"([^\"]*)\"", re.I)
-CRM_TASK_RE = re.compile(r"zoho\.crm\.(\w+)\s*\(\s*\"([A-Za-z0-9_]+)\"", re.S)
-CRM_CONN_RE = re.compile(r"zoho\.crm\.\w+\s*\((?:[^;]*?),\s*\"([a-z][a-z0-9_]*)\"\s*\)\s*;", re.S)
+VERSION = r"(?:v\d+(?:_\d+)?\.)?"  # zoho.crm.createRecord or zoho.crm.v8.createRecord
+CRM_TASK_RE = re.compile(
+    rf"zoho\.crm\.{VERSION}(\w+)\s*\(\s*\"([A-Za-z0-9_]+)\"(?:\s*,\s*\"([A-Za-z0-9_]+)\")?", re.S
+)
+CRM_CONN_RE = re.compile(
+    rf"zoho\.crm\.{VERSION}\w+\s*\((?:[^;]*?),\s*\"([a-z][a-z0-9_]*)\"\s*\)\s*;", re.S
+)
 GET_RE = re.compile(r"\.get\s*\(\s*\"([A-Za-z0-9_]+)\"\s*\)")
 PUT_RE = re.compile(r"\.put\s*\(\s*\"([A-Za-z0-9_]+)\"\s*,")
 ASSIGN_FROM_GET_RE = re.compile(r"^\s*([A-Za-z_]\w*)\s*=\s*[^;]*?\.get\s*\(", re.M)
 ASSIGN_FROM_FETCH_RE = re.compile(
-    r"^\s*([A-Za-z_]\w*)\s*=\s*zoho\.crm\.(getRecordById|getRecords|searchRecords)\b", re.M
+    rf"^\s*([A-Za-z_]\w*)\s*=\s*zoho\.crm\.{VERSION}(getRecordById|getRecords|searchRecords)\b",
+    re.M,
 )
 LONG_ID_RE = re.compile(r"(?<![\w.])\d{15,}(?![\w.])")
 EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
@@ -62,6 +68,8 @@ class FieldCatalog:
 
     fields_by_module: dict[str, set[str]] = field(default_factory=dict)
     available: bool = True
+    # module -> its subforms -> the module that has the fields of the lines
+    subforms: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 def _strip_comments_and_strings(code: str) -> str:
@@ -93,6 +101,18 @@ def _strip_comments_and_strings(code: str) -> str:
 
 def _line_of(code: str, pos: int) -> int:
     return code.count("\n", 0, pos) + 1
+
+
+def _crm_modules(code: str) -> list[tuple[str, int]]:
+    """The modules that CRM tasks name. Tasks for related records name the related list first."""
+    out = []
+    for m in CRM_TASK_RE.finditer(code):
+        task, first, second = m.groups()
+        if "relatedrecord" not in task.lower():
+            out.append((first, m.start()))
+        elif task.lower() == "getrelatedrecords" and second:
+            out.append((second, m.start()))
+    return out
 
 
 def check_function(code: str, item, catalog: FieldCatalog) -> list[Issue]:
@@ -206,19 +226,15 @@ def check_deluge(code: str, fn: FunctionItem, catalog: FieldCatalog) -> list[Iss
             )
 
     # 5. module and field api names against the org + plan
-    modules_used = {mod for _, mod in CRM_TASK_RE.findall(code)}
+    modules_used = {mod for mod, _ in _crm_modules(code)}
     modules_used |= {ref.split(".")[0] for ref in fn.uses_fields if "." in ref}
     if catalog.available:
-        for task in CRM_TASK_RE.finditer(code):
-            mod = task.group(2)
+        for mod, pos in _crm_modules(code):
             if mod not in catalog.fields_by_module:
-                err(
-                    f"module {mod!r} does not exist in the org or the plan",
-                    _line_of(code, task.start()),
-                )
-        known = set().union(*(catalog.fields_by_module.get(m, set()) for m in modules_used)) | {
-            "id"
-        }
+                err(f"module {mod!r} does not exist in the org or the plan", _line_of(code, pos))
+        lines = {sub for m in modules_used for name, sub in catalog.subforms.get(m, {}).items()
+                 if re.search(rf"\"(?:[^\"]*,)?{re.escape(name)}(?:,[^\"]*)?\"", code)}  # fmt: skip
+        known = {"id"}.union(*(catalog.fields_by_module.get(m, set()) for m in modules_used | lines))  # fmt: skip
         if modules_used:
             for rx in (GET_RE, PUT_RE):
                 for hit in rx.finditer(code):

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
 from pydantic import ValidationError
 
@@ -19,21 +19,56 @@ log = logging.getLogger(__name__)
 
 
 def org_metadata(
-    client: ZohoReadClient | None, project: Project | None = None, cached: dict | None = None
+    client: ZohoReadClient | None,
+    project: Project | None = None,
+    cached: dict | None = None,
+    items: Iterable = (),
 ) -> OrgMetadata:
+    """`items` of the plan: for CRM modules they create records in, the layouts are read too."""
     apps = _apps(project, cached)
     if client is None:
         return OrgMetadata(available=False, apps=apps)
     try:
         modules = [m for m in metadata.list_modules(client) if m.get("api_supported")]
-        fields = {
-            m["api_name"]: {f["api_name"] for f in metadata.get_fields(client, m["api_name"])}
+        details = {
+            m["api_name"]: {f["api_name"]: f for f in metadata.get_fields(client, m["api_name"])}
             for m in modules
         }
-        return OrgMetadata(fields_by_module=fields, apps=apps)
+        return OrgMetadata(
+            fields_by_module={m: set(f) for m, f in details.items()},
+            apps=apps,
+            details=details,
+            required={m: _on_every_layout(client, m) for m in _filled(items) if m in details},
+        )
     except (ZohoAPIError, OSError) as exc:  # network down, scope missing, ...
         log.warning("org metadata unavailable: %s", exc)
         return OrgMetadata(available=False, apps=apps)
+
+
+def _filled(items: Iterable) -> set[str]:
+    """CRM modules in which an integration creates records."""
+    out = {i.target_where for i in items if i.kind == "pull" and i.mode == "sync" and i.target_app == "crm"}  # fmt: skip
+    for i in items:
+        if i.kind == "integration" and i.action != "update":
+            finds = [m.find for m in i.mapping if m.find and m.find.if_missing == "create"]
+            if i.target_app == "crm":
+                out |= {i.target_where, *(f.where for f in finds)}
+    return out
+
+
+def _on_every_layout(client: ZohoReadClient, module: str) -> set[str]:
+    """What a layout requires is not in the list of fields. A field that only some layouts require
+    is left out: code that names no layout uses the standard one, which can't be told apart here."""
+    try:
+        layouts = metadata.get_layouts(client, module)
+    except (ZohoAPIError, OSError) as exc:
+        log.warning("layouts of %s unavailable: %s", module, exc)
+        return set()
+    needed = [
+        {f["api_name"] for s in la["sections"] for f in s["fields"] if f.get("required")}
+        for la in layouts
+    ]
+    return set.intersection(*needed) if needed else set()
 
 
 def _apps(project: Project | None, cached: dict | None) -> list | None:
@@ -81,7 +116,7 @@ def check(project: Project, raw: dict, client_factory: Callable[[], ZohoReadClie
         return {"ok": False, **_summary(issues, [])}
     units = load_units(project.requirements_dir)
     issues, _, coverage = store.check_draft(
-        project, draft, units, org_metadata(client_factory(), project)
+        project, draft, units, org_metadata(client_factory(), project, items=draft.items)
     )
     return {"ok": not any(i.level == "error" for i in issues), **_summary(issues, coverage)}
 
@@ -92,7 +127,8 @@ def save(project: Project, raw: dict, client_factory: Callable[[], ZohoReadClien
         return {"saved": False, **_summary(issues, [])}
     units = load_units(project.requirements_dir)
     try:
-        plan = store.save_plan(project, draft, units, org_metadata(client_factory(), project))
+        org = org_metadata(client_factory(), project, items=draft.items)
+        plan = store.save_plan(project, draft, units, org)
     except store.PlanRejectedError as exc:
         return {"saved": False, **_summary(exc.issues, [])}
     return {

@@ -10,36 +10,62 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
+from functools import cache
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field
 
 from copilot.apps import profiles
+from copilot.apps.creator_code import NOT_SERVICES
 from copilot.apps.setup import BOOKS_ENTITIES, AppSetup
-from copilot.deluge.checks import _line_of
+from copilot.deluge.checks import VERSION, _line_of
 from copilot.impact.code_refs import Code
+from copilot.impact.resolve import norm
 from copilot.impact.schema import FunctionSource
 
-_TASK = re.compile(r"\bzoho\.(\w+)\.(\w+)\s*\(")
+_TASK = re.compile(rf"\bzoho\.(\w+)\.{VERSION}(\w+)\s*\(")
 _URL = re.compile(r"https?://[^\s\"'<>]+")
 _READS = ("get", "fetch", "search", "list")
-NOT_SERVICES = {"currentdate", "currenttime", "loginuser", "adminuserid", "encryption", "map", "string"}  # fmt: skip
+_ADDS = ("create", "add", "insert", "upsert", "bulkcreate")
+# What a task does, by how its name starts. Anything else is shown by its own name.
+_DOES = {"creates or updates": ("upsert",), "creates": _ADDS, "updates": ("update", "edit", "bulkupdate"),
+         "deletes": ("delete", "remove", "bulkdelete"), "reads": _READS}  # fmt: skip
+_BY_METHOD = {"GET": "reads", "PUT": "updates", "PATCH": "updates", "DELETE": "deletes"}
+# Tasks have their connection last. The first position where that can be, from the docs' samples.
+_CONNECTION_FROM = {"crm": 2, "creator": 4}
+_CONNECTION = re.compile(r"[a-z][a-z0-9_]{0,49}")
+
+
+def titles() -> dict[str, str]:
+    """The Zoho apps whose modules or forms this tool knows, by their short name."""
+    return {p.short: p.title for p in profiles.all_profiles().values()} | {"CRM": "Zoho CRM"}
 
 
 class Link(BaseModel):
     source: str  # e.g. "CRM function 'push_invoice'"
     source_id: str
+    own: str = ""  # the app its code runs in
+    own_app: str | None = None  # which Creator app
+    started_by: list[str] = Field(default_factory=list)  # as far as it can be seen
     app: str  # Creator, Books, CRM, another Zoho app, or a host name
     target: str | None = (
         None  # "viewings/Viewing_Form", "invoices", "Deals"; None = set at run time
     )
     action: str
     line: int
+    does: str = "calls"  # creates, updates, reads, ... or the name of the task
+    connection: str | None = None  # None: there is none, or it can't be seen
+    adds: bool = False  # it makes new records there
     checked: bool = False  # the target was compared with the connected app
     problems: list[str] = Field(default_factory=list)
 
+    @property
+    def where(self) -> str:
+        """The place in the other app. An outside address has none, a Zoho app always has one."""
+        return self.target or ("(set at run time)" if self.app in titles() else "")
+
     def text(self) -> str:
-        return f"{self.action} {self.app} {self.target or '(set at run time)'}".strip()
+        return f"{self.action} {self.app} {self.where}".strip()
 
 
 @dataclass
@@ -126,34 +152,105 @@ def find(sources: Iterable[FunctionSource], setups: list[AppSetup], own: str) ->
         if f.code is None:
             continue
         code = Code(f.code, by_line=f.by_line)
-        label = (
-            f"{own} function '{f.api_name}'" if own != "Creator" else f"Creator app '{f.api_name}'"
-        )
+        me = {"source": f.label or f"{own} function '{f.api_name}'", "source_id": f.id, "own": own,
+              "own_app": f.own_app, "started_by": f.started_by}  # fmt: skip
         for call in _calls(code):
             profile = services.get(call.service)
             app = profile.short if profile else profiles.short(call.service)
-            if app == own:
+            if app == own and not _other_creator_app(call, f.own_app):
                 continue
-            action = "reads from" if call.task.lower().startswith(_READS) else "writes to"
-            link = Link(source=label, source_id=f.id, app=app, action=action, line=call.line)
+            task = call.task.lower()
+            action = "reads from" if task.startswith(_READS) else "writes to"
+            does = next(
+                (does for does, names in _DOES.items() if task.startswith(names)), call.task
+            )
+            link = Link(**me, app=app, action=action, line=call.line, does=does,
+                        connection=_connection(call, profile), adds=task.startswith(_ADDS))  # fmt: skip
             if app == "Creator":
                 _creator(link, call, code, setups)
             elif app == "Books":
                 _books(link, call, code, setups)
             elif profile is not None:
                 _by_profile(link, call, code, setups, profile)
-            elif app == "CRM" and call.args and call.args[0][0] == "text":
-                link.target = call.args[0][1]
+            elif app == "CRM":
+                at = (
+                    1 if call.task.lower() == "getrelatedrecords" else 0
+                )  # the related list is first
+                if len(call.args) > at and call.args[at][0] == "text":
+                    link.target = call.args[at][1]
             out.append(link)
-        out += _urls(code, label, f.id, own)
+        out += _urls(code, me, own, setups)
     unique = {(x.source_id, x.app, x.target, x.action, x.line): x for x in out}
     return sorted(unique.values(), key=lambda x: (x.source, x.line, x.app))
 
 
-def _urls(code: Code, label: str, source_id: str, own: str) -> list[Link]:
+def _other_creator_app(call: _Call, mine: str | None) -> bool:
+    """A workspace has many Creator apps. `mine`: the one the code is in, if that is known."""
+    if call.service != "creator" or not mine or len(call.args) < 2:
+        return False
+    kind, app = call.args[1]
+    return norm(app) != norm(mine) if kind == "text" else not app.startswith(("zoho.", "thisapp."))
+
+
+@cache
+def _connection_at(template: str) -> int:
+    return len(_split(Code(template), template.index("(") + 1)) - 1
+
+
+def _connection(call: _Call, profile: profiles.Profile | None) -> str | None:
+    first = _CONNECTION_FROM.get(call.service)
+    if first is None and profile and (d := profile.deluge):
+        first = min(_connection_at(t) for t in (d.create_call, d.update_call, d.search_call) if t)
+    if first is None or len(call.args) <= first:
+        return None
+    kind, text = call.args[-1]
+    return text if kind == "text" and _CONNECTION.fullmatch(text) else None
+
+
+def _request(code: Code, at: int) -> tuple[str, str | None] | None:
+    """(GET, POST, ..., the connection) of the call that a URL is used in, also through a variable.
+    ("", None) if that can't be told. None: it is not a call, but a text such as a link in a mail."""
+    before = code.bare[: at - 1]  # without the quote
+    if m := re.search(r"\b(post|get)Url\s*\(\s*$", before, re.I):
+        return m.group(1).upper(), None
+    opened = before.rfind("[")
+    inside = opened != -1 and "]" not in before[opened:]
+    if inside and re.search(r"\bsendmail\s*$", before[:opened], re.I):
+        return None
+    if inside and re.search(r"\binvokeurl\s*$", before[:opened], re.I):
+        start = opened
+    elif m := re.search(r"(?<![\w.])(\w+)\s*=\s*$", before):
+        used = re.search(rf"\binvokeurl\s*\[[^\]]*\burl\s*:\s*{re.escape(m.group(1))}\b", code.bare[at:], re.I)  # fmt: skip
+        if not used:
+            return "", None
+        start = at + used.start()
+    else:
+        return "", None
+    end = code.bare.find("]", max(start, at))
+    block = code.bare[start : None if end == -1 else end]
+    method = re.search(r"\btype\s*:\s*(\w+)", block, re.I)
+    with_ = re.search(r"\bconnection\s*:\s*[\"']", block, re.I)
+    text = next((t for p, t in code.literals if with_ and p == start + with_.end()), "")
+    return method.group(1).upper() if method else "GET", text if _CONNECTION.fullmatch(text) else None  # fmt: skip
+
+
+def _module_in(path: str, p: profiles.Profile, setups: list[AppSetup]) -> str | None:
+    """The first part of a path that is a module or form of this app."""
+    d = p.deluge.modules if p.deluge else {}
+    names = {*(p.containers.names if p.containers else ()), *p.records, *d, *d.values()}
+    names |= {n for s in setups if s.connection.app == p.app for n in s.forms}
+    known = {n.casefold() for n in names} | {f"{n.casefold()}s" for n in names}
+    return next((x for x in path.split("/") if x.casefold() in known), None)
+
+
+def _urls(code: Code, me: dict, own: str, setups: list[AppSetup]) -> list[Link]:
     """Calls by URL. Only the host and a module name are kept: the rest can hold keys or data."""
     out = []
     for pos, text in code.literals:
+        request = _request(code, pos) if _URL.search(text) else None
+        if request is None:
+            continue
+        method, connection = request
         for url in _URL.findall(text):
             parts = urlsplit(url)
             host, path = parts.hostname or "", parts.path
@@ -170,10 +267,16 @@ def _urls(code: Code, label: str, source_id: str, own: str) -> list[Link]:
                 app, target = profiles.short(m.group(1)), m.group(2)
             elif own_host := next((p for p in profiles.all_profiles().values() if p.host != "api"
                                    and host.startswith(f"{p.host}.zoho.")), None):  # fmt: skip
-                app = own_host.short
+                app, target = own_host.short, _module_in(path, own_host, setups)
+            elif same_host := next((p for p in profiles.all_profiles().values() if p.host == "api"
+                                    and ".zohoapis." in f".{host}" and path.startswith(f"/{p.app}/")), None):  # fmt: skip
+                app, target = same_host.short, _module_in(path, same_host, setups)
             if app != own:
-                line = _line_of(code.source, pos)
-                out.append(Link(source=label, source_id=source_id, app=app, target=target, action="calls", line=line))  # fmt: skip
+                line, part = _line_of(code.source, pos), (target or "").split("/")[-1]
+                adds = bool(part) and path.rstrip("/").endswith(part) and method == "POST"
+                does = "creates" if adds else _BY_METHOD.get(method, "calls")
+                out.append(Link(**me, app=app, target=target, action="calls", line=line, adds=adds,
+                                does=does, connection=connection))  # fmt: skip
     return out
 
 

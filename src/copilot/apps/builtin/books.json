@@ -13,40 +13,458 @@
       "updateRecord": 3
     },
     "create_call": "zoho.books.createRecord(\"{where}\", \"{org}\", {values}, \"{connection}\")",
-    "new_id": "response.get(\"{singular}\").get(\"{singular}_id\")",
+    "new_id": "ifnull(response.get(\"{singular}\"), Map()).get(\"{singular}_id\")",
     "update_call": "zoho.books.updateRecord(\"{where}\", \"{org}\", {record}, {values}, \"{connection}\")",
     "updated": "response.get(\"code\") == 0",
-    "no_update": [
-      "invoice",
-      "estimate",
-      "salesorder",
-      "purchaseorder",
-      "bill",
-      "creditnote",
-      "vendor_credit",
-      "recurring_invoice",
-      "customer_payment",
-      "vendor_payment"
-    ],
+    "no_update": ["invoice", "estimate", "salesorder", "purchaseorder", "bill", "creditnote", "vendor_credit", "recurring_invoice", "customer_payment", "vendor_payment"],
     "search_call": "zoho.books.getRecords(\"{where}\", \"{org}\", \"{key}=\" + encodeUrl({match}), \"{connection}\")",
     "search_rows": "response.get(\"{where}\")",
-    "search_id": "{singular}_id"
+    "search_id": "{singular}_id",
+    "search_refuses": "",
+    "date_format": "yyyy-MM-dd"
   },
+  "custom_module": {
+    "service": "books",
+    "container_at": 0,
+    "create": {},
+    "create_call": "invokeurl\n[\n\turl: \"{api}/books/v3/{where}?organization_id={org}\"\n\ttype: POST\n\tbody: {values}.toString()\n\theaders: {\"content-type\": \"application/json\"}\n\tconnection: \"{connection}\"\n]",
+    "new_id_in": "module_record",
+    "update_call": "invokeurl\n[\n\turl: \"{api}/books/v3/{where}/\" + {record} + \"?organization_id={org}\"\n\ttype: PUT\n\tbody: {values}.toString()\n\theaders: {\"content-type\": \"application/json\"}\n\tconnection: \"{connection}\"\n]",
+    "updated": "response.get(\"code\") == 0",
+    "update_needs": "record_name",
+    "search_call": "invokeurl\n[\n\turl: \"{api}/books/v3/{where}?search_text=\" + encodeUrl({match}) + \"&organization_id={org}\"\n\ttype: GET\n\tconnection: \"{connection}\"\n]",
+    "search_rows": "response.get(\"module_record\")",
+    "search_id": "module_record_id",
+    "search_refuses": "",
+    "date_format": "yyyy-MM-dd"
+  },
+  "records": {
+    "invoice": {
+      "required": ["customer_id", "line_items"],
+      "text": ["customer_id", "currency_id", "invoice_number", "place_of_supply", "vat_treatment", "tax_treatment", "bank_account_id", "discount_code", "tax_reg_no", "gst_treatment", "gst_no", "shipping_gst_no", "shipping_trader_name", "shipping_legal_name", "cfdi_usage", "reference_number", "template_id", "payment_terms_label", "discount_type", "location_id", "recurring_invoice_id", "invoiced_estimate_id", "salesperson_name", "custom_body", "custom_subject", "notes", "terms", "shipping_charge", "adjustment_description", "reason", "tax_authority_id", "tax_exemption_id", "billing_address_id", "shipping_address_id", "tax_selection_mode", "avatax_use_code", "avatax_exempt_no", "tax_id", "expense_id", "salesorder_item_id", "avatax_tax_code", "discount"],
+      "number": ["payment_terms", "exchange_rate", "adjustment"],
+      "boolean": ["is_reverse_charge_applied", "is_discount_before_tax", "is_inclusive_tax", "allow_partial_payments", "automatic_tax_enabled"],
+      "date": ["date", "due_date"],
+      "nested": ["contact_persons", "contact_persons_associated", "registration_details", "custom_fields", "tags", "line_items", "payment_options", "shipping_charge_tax_category", "shipping_address", "time_entry_ids", "batch_payments"],
+      "lines": {
+        "text": ["item_id", "project_id", "product_type", "hsn_or_sac", "sat_item_key_code", "unitkey_code", "location_id", "expense_id", "bill_id", "bill_item_id", "expense_receipt_name", "name", "description", "unit", "tax_id", "tds_tax_id", "tax_name", "tax_type", "tax_treatment_code", "reverse_charge_tax_id", "discount_code", "salesorder_item_id", "line_item_category", "tax_selection_mode", "tax_category_code", "discount"],
+        "number": ["item_order", "bcy_rate", "rate", "quantity", "discount_amount", "tax_percentage"],
+        "boolean": ["automatic_tax_enabled"],
+        "nested": ["time_entry_ids", "tags", "product_tax_category"],
+        "asks_for": ["item_id"]
+      },
+      "scope": "ZohoBooks.invoices"
+    },
+    "estimate": {
+      "required": ["customer_id", "line_items"],
+      "text": ["customer_id", "currency_id", "template_id", "place_of_supply", "gst_treatment", "gst_no", "shipping_gst_no", "shipping_trader_name", "shipping_legal_name", "estimate_number", "reference_number", "discount_type", "custom_body", "custom_subject", "salesperson_name", "location_id", "notes", "terms", "shipping_charge", "adjustment_description", "tax_id", "tax_exemption_id", "tax_authority_id", "avatax_use_code", "avatax_exempt_no", "vat_treatment", "tax_treatment", "item_id", "line_item_id", "name", "description", "unit", "project_id", "discount"],
+      "number": ["exchange_rate", "adjustment", "rate", "quantity", "retainer_percentage"],
+      "boolean": ["is_discount_before_tax", "is_inclusive_tax", "is_reverse_charge_applied", "accept_retainer"],
+      "date": ["date", "expiry_date"],
+      "nested": ["contact_persons_associated", "shipping_address", "custom_fields", "line_items", "tags"],
+      "lines": {
+        "text": ["item_id", "line_item_id", "name", "description", "product_type", "hsn_or_sac", "sat_item_key_code", "unitkey_code", "unit", "tax_id", "tds_tax_id", "tax_name", "tax_type", "tax_treatment_code", "location_id", "line_item_category", "discount"],
+        "number": ["item_order", "bcy_rate", "rate", "quantity", "discount_amount", "tax_percentage", "item_total"],
+        "nested": ["product_tax_category", "tags"]
+      },
+      "scope": "ZohoBooks.estimates"
+    },
+    "salesorder": {
+      "required": ["customer_id"],
+      "text": ["customer_id", "currency_id", "place_of_supply", "salesperson_id", "merchant_id", "gst_treatment", "gst_no", "shipping_gst_no", "shipping_trader_name", "shipping_legal_name", "location_id", "notes", "terms", "billing_address_id", "shipping_address_id", "crm_owner_id", "crm_custom_reference_id", "vat_treatment", "tax_treatment", "salesorder_number", "reference_number", "discount", "salesperson_name", "notes_default", "terms_default", "tax_id", "tax_authority_id", "tax_exemption_id", "tax_authority_name", "tax_exemption_code", "avatax_exempt_no", "avatax_use_code", "delivery_method", "estimate_id", "discount_type", "adjustment_description", "pricebook_id", "template_id", "zcrm_potential_id", "zcrm_potential_name"],
+      "number": ["exchange_rate", "shipping_charge", "adjustment"],
+      "boolean": ["is_inclusive_tax", "is_reverse_charge_applied", "is_update_customer", "is_discount_before_tax"],
+      "date": ["date", "shipment_date"],
+      "nested": ["contact_persons_associated", "custom_fields", "tags", "line_items", "documents"],
+      "lines": {
+        "text": ["item_id", "name", "description", "product_type", "hsn_or_sac", "sat_item_key_code", "unitkey_code", "location_id", "discount", "tax_id", "tds_tax_id", "unit", "tax_exemption_id", "tax_exemption_code", "tax_treatment_code", "avatax_exempt_no", "avatax_use_code", "project_id", "line_item_category"],
+        "number": ["item_order", "rate", "quantity"],
+        "nested": ["product_tax_category", "tags", "item_custom_fields"]
+      },
+      "scope": "ZohoBooks.salesorders"
+    },
+    "contact": {
+      "required": ["contact_name"],
+      "text": ["contact_name", "company_name", "website", "language_code", "contact_type", "customer_sub_type", "pricebook_id", "contact_number", "currency_id", "payment_terms_label", "notes", "vat_reg_no", "owner_id", "tax_reg_no", "tax_exemption_certificate_number", "country_code", "vat_treatment", "tax_treatment", "tax_regime", "legal_name", "trader_name", "place_of_supply", "place_of_contact", "gst_no", "gst_treatment", "tax_authority_name", "avatax_exempt_no", "avatax_use_code", "tax_exemption_id", "tax_exemption_code", "tax_authority_id", "tax_id", "tds_tax_id", "facebook", "twitter", "tax_id_type", "tax_id_value"],
+      "number": ["credit_limit", "payment_terms"],
+      "boolean": ["ignore_auto_number_generation", "is_portal_enabled", "is_tds_registered", "is_taxable", "track_1099"],
+      "nested": ["tags", "billing_address", "shipping_address", "contact_persons", "default_templates", "custom_fields", "opening_balances", "registration_details"],
+      "search_by": ["contact_name", "company_name", "first_name", "last_name", "email", "phone"],
+      "search_by_id": ["zcrm_account_id", "zcrm_contact_id", "zcrm_vendor_id"],
+      "scope": "ZohoBooks.contacts"
+    },
+    "item": {
+      "required": ["name", "rate"],
+      "text": ["name", "description", "tax_id", "purchase_tax_rule_id", "sales_tax_rule_id", "tax_percentage", "sku", "product_type", "hsn_or_sac", "sat_item_key_code", "unitkey_code", "tax_exemption_id", "purchase_tax_exemption_id", "account_id", "avatax_tax_code", "avatax_use_code", "item_type", "purchase_description", "purchase_rate", "purchase_account_id", "inventory_account_id", "vendor_id", "reorder_level"],
+      "number": ["rate"],
+      "boolean": ["is_taxable"],
+      "nested": ["locations", "item_code", "product_tax_category", "item_tax_preferences", "custom_fields"],
+      "search_by": ["name"],
+      "scope": "ZohoBooks.settings"
+    },
+    "bill": {
+      "required": ["vendor_id"],
+      "text": ["vendor_id", "currency_id", "vat_treatment", "bill_number", "entity_type", "source_of_supply", "destination_of_supply", "place_of_supply", "permit_number", "gst_treatment", "tax_treatment", "gst_no", "shipping_gst_no", "shipping_trader_name", "shipping_legal_name", "tax_reg_no", "pricebook_id", "reference_number", "payment_terms_label", "bank_account_id", "recurring_bill_id", "adjustment_description", "discount_code", "location_id", "notes", "terms", "shipping_address_id", "delivery_org_address_id", "delivery_customer_id", "delivery_customer_address_id", "attention"],
+      "number": ["payment_terms", "exchange_rate", "adjustment"],
+      "boolean": ["is_update_customer", "is_reverse_charge_applied", "is_item_level_tax_calc", "is_inclusive_tax"],
+      "date": ["date", "due_date"],
+      "nested": ["purchaseorder_ids", "documents", "registration_details", "custom_fields", "tags", "line_items", "taxes", "approvers"],
+      "asks_for": ["bill_number"],
+      "lines": {
+        "text": ["purchaseorder_item_id", "line_item_id", "item_id", "name", "account_id", "description", "hsn_or_sac", "unitkey_code", "discount_code", "reverse_charge_tax_id", "location_id", "tax_id", "tds_tax_id", "tax_treatment_code", "tax_exemption_id", "tax_exemption_code", "product_type", "acquisition_vat_id", "reverse_charge_vat_id", "unit", "line_item_category", "project_id", "customer_id"],
+        "number": ["rate", "quantity", "item_order"],
+        "boolean": ["is_billable"],
+        "nested": ["tags", "item_custom_fields", "serial_numbers"]
+      },
+      "scope": "ZohoBooks.bills"
+    },
+    "purchaseorder": {
+      "required": ["vendor_id", "line_items"],
+      "text": ["vendor_id", "currency_id", "purchaseorder_number", "gst_treatment", "tax_treatment", "gst_no", "shipping_gst_no", "shipping_trader_name", "shipping_legal_name", "source_of_supply", "destination_of_supply", "place_of_supply", "pricebook_id", "reference_number", "billing_address_id", "crm_owner_id", "template_id", "discount", "discount_account_id", "notes", "notes_default", "terms", "terms_default", "ship_via", "delivery_org_address_id", "delivery_customer_id", "attention", "vat_treatment", "is_update_customer", "location_id"],
+      "number": ["crm_custom_reference_id", "exchange_rate", "salesorder_id"],
+      "boolean": ["is_discount_before_tax", "is_inclusive_tax"],
+      "date": ["date", "delivery_date", "due_date"],
+      "nested": ["contact_persons_associated", "line_items", "custom_fields", "documents", "tags"],
+      "lines": {
+        "text": ["item_id", "account_id", "name", "description", "unit", "location_id", "hsn_or_sac", "reverse_charge_tax_id", "quantity", "tax_id", "tds_tax_id", "tax_treatment_code", "tax_exemption_code", "tax_exemption_id", "acquisition_vat_id", "reverse_charge_vat_id", "line_item_category", "project_id"],
+        "number": ["rate", "item_order"],
+        "nested": ["item_custom_fields", "tags"]
+      },
+      "scope": "ZohoBooks.purchaseorders"
+    },
+    "expense": {
+      "required": ["account_id", "date", "amount"],
+      "text": ["account_id", "tax_id", "source_of_supply", "destination_of_supply", "place_of_supply", "hsn_or_sac", "gst_no", "reverse_charge_tax_id", "location_id", "reference_number", "description", "customer_id", "currency_id", "project_id", "mileage_type", "vat_treatment", "tax_treatment", "product_type", "acquisition_vat_id", "reverse_charge_vat_id", "distance", "mileage_unit", "employee_id", "vehicle_type", "can_reclaim_vat_on_mileage", "fuel_type", "engine_capacity_range", "paid_through_account_id", "vendor_id"],
+      "number": ["amount", "exchange_rate", "start_reading", "end_reading", "mileage_rate"],
+      "boolean": ["is_inclusive_tax", "is_billable"],
+      "date": ["date"],
+      "nested": ["line_items", "taxes", "custom_fields", "tags"],
+      "asks_for": ["paid_through_account_id"],
+      "lines": {
+        "text": ["line_item_id", "account_id", "description", "tax_id", "item_order", "product_type", "acquisition_vat_id", "reverse_charge_vat_id", "reverse_charge_tax_id", "tax_exemption_code", "tax_exemption_id", "location_id"],
+        "number": ["amount"],
+        "nested": ["tags"],
+        "asks_for": ["account_id", "amount"]
+      },
+      "scope": "ZohoBooks.expenses"
+    },
+    "customer_payment": {
+      "required": ["customer_id", "payment_mode", "amount", "date", "invoices"],
+      "text": ["customer_id", "payment_mode", "reference_number", "description", "payment_form", "location_id", "invoice_id", "account_id", "retainerinvoice_id"],
+      "number": ["amount", "exchange_rate", "bank_charges", "amount_applied"],
+      "date": ["date"],
+      "nested": ["invoices", "custom_fields", "contact_persons", "tags"],
+      "scope": "ZohoBooks.customerpayments"
+    }
+  },
+  "operations": {
+    "mark_invoice_sent": {
+      "does": "mark a draft invoice as sent",
+      "on": "invoice",
+      "method": "POST",
+      "path": "/books/v3/invoices/{record}/status/sent",
+      "arguments": {"record": {"kind": "id", "of": "invoice", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.invoices.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/invoices/#mark-an-invoice-as-sent",
+      "unverified": ["Whether Books mails the customer when this is called is not in the docs of the call."]
+    },
+    "void_invoice": {
+      "does": "void an invoice. Its payments and credits are taken off it",
+      "on": "invoice",
+      "method": "POST",
+      "path": "/books/v3/invoices/{record}/status/void",
+      "arguments": {"record": {"kind": "id", "of": "invoice", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.invoices.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/invoices/#void-an-invoice"
+    },
+    "draft_invoice": {
+      "does": "make a voided invoice a draft again",
+      "on": "invoice",
+      "method": "POST",
+      "path": "/books/v3/invoices/{record}/status/draft",
+      "arguments": {"record": {"kind": "id", "of": "invoice", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.invoices.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/invoices/#mark-as-draft"
+    },
+    "comment_on_invoice": {
+      "does": "add a comment to an invoice",
+      "on": "invoice",
+      "method": "POST",
+      "path": "/books/v3/invoices/{record}/comments",
+      "arguments": {"record": {"kind": "id", "of": "invoice", "required": true}, "text": {"send_as": "description", "required": true, "means": "the comment"}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.invoices.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/invoices/#add-comment",
+      "send": "json",
+      "repeatable": false,
+      "fixed": {"show_comment_to_clients": false}
+    },
+    "mark_estimate_sent": {
+      "does": "mark a draft estimate as sent",
+      "on": "estimate",
+      "method": "POST",
+      "path": "/books/v3/estimates/{record}/status/sent",
+      "arguments": {"record": {"kind": "id", "of": "estimate", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.estimates.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/estimates/#mark-an-estimate-as-sent",
+      "unverified": ["Whether Books mails the customer when this is called is not in the docs of the call."]
+    },
+    "accept_estimate": {
+      "does": "mark an estimate as accepted",
+      "on": "estimate",
+      "method": "POST",
+      "path": "/books/v3/estimates/{record}/status/accepted",
+      "arguments": {"record": {"kind": "id", "of": "estimate", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.estimates.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/estimates/#mark-an-estimate-as-accepted"
+    },
+    "decline_estimate": {
+      "does": "mark an estimate as declined",
+      "on": "estimate",
+      "method": "POST",
+      "path": "/books/v3/estimates/{record}/status/declined",
+      "arguments": {"record": {"kind": "id", "of": "estimate", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.estimates.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/estimates/#mark-an-estimate-as-declined"
+    },
+    "open_salesorder": {
+      "does": "mark a sales order as open",
+      "on": "salesorder",
+      "method": "POST",
+      "path": "/books/v3/salesorders/{record}/status/open",
+      "arguments": {"record": {"kind": "id", "of": "salesorder", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.salesorders.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/sales-order/#mark-a-sales-order-as-open"
+    },
+    "void_salesorder": {
+      "does": "mark a sales order as void",
+      "on": "salesorder",
+      "method": "POST",
+      "path": "/books/v3/salesorders/{record}/status/void",
+      "arguments": {"record": {"kind": "id", "of": "salesorder", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.salesorders.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/sales-order/#mark-a-sales-order-as-void"
+    },
+    "comment_on_salesorder": {
+      "does": "add a comment to a sales order",
+      "on": "salesorder",
+      "method": "POST",
+      "path": "/books/v3/salesorders/{record}/comments",
+      "arguments": {"record": {"kind": "id", "of": "salesorder", "required": true}, "text": {"send_as": "description", "required": true, "means": "the comment"}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.salesorders.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/sales-order/#add-comment",
+      "send": "json",
+      "repeatable": false
+    },
+    "open_purchaseorder": {
+      "does": "mark a purchase order as open",
+      "on": "purchaseorder",
+      "method": "POST",
+      "path": "/books/v3/purchaseorders/{record}/status/open",
+      "arguments": {"record": {"kind": "id", "of": "purchaseorder", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.purchaseorders.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/purchase-order/#mark-a-purchase-order-as-open"
+    },
+    "cancel_purchaseorder": {
+      "does": "cancel a purchase order",
+      "on": "purchaseorder",
+      "method": "POST",
+      "path": "/books/v3/purchaseorders/{record}/status/cancelled",
+      "arguments": {"record": {"kind": "id", "of": "purchaseorder", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.purchaseorders.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/purchase-order/#cancel-a-purchase-order"
+    },
+    "comment_on_purchaseorder": {
+      "does": "add a comment to a purchase order",
+      "on": "purchaseorder",
+      "method": "POST",
+      "path": "/books/v3/purchaseorders/{record}/comments",
+      "arguments": {"record": {"kind": "id", "of": "purchaseorder", "required": true}, "text": {"send_as": "description", "required": true, "means": "the comment"}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.purchaseorders.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/purchase-order/#add-comment",
+      "send": "json",
+      "repeatable": false
+    },
+    "void_bill": {
+      "does": "void a bill",
+      "on": "bill",
+      "method": "POST",
+      "path": "/books/v3/bills/{record}/status/void",
+      "arguments": {"record": {"kind": "id", "of": "bill", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.bills.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/bills/#void-a-bill"
+    },
+    "open_bill": {
+      "does": "mark a void bill as open",
+      "on": "bill",
+      "method": "POST",
+      "path": "/books/v3/bills/{record}/status/open",
+      "arguments": {"record": {"kind": "id", "of": "bill", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.bills.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/bills/#mark-a-bill-as-open"
+    },
+    "open_creditnote": {
+      "does": "mark a credit note as open",
+      "on": "creditnote",
+      "method": "POST",
+      "path": "/books/v3/creditnotes/{record}/status/open",
+      "arguments": {"record": {"kind": "id", "of": "creditnote", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.creditnotes.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/credit-notes/#convert-to-open"
+    },
+    "void_creditnote": {
+      "does": "void a credit note",
+      "on": "creditnote",
+      "method": "POST",
+      "path": "/books/v3/creditnotes/{record}/status/void",
+      "arguments": {"record": {"kind": "id", "of": "creditnote", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.creditnotes.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/credit-notes/#void-a-credit-note"
+    },
+    "activate_contact": {
+      "does": "mark a customer or vendor as active",
+      "on": "contact",
+      "method": "POST",
+      "path": "/books/v3/contacts/{record}/active",
+      "arguments": {"record": {"kind": "id", "of": "contact", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.contacts.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/contacts/#mark-as-active"
+    },
+    "deactivate_contact": {
+      "does": "mark a customer or vendor as inactive",
+      "on": "contact",
+      "method": "POST",
+      "path": "/books/v3/contacts/{record}/inactive",
+      "arguments": {"record": {"kind": "id", "of": "contact", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.contacts.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/contacts/#mark-as-inactive"
+    },
+    "comment_on_contact": {
+      "does": "add a comment to a customer or vendor",
+      "on": "contact",
+      "method": "POST",
+      "path": "/books/v3/contacts/{record}/comments",
+      "arguments": {"record": {"kind": "id", "of": "contact", "required": true}, "text": {"send_as": "description", "required": true, "means": "the comment"}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.contacts.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/contacts/#add-a-comment-to-a-contact",
+      "send": "json",
+      "repeatable": false
+    },
+    "activate_item": {
+      "does": "mark an item as active",
+      "on": "item",
+      "method": "POST",
+      "path": "/books/v3/items/{record}/active",
+      "arguments": {"record": {"kind": "id", "of": "item", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.settings.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/items/#mark-as-active"
+    },
+    "deactivate_item": {
+      "does": "mark an item as inactive",
+      "on": "item",
+      "method": "POST",
+      "path": "/books/v3/items/{record}/inactive",
+      "arguments": {"record": {"kind": "id", "of": "item", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.settings.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/items/#mark-as-inactive"
+    },
+    "stop_recurring_invoice": {
+      "does": "stop a recurring invoice",
+      "on": "recurring_invoice",
+      "method": "POST",
+      "path": "/books/v3/recurringinvoices/{record}/status/stop",
+      "arguments": {"record": {"kind": "id", "of": "recurring_invoice", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.invoices.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/recurring-invoices/#stop-a-recurring-invoice"
+    },
+    "resume_recurring_invoice": {
+      "does": "resume a stopped recurring invoice",
+      "on": "recurring_invoice",
+      "method": "POST",
+      "path": "/books/v3/recurringinvoices/{record}/status/resume",
+      "arguments": {"record": {"kind": "id", "of": "recurring_invoice", "required": true}},
+      "ok": "response.get(\"code\") == 0",
+      "scope": "ZohoBooks.invoices.CREATE",
+      "docs": "https://www.zoho.com/books/api/v3/recurring-invoices/#resume-a-recurring-invoice"
+    }
+  },
+  "lists": {"call": "invokeurl\n[\n\turl: \"{api}/books/v3/{where}?per_page=200&page=\" + at + \"&organization_id={org}\"\n\ttype: GET\n\tconnection: \"{connection}\"\n]", "rows": "response.get(\"{where}\")", "counts": "pages", "id": "{singular}_id"},
   "build": {
     "editor_url": "https://books.zoho.{tld}/app/{account}",
     "field_steps": [
-      "Built by `copilot apply` in a test organization. By hand: Settings > Preferences > {where} > Field Customization, add a {type} field with the label {label}."
+      "In Zoho Books open Settings > the module of {module} > Fields > New Field. Some accounts still have it under Settings > Preferences > the module > Field Customization.",
+      "Data type: {type}.",
+      "Label name, exactly: {label}. The tool finds the field by it.",
+      "Is Mandatory: {required}.",
+      "Options, in this order: {options}.",
+      "Save. Then edit the field once more and look at its API Field Name: the code uses that name."
     ],
+    "type_names": {"string": "Text Box (Single Line)", "multiline": "Text Box (Multi-line)"},
     "function_steps": [
-      "Built by `copilot apply` in a test organization. By hand: Settings > Automation > Custom Functions > New Custom Function (entity: {where}).",
-      "Paste nothing: type the code, or copy only the part below the header.",
-      "Save, reload the page, and check that the saved code is the one from this pack.",
-      "Make it run: {runs_when}.",
+      "In Zoho Books open Settings > Workflow Actions (under Automation) > Functions > New Function. Module: {module}. Language: Deluge. Then Proceed.",
+      "Put in the code, only the part below the header. Save.",
+      "Reload the page, and check that the saved code is the one from this pack.",
+      "Make it run: {runs_when}. That is Settings > Workflow Rules (under Automation) > New Workflow Rule, with the action Functions.",
       "Connections it needs: {connections}."
-    ]
+    ],
+    "module_steps": [
+      "In Zoho Books open Settings > Overview (under Custom Modules) > Create Module. Only an administrator can.",
+      "Name: {label}. Plural name: {plural}. Label of the first field, the name of a record: {record_name}. Save.",
+      "Its API name has to be `{where}`: rules and code use it.",
+      "Add the fields of the table in the module's Fields: {fields}."
+    ],
+    "access_steps": [
+      "Settings > Roles (under Users & Roles) > Edit, for each role that works with {module}: under Custom Modules mark what it may do. Save. No role gets a new module by itself."
+    ],
+    "lock_steps": [
+      "Settings > the module of {module} > Fields: the arrow next to {locked} > Configure Access. Read Only for every role, because only code fills this in. Save. Administrators can still change it."
+    ],
+    "rule_steps": {
+      "record": [
+        "In Zoho Books open Settings > Workflow Rules (under Automation) > New Workflow Rule. Name: {title}. Module: {module}.",
+        "Workflow type Event Based, when a record is {event}. Fields it watches: {on_fields}.",
+        "Criteria: {conditions}.",
+        "Immediate action: Functions > `{function}`. Save. Then Mark as Inactive, until everything it uses is there and tried."
+      ],
+      "button": [
+        "In Zoho Books open Settings > the module of {module} > Buttons > New Button. Name: {label}. Action type: Execute Task. Location: Details Page. Proceed.",
+        "Put in the code of `{function}`, only the part below the header. Save.",
+        "Show it only when: {conditions}. Choose who can use it."
+      ],
+      "schedule": [
+        "In Zoho Books open Settings > Workflow Actions (under Automation) > Schedules > New Schedule. Name: {title}. Frequency: {every}. Start: {at}.",
+        "Put in the code of `{function}`, only the part below the header. Save, never Save and Execute. Then Mark as Inactive until everything was tried."
+      ]
+    },
+    "connection_path": "the Deluge editor of a function > Connections > Go To Connections > the + next to Add Connections"
   },
   "docs": "https://www.zoho.com/books/api/v3/",
   "unverified": [
+    "Custom fields in requests are named by api_name. The API docs name them by id or position, only a community answer shows api_name. That a lookup takes the id of a record is not described either.",
+    "The variable that holds a record of a custom module when a rule starts a function. The generated code says to check its first line.",
+    "Workflow rules: how criteria and watched fields are sent. Rules are made without them, switched off, and completed by hand.",
     "Updating: whether custom fields that are left out keep their value. The docs only say that list entries left out are deleted."
   ]
 }

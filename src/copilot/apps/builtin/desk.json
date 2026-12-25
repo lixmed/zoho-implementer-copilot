@@ -53,7 +53,9 @@
     "updated": "response.get(\"id\") != null",
     "search_call": "zoho.desk.searchRecords(\"{org}\", \"{where}\", {\"{key}\": {match}}, 0, 100, \"{connection}\")",
     "search_rows": "response.get(\"data\")",
-    "search_limit": 100
+    "search_limit": 100,
+    "date_format": "yyyy-MM-dd",
+    "search_refuses": ""
   },
   "build": {
     "editor_url": "https://desk.zoho.{tld}/",
@@ -67,7 +69,7 @@
     ],
     "function_steps": [
       "In Zoho Desk open Setup > Automation > Workflows, and a custom function for '{where}'. Add the arguments the code lists at its top.",
-      "Paste nothing: type the code, or copy only the part below the header.",
+      "Put in the code, only the part below the header. It has to be exactly the same.",
       "Save, reload the page, and check that the saved code is the one from this pack.",
       "Make it run: {runs_when}.",
       "Connections it needs: {connections}."
@@ -76,6 +78,6 @@
   "docs": "https://desk.zoho.com/DeskAPIDocument",
   "unverified": [
     "The names of the modules tasks and products as `module` for organizationFields. A wrong one is reported as not read.",
-    "Updating: what a search without a match answers. If it has no list, the generated code reports 'search failed' and creates nothing."
+    "Searching: what a search without a match answers. If it has no list, the generated code reports 'search failed' and creates nothing."
   ]
 }

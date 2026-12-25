@@ -102,6 +102,8 @@ def _field_view(f: dict) -> dict:
         ]
     if isinstance(f.get("lookup"), dict) and f["lookup"].get("module"):
         out["lookup_module"] = f["lookup"]["module"].get("api_name")
+    if f.get("data_type") == "subform" and isinstance(f.get("associated_module"), dict):
+        out["subform_module"] = f["associated_module"].get("module")  # its columns are read there
     if isinstance(f.get("formula"), dict) and f["formula"].get("expression"):
         out["formula"] = pick(f["formula"], ("expression", "return_type"))
     return out

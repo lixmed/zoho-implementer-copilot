@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 
-from copilot.deluge.checks import _line_of, _strip_comments_and_strings
+from copilot.deluge.checks import VERSION, _line_of, _strip_comments_and_strings
 from copilot.zoho.client import ZohoAPIError, ZohoReadClient
 from copilot.zoho.metadata import all_functions
 
@@ -47,7 +47,7 @@ def normalized(code: str) -> str:
 
 # Reading CRM records has no effect outside the function. Every other task is listed.
 _CRM_READS = {"getRecordById", "getRecords", "searchRecords", "getRelatedRecords"}
-_TASK = re.compile(r"\bzoho\.(\w+)\.(\w+)\s*\(")
+_TASK = re.compile(rf"\bzoho\.(\w+)\.{VERSION}(\w+)\s*\(")
 _OTHER = [
     (re.compile(r"\binvokeurl\b", re.I), "invokeurl (calls an external service)"),
     (re.compile(r"\b(getUrl|postUrl)\s*\(", re.I), "getUrl/postUrl (calls an external service)"),

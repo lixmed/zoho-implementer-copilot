@@ -11,7 +11,6 @@ import respx
 from copilot import cli
 from copilot.apps import connection as ap
 from copilot.apps import links, service, setup
-from copilot.apps.handoff import render_app_handoff
 from copilot.apps.write import BooksWriter, save_write_token
 from copilot.audit.log import AuditLog
 from copilot.auth import keys, secrets
@@ -25,6 +24,7 @@ from copilot.mcp_server import server as mcp
 from copilot.orgs.session import open_read_client
 from copilot.planner import service as planner
 from copilot.planner import store
+from copilot.planner.click_list import render_click_list
 from copilot.projects.workspace import create_project, open_project
 from copilot.verify import service as delivery
 from copilot.zoho.write import BUILDER_WRITE_SCOPES, WriteRefusedError
@@ -323,20 +323,16 @@ def test_app_function_checks(project):
 def test_handoff_pack_for_creator_and_people(project, capsys):
     approved(project)
     plan = store.load_plan(project, store.approved_version(project))
-    md = render_app_handoff(project, plan)
-    assert (
-        "## Zoho Creator" in md
-        and "## Zoho People" in md
-        and "Give it exactly this label: **Start Date**" in md
-    )
-    assert "Mandatory: yes" in md and "remind_agent" in md and "not saved yet" in md
-    assert cli.main(["plan", "export", project.slug, "apps"]) == 0
+    md = render_click_list(project, plan)
+    assert "Zoho Creator" in md and "Zoho People" in md and "| Start Date |" in md
+    assert "| yes |" in md and "remind_agent" in md and "not saved yet" in md
+    assert cli.main(["plan", "export", project.slug, "steps"]) == 0
 
 
 def test_mcp_brief_and_setup_for_other_apps(project):
     approved(project)
     brief = mcp.get_function_brief(project.slug, "verify_deal")["data"]
-    assert brief["app"] == "books" and "cf_deal_id" in brief["names_in_the_app"]["custom_fields"]
+    assert brief["app"] == "books" and "cf_deal_id" in brief["names_in_the_app"]["invoice"]
     assert mcp.get_app_setup("people", "Onboarding")["data"]["setup"][0]["link_name"] == "Deal_Name"
     out = mcp.save_deluge(project.slug, "remind_agent", 'info "reminder";', [])
     assert out["saved"] and "remind_agent.dg" in out["saved"]

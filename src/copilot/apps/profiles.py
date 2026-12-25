@@ -80,10 +80,12 @@ class DelugeSpec(_Spec):
     ignore_keys: list[str] = Field(default_factory=list)
     create_call: str = Field(description="template with {org} {where} {values} {connection}")
     new_id: str | None = Field(default=None, description="expression for the new record's id")
+    new_id_in: str | None = Field(default=None, description="instead: the answer has it in this list, under search_id")  # fmt: skip
     # updating: {record} is a text variable with the id, {report} is Creator's report
     update_call: str | None = None
     update_id_key: str | None = Field(default=None, description="the id goes into the values, under this key")  # fmt: skip
     updated: str | None = Field(default=None, description="condition that is true after a good update")  # fmt: skip
+    update_needs: str | None = Field(default=None, description="every update must have this field")
     no_update: list[str] = Field(default_factory=list, description="modules whose update needs full lists")  # fmt: skip
     quiet: bool = Field(default=False, description="the docs say these calls start no workflows")
     # finding a record: {key} is the field, {match} a text variable with the value
@@ -91,6 +93,104 @@ class DelugeSpec(_Spec):
     search_rows: str = "response"
     search_id: str = "id"
     search_limit: int = 200
+    search_none: str | None = Field(default=None, description="true when the answer says: nothing matches")  # fmt: skip
+    search_refuses: str = Field(default="\"\\(),|", description="characters that could end the value in search_call")  # fmt: skip
+    search_escapes: str = Field(default="", description="characters its docs want escaped with a backslash")  # fmt: skip
+    modules: dict[str, str] = Field(default_factory=dict, description="where -> its name in Deluge")
+    no_connection_in: list[str] = Field(
+        default_factory=list, description="apps whose code must leave the connection out of these tasks")  # fmt: skip
+    date_format: str | None = Field(default=None, description="how it wants dates")
+
+
+class RecordSpec(_Spec):
+    """What the docs say about creating one kind of record. For apps whose settings list only
+    custom fields, so that a wrong name or a missing customer is seen before the code runs."""
+
+    required: list[str] = Field(default_factory=list)
+    asks_for: list[str] = Field(
+        default_factory=list, description="marked as required in the docs, but maybe not always")  # fmt: skip
+    text: list[str] = Field(default_factory=list)
+    number: list[str] = Field(default_factory=list)
+    boolean: list[str] = Field(default_factory=list)
+    date: list[str] = Field(default_factory=list)
+    nested: list[str] = Field(default_factory=list, description="lists and groups of fields")
+    lines: RecordSpec | None = Field(default=None, description="one entry of line_items")
+    search_by: list[str] = Field(default_factory=list, description="fields its search takes")
+    search_by_id: list[str] = Field(
+        default_factory=list, description="ids its search takes but does not repeat in the answer")  # fmt: skip
+    scope: str = Field(default="", description="permission without its last part, e.g. ZohoBooks.invoices")  # fmt: skip
+
+    def names(self) -> list[str]:
+        return [*self.text, *self.number, *self.boolean, *self.date, *self.nested]
+
+
+class NameToId(_Spec):
+    """The app wants an id where people know a name. This call lists both."""
+
+    path: str
+    rows: str = Field(description="the list, as Deluge on `response`")
+    by: str = Field(pattern=r"^\w+$")
+    id: str = Field(pattern=r"^\w+$")
+    scope: str = ""
+
+
+class ArgumentSpec(_Spec):
+    """A value that an operation takes."""
+
+    send_as: str = Field(default="", description="its name in the request. Empty: it is part of the path")  # fmt: skip
+    kind: Literal["text", "number", "boolean", "date", "datetime", "id"] = "text"
+    required: bool = False
+    means: str = Field(default="", description="for people: 'the record id of the employee, in People: Zoho_ID'")  # fmt: skip
+    of: str = Field(default="", description="id: of which form or module")
+    options: list[str] = Field(default_factory=list)
+    find: NameToId | None = None
+
+
+class OperationSpec(_Spec):
+    """Something the app can be told to do that is more than writing a record. Only used to write
+    code for a function: this tool never calls it. There is no DELETE on purpose."""
+
+    does: str = Field(description="as in 'add a leave for an employee'")
+    on: str = Field(default="", description="the form or module it is about")
+    method: Literal["GET", "POST", "PUT", "PATCH"]
+    path: str = Field(description="on the app's API host. {argument} is filled in")
+    send: Literal["none", "query", "form", "json"] = "none"
+    wrap: str = Field(default="", description="all values go as one JSON text into this parameter")
+    fixed: dict[str, str | bool | int] = Field(default_factory=dict, description="values that are always sent")  # fmt: skip
+    arguments: dict[str, ArgumentSpec] = Field(default_factory=dict)
+    formats: dict[str, str] = Field(default_factory=dict, description="how it wants a date and a datetime")  # fmt: skip
+    ok: str = Field(default="", description="true after it was done, as Deluge. Empty: the docs show no answer")  # fmt: skip
+    new_id: str = Field(default="", description="the id of what was made, as Deluge")
+    repeatable: bool = Field(default=True, description="doing it twice does no harm")
+    scope: str
+    limit: str = ""
+    sends: str = Field(default="", description="who may hear of it: mails, notifications")
+    docs: str
+    unverified: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _whole(self):
+        paths = [self.path, *(a.find.path for a in self.arguments.values() if a.find)]
+        for p in paths:
+            if not p.startswith("/") or ".." in p or "//" in p or re.search(r"[\s\"\\]", p):
+                raise ValueError(f"not an allowed path: {p!r}")
+            if extra := set(re.findall(r"\{(\w*)\}", p)) - set(self.arguments):
+                raise ValueError(f"the path {p!r} names no argument {', '.join(sorted(extra))}")
+        for name, a in self.arguments.items():
+            if not a.send_as and f"{{{name}}}" not in self.path:
+                raise ValueError(f"the argument {name!r} needs `send_as` or a place in the path")
+        return self
+
+
+class ListSpec(_Spec):
+    """Reading all records of a form or module, page by page."""
+
+    call: str = Field(description="template with {where} {at} {connection} {org} {api}. {at} is the variable `at`")  # fmt: skip
+    rows: str = "response"
+    counts: Literal["records", "pages"] = Field(description="what {at} counts: 1, 201, 401 or 1, 2, 3")  # fmt: skip
+    size: int = 200
+    id: str = Field(description="field with the id of a record. {singular} is filled in")
+    dates: str = Field(default="yyyy-MM-dd", description="how a date looks in the answer")
 
 
 class BuildSpec(_Spec):
@@ -102,9 +202,19 @@ class BuildSpec(_Spec):
     script_steps: list[str] = Field(
         default_factory=list
     )  # code without a header: a workflow's script
+    module_steps: list[str] = Field(default_factory=list, description="a new form or module. The table of its fields comes after the step with {fields}")  # fmt: skip
+    access_steps: list[str] = Field(default_factory=list, description="who may use a new form or module. Only for a person: an agent changes no permissions")  # fmt: skip
+    lock_steps: list[str] = Field(
+        default_factory=list, description="fields that people must not fill in. {locked}: their labels. {hide}, {lock}: Deluge for a "
+        "form that opens for a new and for an existing record. A step without anything to say is left out")  # fmt: skip
+    rule_steps: dict[Literal["record", "field_input", "button", "schedule"], list[str]] = Field(
+        default_factory=dict, description="what starts a function, by what it waits for")  # fmt: skip
     code_editor: Literal["codemirror"] | None = None  # the editor the place/read scripts work with
     hints: list[str] = Field(default_factory=list)
+    type_names: dict[str, str] = Field(default_factory=dict, description="type in the plan -> on the screen")  # fmt: skip
     has_development: bool = False  # the app has its own development environment
+    connection_path: str = "My Connections > Create Connection"  # as in the general Deluge help
+    connection_hint: str = ""
 
 
 class Profile(_Spec):
@@ -117,6 +227,10 @@ class Profile(_Spec):
     fields: FieldSpec | None = None
     ok_code: int | None = None  # the answer's `code` when all went well, if the app sends one
     deluge: DelugeSpec | None = None
+    custom_module: DelugeSpec | None = Field(default=None, description="books: modules made by the client")  # fmt: skip
+    records: dict[str, RecordSpec] = Field(default_factory=dict)
+    operations: dict[str, OperationSpec] = Field(default_factory=dict)
+    lists: ListSpec | None = None
     build: BuildSpec
     docs: str = ""
     unverified: list[str] = Field(default_factory=list)

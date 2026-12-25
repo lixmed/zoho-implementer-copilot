@@ -17,14 +17,17 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from copilot.apps.design import app_item_name
+from copilot.apps.sides import new_apps
 from copilot.auth import keys
 from copilot.auth.keys import UnlockedKey
 from copilot.impact.render import describe
 from copilot.impact.service import latest_reports
 from copilot.planner.schema import ImpactRef, Plan, PlanDraft
 from copilot.planner.validate import (
+    APP_ITEMS,
     OrgMetadata,
-    app_item_name,
+    expand_ranges,
     impact_issues,
     reports_in_scope,
     validate,
@@ -65,7 +68,12 @@ def load_plan(project: Project, version: int | None = None) -> Plan:
     return Plan.model_validate_json(path.read_text(encoding="utf-8"))
 
 
+def _expanded(draft: PlanDraft, units: list[Unit]) -> PlanDraft:
+    return draft.model_copy(update={"out_of_scope": expand_ranges(draft.out_of_scope, units)})
+
+
 def check_draft(project: Project, draft: PlanDraft, units: list[Unit], org: OrgMetadata):
+    draft = _expanded(draft, units)
     return validate(draft, units, org, latest_reports(project), _planned_before(project))
 
 
@@ -77,13 +85,14 @@ def _planned_before(project: Project) -> frozenset[tuple[str, str]]:
                 found.add((i.id, f"{i.module}.{i.api_name}"))
             elif i.kind == "module":
                 found.add((i.id, i.api_name))
-            elif i.kind in ("app_field", "app_function"):
+            elif isinstance(i, APP_ITEMS):
                 found.add((i.id, app_item_name(i)))
     return frozenset(found)
 
 
 def save_plan(project: Project, draft: PlanDraft, units: list[Unit], org: OrgMetadata) -> Plan:
     reports = latest_reports(project)
+    draft = _expanded(draft, units)
     issues, delivery, coverage = validate(draft, units, org, reports, _planned_before(project))
     if any(i.level == "error" for i in issues):
         raise PlanRejectedError(issues)
@@ -96,6 +105,7 @@ def save_plan(project: Project, draft: PlanDraft, units: list[Unit], org: OrgMet
         org=project.info.org,
         requirements_sha256=requirements_hash(units),
         delivery=delivery,
+        new_apps=new_apps(draft.items, org),
         coverage=coverage,
         issues=issues,
         impact=[
@@ -327,6 +337,8 @@ class PlanDiff(BaseModel):
 
 
 _IGNORED = {"sources"}  # citing more sentences is not a change to what gets built
+# what an item says besides what gets built: with only these changed, Zoho stays as it is
+ONLY_WORDS = ("rationale", "sources", "depends_on", "estimate_minutes", "acceptance_test", "addresses")  # fmt: skip
 
 
 def diff_plans(old: Plan, new: Plan) -> PlanDiff:

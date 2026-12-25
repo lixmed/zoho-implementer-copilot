@@ -2,6 +2,7 @@
 
 import copy
 
+import docx
 import pytest
 
 from copilot import cli
@@ -62,6 +63,8 @@ def test_price_only_with_a_rate_from_the_human(project, capsys):
     scope.save(project, DRAFT)
     assert cli.main(["scope", project.slug, "--rate", "100", "--currency", "EUR"]) == 0
     assert "1,260 to 6,210 EUR" in capsys.readouterr().out
+    offer = docx.Document(project.exports_dir / "scope-v1.docx")  # to turn into an offer
+    assert any("1,260 to 6,210 EUR" in p.text for p in offer.paragraphs) and offer.tables
     assert "1,260" not in (scope.scope_dir(project) / "scope.v1.md").read_text("utf-8")
     assert cli.main(["scope", project.slug, "--rate", "0"]) == 1
 

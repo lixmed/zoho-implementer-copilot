@@ -11,13 +11,20 @@ def test_demo_runs_offline_and_restores_environment(tmp_path, capsys, isolated):
     out = capsys.readouterr().out
     assert "validation catches a made-up field" in out and "Leads.Lead_Score" in out
     assert "applied 6 operations" in out and "soft rollback" in out
-    assert "Change request: plan v1" in out
+    assert "Acme Realty: change request" in out and "From plan v1 to v2" in out
     assert "verified in the org" in out and "copilot drift" in out
     assert (
         "Books function on invoice: 'check_deal'" in out and "writes to Books or Creator: 0" in out
     )
     assert "calculate_commission" in out and "Writes to the live org: 0" in out
     assert "plan v3 refused: 4 high-severity" in out and "saved plan v3" in out
+    assert (
+        "A new Creator app that reads from People" in out
+        and "7 verified in the org, 1 needs" in out
+    )
+    assert "A custom module in Books" in out and "applied 18 operations" in out
+    assert "Switched on: 0" in out  # no rule in Books runs before a person switches it on
+    assert list((tmp_path / "demo").rglob("leave-desk.ds"))
     project = tmp_path / "demo" / "projects" / "acme-realty" / "onboarding"
     for rel in ["plans/plan.v1.md", "plans/plan.v2.md", "exports/signoff-v1.md", "exports/uat-v1.md",
                 "exports/change-request-v1-to-v2.md", "handoff/functions/post_hot_lead.dg",

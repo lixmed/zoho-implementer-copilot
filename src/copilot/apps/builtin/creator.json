@@ -13,12 +13,15 @@
       "updateRecord": 4
     },
     "create_call": "zoho.creator.createRecord(\"{org}\", \"{app}\", \"{form}\", {values}, Map(), \"{connection}\")",
-    "new_id": "response.get(\"data\").get(\"ID\")",
+    "new_id": "ifnull(response.get(\"data\"), Map()).get(\"ID\")",
     "update_call": "zoho.creator.updateRecord(\"{org}\", \"{app}\", \"{report}\", {record}.toLong(), {values}, Map(), \"{connection}\")",
     "updated": "response.get(\"code\") == 3000",
     "search_call": "zoho.creator.getRecords(\"{org}\", \"{app}\", \"{report}\", \"{key} == \\\"\" + {match} + \"\\\"\", 1, 200, \"{connection}\")",
     "search_rows": "response.get(\"data\")",
-    "search_id": "ID"
+    "search_none": "ifnull(response.get(\"code\"), \"\").toString() == \"9280\" || ifnull(response.get(\"code\"), \"\").toString() == \"9220\"",
+    "search_id": "ID",
+    "date_format": "dd-MMM-yyyy",
+    "search_refuses": "\"\\"
   },
   "build": {
     "editor_url": "https://creator.zoho.{tld}/appbuilder/{account}/{app}/edit",
@@ -30,6 +33,19 @@
       "Mandatory: {required}.",
       "Options, in this order: {options}.",
       "Save the form."
+    ],
+    "module_steps": [
+      "Open the app '{app}' in the Creator builder, in the Development environment. Choose + next to its name > Form > From Scratch (an older help page calls it Blank). Name it {label}. Create Form.",
+      "Look at the form's properties: its link name has to be `{form}`, because code and lookups use it.",
+      "Add the fields of the table, in this order: {fields}.",
+      "Save the form. Creator makes a list of its records by itself."
+    ],
+    "access_steps": [
+      "Settings of the app > User Permissions > Permissions: say in each permission set what it may do with {module}. More > Field Permissions next to it can make single fields Read Only."
+    ],
+    "lock_steps": [
+      "A new record must not ask for what code or somebody else fills in later. Go to Workflow > Form workflows > New Workflow. Form: {form}. Record event: Created. Form event: Load of form. Add New Action > Deluge script: {hide}",
+      "And nobody may type over what code has written. The same with Record event: Edited, and this script: {lock}"
     ],
     "function_steps": [
       "Open the app '{app}' in the Creator builder, in the Development environment, and go to Workflow > Functions > New Function.",
@@ -58,10 +74,34 @@
       "Wait until the empty editor is there. Put in the code in one go. No error marks may be left. Then Save (the button changes to Update).",
       "Reload the page, click the script to open it, and check that it is the one from this pack. Leave with Cancel.",
       "Connections it needs: {connections}."
-    ]
+    ],
+    "rule_steps": {
+      "record": [
+        "Open the app '{app}' in the Creator builder, in the Development environment. Go to Workflow > Form workflows > New Workflow. Form: {form}. Record event: {event}. Form event: {moment}. Name: {title}. Create Workflow.",
+        "Add New Action > Deluge script, with this script: {script}. Save. Never choose Notification or Integrations."
+      ],
+      "field_input": [
+        "Open the app '{app}' in the Creator builder, in the Development environment. Go to Workflow > Form workflows > New Workflow. Form: {form}. Record event: Created or Edited. Form event: User input of the field {on_fields}. Name: {title}. Create Workflow.",
+        "Add New Action > Deluge script, with this script: {script}. Save.",
+        "Open the form, type a value that exists, and leave the field: the others fill in."
+      ],
+      "button": [
+        "Open the app '{app}' in the Creator builder, in the Development environment. Go to Workflow > Report workflows > New Workflow. Form: {form}. Name: {title}. It runs for each record, not for the whole collection.",
+        "Add New Action > Deluge script, with this script: {script}. Save.",
+        "Show the button: open the design of the list > Web > Detail View > Actions > +. Its text: {label}. Only for records for which this is true: {conditions}."
+      ],
+      "schedule": [
+        "Open the app '{app}' in the Creator builder, in the Development environment. Choose + > Workflow > On a scheduled date (or Workflow > Schedules > New Workflow). Start: {at}. Run: {every}. Name: {title}.",
+        "Add New Action > Deluge script, with this script: {script}. Save.",
+        "Switch it off until everything it uses is there and tried. Custom schedules need a paid Creator plan."
+      ]
+    },
+    "connection_path": "Microservices > + Create New > Connections: Pick & Create",
+    "connection_hint": "Creator uses the same sign-in for Development and Production. If Development has to reach a test account, check \"Use different authorizations for each environment\"."
   },
   "docs": "https://www.zoho.com/creator/help/api/v2.1/",
   "unverified": [
-    "Updating: what a search without a match answers. If it has no list, the generated code reports 'search failed' and creates nothing."
+    "Importing a generated app file (.ds). Its layout follows published exports, Zoho doesn't document it, and none was imported yet.",
+    "Searching: what a search without a match answers. The REST API's codes 9280 and 9220 are taken for 'no match'. For any other answer without a list, the generated code reports 'search failed' and creates nothing."
   ]
 }

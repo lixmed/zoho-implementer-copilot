@@ -2,7 +2,7 @@
 
 ## Flow
 1. The plan is approved (`copilot plan approve`). Functions come from `function` items in the plan.
-2. In Claude Code, use the **`write_deluge`** prompt (or say "write post_hot_lead for acme-realty/onboarding"). The agent then:
+2. In Claude, say "write post_hot_lead for acme-realty/onboarding", or use the **`write_deluge`** prompt. The agent then:
    - calls `get_function_brief` for the plan item, the **exact field api_names** (from the org and from fields the plan creates), connections and triggers;
    - looks up syntax live with `search_deluge_docs(query, app)` and `read_deluge_doc(url)`;
    - runs `check_deluge` until it's clean, then `save_deluge` with test cases.

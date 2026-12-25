@@ -5,6 +5,7 @@
   "built_in_reader": true,
   "deluge": {
     "service": "people",
+    "no_connection_in": ["creator"],
     "container_at": 0,
     "create": {
       "create": 1
@@ -16,11 +17,79 @@
       "recordid"
     ],
     "create_call": "zoho.people.create(\"{where}\", {values}, \"{connection}\")",
-    "new_id": "response.get(\"result\").get(\"pkId\")",
+    "new_id": "ifnull(response.get(\"result\"), Map()).get(\"pkId\")",
     "update_call": "zoho.people.update(\"{where}\", {values}, \"{connection}\")",
     "update_id_key": "recordid",
-    "updated": "response.get(\"result\") != null"
+    "updated": "response.get(\"result\") != null",
+    "date_format": "dd-MMM-yyyy",
+    "search_refuses": "",
+    "search_call": "zoho.people.getRecords(\"{where}\", 1, 200, {\"searchField\": \"{key}\", \"searchOperator\": \"Is\", \"searchText\": {match}}, \"{connection}\")",
+    "search_id": "Zoho_ID"
   },
+  "operations": {
+    "add_leave": {
+      "does": "add a leave for an employee",
+      "on": "leave",
+      "method": "POST",
+      "path": "/people/api/forms/json/leave/insertRecord",
+      "send": "form",
+      "wrap": "inputData",
+      "formats": {"date": "dd-MMM-yyyy"},
+      "arguments": {"employee": {"send_as": "Employee_ID", "kind": "id", "of": "employee", "required": true, "means": "the record id of the employee, which People calls Zoho_ID"}, "leave_type": {"send_as": "Leavetype", "kind": "id", "of": "leave type", "required": true, "means": "the name of the leave type", "find": {"path": "/people/api/leave/getLeaveTypeDetails?userId={employee}", "rows": "ifnull(response.get(\"response\"), Map()).get(\"result\")", "by": "Name", "id": "Id", "scope": "ZOHOPEOPLE.leave.READ"}}, "from": {"send_as": "From", "kind": "date", "required": true, "means": "first day"}, "to": {"send_as": "To", "kind": "date", "required": true, "means": "last day"}},
+      "ok": "ifnull(ifnull(response.get(\"response\"), Map()).get(\"result\"), Map()).get(\"pkId\") != null",
+      "new_id": "response.get(\"response\").get(\"result\").get(\"pkId\")",
+      "repeatable": false,
+      "scope": "ZOHOPEOPLE.forms.CREATE",
+      "limit": "300 calls a minute, then none for 5 minutes",
+      "sends": "The leave may start an approval in People and tell the approver. The docs don't say.",
+      "docs": "https://www.zoho.com/people/api/add-leave.html",
+      "unverified": ["The docs' sample also sends how many hours or half days each day has (`days`). The code leaves that out and expects whole days.", "Which permission reading the leave types needs is not in the docs."]
+    },
+    "cancel_leave": {
+      "does": "cancel a leave",
+      "on": "leave",
+      "method": "PATCH",
+      "path": "/people/api/v3/leave-tracker/leaves/{leave}",
+      "arguments": {"leave": {"kind": "id", "of": "leave", "required": true, "means": "the id that add_leave gave"}},
+      "ok": "response.get(\"status\") == \"success\"",
+      "scope": "ZOHOPEOPLE.leave.UPDATE",
+      "limit": "30 calls a minute, then none for 5 minutes",
+      "sends": "People may tell the employee or the approver. The docs don't say.",
+      "docs": "https://www.zoho.com/people/api/v3/leave-tracker/cancel-leave.html",
+      "unverified": ["The docs don't say that the id add_leave gives is the one this call wants."]
+    },
+    "check_in": {
+      "does": "check an employee in",
+      "on": "employee",
+      "method": "POST",
+      "path": "/people/api/attendance",
+      "send": "query",
+      "fixed": {"dateFormat": "dd/MM/yyyy HH:mm:ss"},
+      "formats": {"datetime": "dd/MM/yyyy HH:mm:ss"},
+      "arguments": {"email": {"send_as": "emailId", "required": true, "means": "the mail address of the employee in People"}, "time": {"send_as": "checkIn", "kind": "datetime", "required": true, "means": "a date with time, or the constant `now`"}},
+      "repeatable": false,
+      "scope": "ZOHOPEOPLE.attendance.ALL",
+      "limit": "100 calls a minute, then none for 5 minutes",
+      "docs": "https://www.zoho.com/people/api/attendance-checkin-checkout.html",
+      "unverified": ["The docs show no answer for this call, so the code can only say that it was sent.", "The docs don't say in which time zone People reads the time."]
+    },
+    "check_out": {
+      "does": "check an employee out",
+      "on": "employee",
+      "method": "POST",
+      "path": "/people/api/attendance",
+      "send": "query",
+      "fixed": {"dateFormat": "dd/MM/yyyy HH:mm:ss"},
+      "formats": {"datetime": "dd/MM/yyyy HH:mm:ss"},
+      "arguments": {"email": {"send_as": "emailId", "required": true, "means": "the mail address of the employee in People"}, "time": {"send_as": "checkOut", "kind": "datetime", "required": true, "means": "a date with time, or the constant `now`"}},
+      "repeatable": false,
+      "scope": "ZOHOPEOPLE.attendance.ALL",
+      "limit": "100 calls a minute, then none for 5 minutes",
+      "docs": "https://www.zoho.com/people/api/attendance-checkin-checkout.html",
+      "unverified": ["The docs show no answer for this call, so the code can only say that it was sent.", "The docs don't say in which time zone People reads the time."]
+    }
+  },
+  "lists": {"call": "zoho.people.getRecords(\"{where}\", at, 200, Map(), \"{connection}\")", "counts": "records", "id": "Zoho_ID", "dates": "dd-MMM-yyyy"},
   "build": {
     "editor_url": "https://people.zoho.{tld}/",
     "field_steps": [
@@ -33,14 +102,18 @@
     ],
     "function_steps": [
       "In Zoho People open Settings > Automation > Custom Functions, or the custom function of a workflow on '{where}'. Under Edit Params, add the arguments the code lists at its top.",
-      "Paste nothing: type the code, or copy only the part below the header.",
+      "Put in the code, only the part below the header. It has to be exactly the same.",
       "Save, reload the page, and check that the saved code is the one from this pack.",
       "Make it run: {runs_when}.",
       "Connections it needs: {connections}."
     ],
     "hints": [
       "People has no development environment: only a test account is allowed."
-    ]
+    ],
+    "connection_path": "Settings > Developer Space > Connections > My Connections > Create Connection"
   },
-  "docs": "https://www.zoho.com/people/api/overview.html"
+  "docs": "https://www.zoho.com/people/api/overview.html",
+  "unverified": [
+    "Searching: what a search without a match answers. If it is not a list of records, the generated code reports 'search failed' and creates nothing."
+  ]
 }

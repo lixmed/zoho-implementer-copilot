@@ -162,23 +162,41 @@ def _tree(text: str, bare: str) -> tuple[Node, list[str]]:
 # ---------------------------------------------------------------- the export
 
 
+def own_text(app: App, n: Node) -> str:
+    """The text of a block without the blocks inside it."""
+    out, at = [], n.start
+    for c in n.children:
+        out.append(app.text[at : c.start - 1])
+        at = c.end + 1
+    return "".join([*out, app.text[at : n.end]])
+
+
+def prop(app: App, n: Node, name: str) -> str | None:
+    m = re.search(rf"^[ \t]*{name}[ \t]*=[ \t]*(.*?)[ \t]*$", own_text(app, n), re.M | re.I)
+    return m.group(1).strip().strip('"') or None if m else None
+
+
+def page_code(app: App, page: Part) -> str:
+    """The Deluge of a page. Its content is one long text in quotes, with the code in <% ... %>."""
+    text = app.text[page.node.start : page.node.end]
+    if m := re.search(r'\bcontent\s*=\s*"((?:[^"\\]|\\.)*)"', text, re.I | re.S):
+        real = {"n": "\n", "t": "\t", "r": ""}
+        text = re.sub(r"\\(.)", lambda x: real.get(x.group(1), x.group(1)), m.group(1), flags=re.S)
+    out, at = [], 0
+    for m in re.finditer(r"<%=?(.*?)%>", text, re.S):
+        out += [re.sub(r"[^\n]", " ", text[at : m.start(1)]), m.group(1)]
+        at = m.end(1)
+    return "".join([*out, re.sub(r"[^\n]", " ", text[at:])])
+
+
 class _Reader:
     def __init__(self, text: str):
         self.app = App(name="", text=text)
         self.bare = self.app.code.bare
         self.app.root, self.app.problems = _tree(text, self.bare)
 
-    def own(self, n: Node) -> str:
-        """The text of a block without the blocks inside it."""
-        out, at = [], n.start
-        for c in n.children:
-            out.append(self.app.text[at : c.start - 1])
-            at = c.end + 1
-        return "".join([*out, self.app.text[at : n.end]])
-
     def prop(self, n: Node, name: str) -> str | None:
-        m = re.search(rf"^[ \t]*{name}[ \t]*=[ \t]*(.*?)[ \t]*$", self.own(n), re.M | re.I)
-        return m.group(1).strip().strip('"') or None if m else None
+        return prop(self.app, n, name)
 
     def read(self) -> App:
         app = self.app
@@ -366,6 +384,18 @@ def _api_fields(app: App, form: Form, rows: list[dict]) -> None:
             rows_form = app.forms[f.ref] = Form(f.ref, f"{form.label} > {f.label}")
             _api_fields(app, rows_form, r["fields"])
         form.fields[f.link] = f
+
+
+def merged(export: App | None, live: App | None) -> App:
+    """The export says more. The connection knows the link name, and what is new since then."""
+    if export is None or live is None:
+        return export or live
+    export.link = live.link
+    for link, form in live.forms.items():
+        known = export.forms.setdefault(link, Form(link, form.label))
+        for name, f in form.fields.items():
+            known.fields.setdefault(name, f).label = f.label  # as people see it now
+    return export
 
 
 def missing_in(export: App, api: App) -> list[str]:

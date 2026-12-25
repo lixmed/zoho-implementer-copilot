@@ -6,17 +6,17 @@ that could not be read, needs a person: it is never marked as done here.
 
 from __future__ import annotations
 
-import re
-from typing import Literal
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, Field
 
+from copilot.apps import drafts
+from copilot.apps.sides import filled_by_code
 from copilot.changes.build import _rule_name
 from copilot.impact.collect import action_id, rule_actions
 from copilot.impact.resolve import norm
 from copilot.planner.schema import (
-    AppFieldItem,
-    AppFunctionItem,
     FieldItem,
     FunctionItem,
     LayoutItem,
@@ -25,7 +25,11 @@ from copilot.planner.schema import (
     Plan,
     WorkflowItem,
 )
+from copilot.planner.validate import APP_ITEMS
 from copilot.verify.state import OrgState, sha
+
+if TYPE_CHECKING:
+    from copilot.verify.apps import Export
 
 Status = Literal[
     "missing", "different", "needs_manual_confirmation", "confirmed_by_hand", "verified_in_org",
@@ -65,12 +69,14 @@ def check_items(
     saved: dict[str, str],
     tests: dict[str, dict],
     apps: list | None = None,
-    exports: list[tuple[str, str, str]] | None = None,
+    exports: list[Export] | None = None,
+    test_ids: Callable[[str], list] | None = None,
 ) -> list[ItemCheck]:
     """`saved`: function name -> the code that was pushed. `tests`: name -> last test run.
-    `apps`: the setup of the project's Creator, Books and People."""
+    `apps`: the setup of the project's other apps, test accounts first. `test_ids`: the test
+    accounts that code names, given when it is a live org that is checked."""
     c = _Checker(plan, live, codes, saved, tests)
-    c.apps, c.exports = apps, exports
+    c.apps, c.exports, c.test_ids = apps, exports, test_ids
     return [c.item(i) for i in plan.items]
 
 
@@ -81,7 +87,7 @@ class _Checker:
     def item(self, it) -> ItemCheck:
         out = ItemCheck(item_id=it.id, title=it.title, kind=it.kind, status="verified_in_org")
         delivery = self.plan.delivery.get(it.id)
-        if isinstance(it, (AppFieldItem, AppFunctionItem)) and delivery != "decision":
+        if isinstance(it, APP_ITEMS) and delivery != "decision":
             try:
                 self.app_item(it, out)
             except _Unread as exc:
@@ -93,7 +99,7 @@ class _Checker:
         if delivery == "decision":
             out.status, out.evidence = "needs_manual_confirmation", ["waiting on a client decision"]
             return out
-        if it.kind == "integration":
+        if it.kind in drafts.KINDS:
             fn = next((i for i in self.plan.items if getattr(i, "name", None) == it.function), None)
             out.status = "needs_manual_confirmation"
             out.evidence = [f"its code is in {fn.id} ({it.function}): see that item" if fn else "its function is not in the plan",
@@ -117,76 +123,21 @@ class _Checker:
             out.status = "different"
         return out
 
+    def left_from_testing(self, code: str, out: ItemCheck) -> bool:
+        """Code in a live org that still works with a test account."""
+        found = self.test_ids(code) if self.test_ids else []
+        out.differences += [f"it still works with the test organization {s.test.account}, {s.test.label()}" for s in found]  # fmt: skip
+        return bool(found)
+
     # ---- other apps
 
     def app_item(self, it, out: ItemCheck) -> None:
-        from copilot.apps import profiles
-        from copilot.deluge.orgcode import normalized
+        from copilot.verify.apps import AppChecker
 
-        title = profiles.title(it.app)
-
-        setup = next((s for s in self.apps or [] if s.connection.app == it.app), None)
-        if setup is None:
-            raise _Unread(f"no {title} connected to the project")
-        if any(s.status == "failed" for s in setup.sources):
-            raise _Unread(f"{title} could not be read completely")
-        if isinstance(it, AppFunctionItem):
-            if it.app == "creator" and it.name in self.saved:
-                wanted = re.sub(r"\s+", "", self.saved[it.name])
-                for name, date, text in self.exports or []:
-                    if wanted and wanted in text:
-                        out.evidence.append(
-                            f"the export {name} from {date} contains exactly the saved code"
-                        )
-                        return
-            if it.app != "books":
-                raise _Unread(f"{title} has no API to read functions. Confirm it by hand")
-            f = next((x for x in setup.functions if x.api_name == it.name), None)
-            if f is None:
-                out.status = "missing"
-                out.differences.append(f"Books has no function '{it.name}'")
-                return
-            out.evidence.append(f"Books function '{it.name}' exists ({f.category})")
-            if f.code is None:
-                raise _Unread("its code could not be read")
-            if it.name in self.saved and normalized(f.code) != normalized(self.saved[it.name]):
-                out.differences.append("the code in Books is not the code saved in this project")
-            elif it.name in self.saved:
-                out.evidence.append("its code is the code saved in this project")
-            out.evidence.append("whether it is attached to a workflow was not checked")
-            return
-        label = it.label.casefold()
-        if it.app == "books":
-            rows = setup.fields.get(it.where)
-            if rows is None:
-                raise _Unread(f"the fields of {it.where} could not be read")
-            f = next((x for x in rows if (x.get("label") or "").casefold() == label), None)
-            if f and f.get("is_active") is False:
-                out.differences.append("the field is switched off")
-            kind = f and f.get("data_type")
-        else:
-            if it.app == "creator":
-                app, _, form = it.where.partition("/")
-                forms = (setup.apps.get(app) or {}).get("forms") or {}
-                rows = (forms.get(form) or {}).get("fields")
-            else:
-                rows = (setup.forms.get(it.where) or {}).get("fields")
-            if rows is None:
-                raise _Unread(f"the form '{it.where}' could not be read")
-            f = next((x for x in rows if (x.get("display_name") or "").casefold() == label), None)
-            kind = f and f.get("type")
-        if f is None:
-            out.status = "missing"
-            out.differences.append(f"{title} has no field '{it.label}' on {it.where}")
-            return
-        out.evidence.append(f"{title} has the field '{it.label}' on {it.where} ({kind})")
-        if it.app == "books" and kind != it.data_type:
-            out.differences.append(f"type: planned {it.data_type!r}, in Books {kind!r}")
-        mandatory = f.get("is_mandatory", f.get("mandatory"))
-        if mandatory is not None and bool(mandatory) != it.required:
-            out.differences.append(
-                f"mandatory: planned {it.required}, in the app {bool(mandatory)}"
-            )
+        live = self.live.environment == "production"
+        setups = [s for s in self.apps or [] if s.connection.live or not live]
+        by_code = filled_by_code(self.plan.items)
+        AppChecker(setups, live, self.saved, self.exports or [], self.left_from_testing, by_code).check(it, out)  # fmt: skip
 
     # ---- helpers
 
@@ -382,6 +333,8 @@ class _Checker:
         out.evidence.append(f"function {it.name} exists (id {f['id']})")
         if self.codes.get(it.name) is None:
             raise _Unread("its code could not be read from the org")
+        if self.left_from_testing(self.codes[it.name], out):
+            return
         if it.name not in self.saved:
             raise _Unread("there is no saved code in this project to compare it with")
         if f["code_sha"] != sha(self.saved[it.name]):

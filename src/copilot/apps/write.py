@@ -1,11 +1,12 @@
-"""Writing to Zoho Books: custom fields and custom functions, nothing else.
+"""Writing to Zoho Books: custom modules, fields, functions and workflow rules, nothing else.
 
 Only to Books organizations the human marked as test orgs when connecting, with a token that is
 encrypted with their key and bound to that organization. Every call is in the audit log.
 
 The request shapes come from Zoho's published OpenAPI files for Books, which are not in the menu of
-its API docs. What one function looks like in the answer is described only as "object", so the id
-of a new function is looked for under the names Zoho uses elsewhere, and its absence is an error.
+its API docs. What one function or rule looks like in the answer is described only as "object", so
+the id of a new one is looked for under the names Zoho uses elsewhere, and its absence is an error.
+A rule can only be switched off here. Switching it on, or running it, is up to a person.
 """
 
 from __future__ import annotations
@@ -23,9 +24,13 @@ from copilot.auth.oauth import TokenManager
 from copilot.zoho.write import WriteRefusedError, ZohoWriteResult
 
 _WRITES = {
-    "POST": re.compile(r"/books/v3/(settings/fields|integrations/customfunctions)"),
+    "POST": re.compile(
+        r"/books/v3/(settings/(fields|modules|workflows|workflows/\d+/inactive)|integrations/customfunctions)"
+    ),  # fmt: skip
     "PUT": re.compile(r"/books/v3/settings/fields/cf_\w+/status"),
-    "DELETE": re.compile(r"/books/v3/(settings/fields|integrations/customfunctions)/\d+"),
+    "DELETE": re.compile(
+        r"/books/v3/((settings/(fields|workflows)|integrations/customfunctions)/\d+|settings/modules/cm_\w+)"
+    ),  # fmt: skip
 }
 
 
@@ -98,6 +103,23 @@ class BooksWriter:
     def delete_field(self, field_id: str, entity: str) -> ZohoWriteResult:
         return self._call("DELETE", f"/books/v3/settings/fields/{field_id}", "books.delete_field", f"{entity}.{field_id}", params={"entity": entity})  # fmt: skip
 
+    def create_module(self, body: dict) -> ZohoWriteResult:
+        return self._call("POST", "/books/v3/settings/modules", "books.create_module", body["module_name"], body)  # fmt: skip
+
+    def delete_module(self, api_name: str) -> ZohoWriteResult:
+        """With all its records."""
+        return self._call("DELETE", f"/books/v3/settings/modules/{api_name}", "books.delete_module", api_name)  # fmt: skip
+
+    def create_workflow(self, body: dict) -> ZohoWriteResult:
+        """It is switched on until switch_workflow_off: Books' API can't make it switched off."""
+        return self._call("POST", "/books/v3/settings/workflows", "books.create_workflow", f"{body['entity']}.{body['workflow_name']}", body)  # fmt: skip
+
+    def switch_workflow_off(self, workflow_id: str) -> ZohoWriteResult:
+        return self._call("POST", f"/books/v3/settings/workflows/{workflow_id}/inactive", "books.workflow_off", workflow_id)  # fmt: skip
+
+    def delete_workflow(self, workflow_id: str) -> ZohoWriteResult:
+        return self._call("DELETE", f"/books/v3/settings/workflows/{workflow_id}", "books.delete_workflow", workflow_id)  # fmt: skip
+
     def create_function(self, body: dict) -> ZohoWriteResult:
         return self._call("POST", "/books/v3/integrations/customfunctions", "books.create_function", body["function_name"], body)  # fmt: skip
 
@@ -116,9 +138,16 @@ def open_books_writer(c: AppConnection, key: UnlockedKey, http: httpx.Client | N
 
 
 def created_id(result: ZohoWriteResult, kind: str) -> tuple[str | None, str | None]:
-    """(id, api name) of what was just created. Books' files describe a new function only as
-    "object", so these are the names Zoho uses in its lists."""
+    """(id, api name) of what was just created. Books' files describe a new function or rule only
+    as "object", so these are the names Zoho uses in its lists. A module goes by its API name."""
     data = result.get("details") or {}
+    if kind == "module":
+        name = (data.get("module") or {}).get("module_api_name")
+        return name, name
+    if kind == "workflow":
+        w = data.get("workflow") or {}
+        rule_id = w.get("workflow_id") or w.get("id")
+        return (str(rule_id) if rule_id else None), None
     if kind == "field":
         f = data.get("field") or {}
         return (str(f["field_id"]) if f.get("field_id") else None), f.get("api_name")

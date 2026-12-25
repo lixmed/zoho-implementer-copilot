@@ -13,7 +13,15 @@ import httpx
 
 from copilot.auth import console, keys, oauth, secrets
 from copilot.auth.dc import DATA_CENTRES, dc_for_accounts_server, get_dc
-from copilot.orgs.registry import OrgProfile, OrgRegistry, environment_from_api_domain, slugify
+from copilot.orgs.registry import (
+    NO_CRM,
+    NO_CRM_LIVE,
+    OrgProfile,
+    OrgRegistry,
+    environment_from_api_domain,
+    shown,
+    slugify,
+)
 from copilot.orgs.session import open_read_client
 from copilot.zoho import metadata
 from copilot.zoho.client import ZohoAPIError, ZohoReadClient
@@ -75,11 +83,12 @@ def _shown(text: str) -> bool:
 
 
 def _confirm_test_run(name: str):
-    """Show what a test run will do. Calls that reach outside need a typed yes, once per list."""
+    """Show what a test run will do. Calls that reach outside need a typed yes, once per list, and
+    every time if they can write to a live account."""
     accepted: set[tuple[str, ...]] = set()
 
     def confirm(preview) -> bool:
-        if not preview.effects or preview.effects in accepted:
+        if not preview.live and (not preview.effects or preview.effects in accepted):
             return _shown(preview.text)
         if not _typed(name)(f"{preview.text}\nType {name} to run it anyway: "):
             return False
@@ -592,7 +601,7 @@ def cmd_apps_list(args: argparse.Namespace) -> int:
     if not rows:
         print("No other app connected. Run: copilot connect-app books --name 'Client Books'")
     for c in rows:
-        print(f"{c.slug:24} {c.app:8} {c.account:20} {c.stage or 'production':12} {c.name}")
+        print(f"{c.slug:24} {c.account:20} {c.label()}")
     return 0
 
 
@@ -612,22 +621,18 @@ def cmd_apps_remove(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_links(args: argparse.Namespace) -> int:
-    from copilot.apps.service import link_report, render
-    from copilot.impact.service import org_for
+def cmd_overview(args: argparse.Namespace) -> int:
+    from copilot.apps import overview
     from copilot.projects.workspace import open_project
 
     p = open_project(args.project)
-    _, reader = open_read_client(org_for(p))
-    report = link_report(p, reader)
-    md = render(report)
-    out = p.path / "apps" / "links.md"
-    out.parent.mkdir(exist_ok=True)
-    out.write_text(md, encoding="utf-8")
+    crm = p.info.production_org or p.info.org
+    o = overview.load(p, open_read_client(crm)[1] if crm else None)
+    out = overview.save(p, o)
     _utf8_output()
-    print(md)
-    print(f"Saved: {out}")
-    return 3 if report.problems or any(s.status != "checked" for s in report.sources) else 0
+    print(overview.render(o, with_picture=False))
+    print("\n".join([*(f"Saved: {f}" for f in out.files), *out.notes]))
+    return 3 if o.report.problems or any(s.status != "checked" for s in o.report.sources) else 0
 
 
 def cmd_orgs_list(args: argparse.Namespace) -> int:
@@ -705,7 +710,7 @@ def cmd_project_new(args: argparse.Namespace) -> int:
     if args.app:
         link_orgs(p, None, None, args.app)
     print(f"Created {p.slug} at {p.path}")
-    print(f"Drop the client's files (.md .txt .eml .docx .pdf) into {p.requirements_dir}")
+    print(f"Put everything the client sent into {p.requirements_dir}")
     return 0
 
 
@@ -742,19 +747,57 @@ def cmd_project_list(args: argparse.Namespace) -> int:
 
 def cmd_project_ingest(args: argparse.Namespace) -> int:
     from copilot.privacy.untrusted import suspicious
-    from copilot.projects.requirements import load_units
+    from copilot.projects.requirements import read_files
     from copilot.projects.workspace import open_project
 
-    units = load_units(open_project(args.project).requirements_dir)
+    p = open_project(args.project)
+    files = read_files(p.requirements_dir)
+    units = [u for f in files for u in f.units]
     for u in units:
         where = f" p{u.page}" if u.page else ""
         print(f"{u.id:28}{where} {u.text[:100]}")
-    print(f"\n{len(units)} requirement units")
+    if not files:
+        print(f"No files yet. Put what the client sent into {p.requirements_dir}")
+        return 0
+    unread = [u for u in units if u.unread]
+    print(
+        f"\n{len(units) - len(unread)} requirement units from {len(files)} files, {len(unread)} not read"
+    )
+    for f in files:
+        read = sum(not u.unread for u in f.units)
+        print(f"  {f.path}: {f'its content is in {f.typed_in}' if f.typed_in else f'{read} units'}")
+        for u in f.units:
+            if u.unread:
+                print(f"    {u.text.strip('[]')}")
+        if f.left_out:
+            words = ", ".join(repr(" ".join(x.split())[:40]) for x in f.left_out[:8])
+            more = f" and {len(f.left_out) - 8} more" if len(f.left_out) > 8 else ""
+            print(f"    left out (greetings, signatures, single words): {words}{more}")
     flagged = [(u.id, hit) for u in units if (hit := suspicious(u.text))]
     if flagged:
         print("\nLook at these: they read like instructions to an AI, not like requirements:")
         for unit_id, hit in flagged:
             print(f"  {unit_id}: {hit!r}")
+    return 0
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    """Only reads the project's files: no call to Zoho."""
+    from copilot.projects.status import render_status, status
+    from copilot.projects.workspace import list_projects, open_project
+
+    _utf8_output()
+    if args.project:
+        print(render_status(status(open_project(args.project))))
+        return 0
+    projects = list_projects()
+    if not projects:
+        print("No projects yet. Run: copilot project new 'Client' 'Project' --org <slug>")
+    for p in projects:
+        s = status(p)
+        plan = "no plan" if s.plan is None else f"plan v{s.plan}" + ("" if s.approved == s.plan else ", not approved")  # fmt: skip
+        done = f", {sum(i.state == 'done' for i in s.items)} of {len(s.items)} done" if s.approved else ""  # fmt: skip
+        print(f"{p.slug:36} {plan}{done}\n    next: {s.next[0].command or s.next[0].what}")
     return 0
 
 
@@ -813,8 +856,8 @@ def cmd_plan_approve(args: argparse.Namespace) -> int:
 
 
 def cmd_plan_diff(args: argparse.Namespace) -> int:
-    from copilot.planner.render import render_change_request
-    from copilot.planner.store import diff_plans, last_signed_version, load_plan
+    from copilot.planner.export import change_request
+    from copilot.planner.store import last_signed_version, load_plan
     from copilot.projects.workspace import open_project
 
     p = open_project(args.project)
@@ -823,34 +866,32 @@ def cmd_plan_diff(args: argparse.Namespace) -> int:
     if not old_v:
         print("Nothing to compare against (no approved or earlier version).", file=sys.stderr)
         return 1
-    old = load_plan(p, old_v)
-    md = render_change_request(diff_plans(old, new), old, new)
-    out = p.exports_dir / f"change-request-v{old.version}-to-v{new.version}.md"
-    out.write_text(md, encoding="utf-8")
-    print(md)
-    print(f"Saved: {out}")
+    return _written(lambda: change_request(p, load_plan(p, old_v), new, args.lang), show=True)
+
+
+def _written(write, show: bool = False) -> int:
+    """Write documents, and say which files there are."""
+    from copilot.planner.export import NotTranslatedError
+    from copilot.planner.word import WordFileOpenError
+
+    try:
+        done = write()
+    except (NotTranslatedError, WordFileOpenError) as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    if show:
+        print(done.text)
+    for line in (*(f"Wrote {f}" for f in done.files), *done.notes):
+        print(line)
     return 0
 
 
 def cmd_plan_export(args: argparse.Namespace) -> int:
-    from copilot.planner.render import render_signoff
-    from copilot.planner.store import load_plan
-    from copilot.planner.uat import render_uat_script
-    from copilot.projects.requirements import load_units
+    from copilot.planner.export import export
     from copilot.projects.workspace import open_project
 
     p = open_project(args.project)
-    plan = load_plan(p, args.version)
-    units = load_units(p.requirements_dir)
-    from copilot.apps.handoff import render_app_handoff
-
-    renderers = {"signoff": render_signoff, "uat": render_uat_script,
-                 "apps": lambda plan, units, client: render_app_handoff(p, plan)}  # fmt: skip
-    for kind in args.what:
-        out = p.exports_dir / f"{kind}-v{plan.version}.md"
-        out.write_text(renderers[kind](plan, units, p.info.client), encoding="utf-8")
-        print(f"Wrote {out}")
-    return 0
+    return _written(lambda: export(p, args.what, args.version, args.lang))
 
 
 def cmd_deluge_check(args: argparse.Namespace) -> int:
@@ -904,7 +945,7 @@ def cmd_impact(args: argparse.Namespace) -> int:
     from copilot.projects.workspace import open_project
 
     p = open_project(args.project)
-    given = {k: getattr(args, k) for k in ("kind", "creator_app", "module", "field", "value", "workflow",
+    given = {k: getattr(args, k) for k in ("kind", "app", "creator_app", "module", "field", "value", "workflow",
                                            "report", "new_name", "new_type", "sources") if getattr(args, k)}  # fmt: skip
     if given:
         intents = [ChangeIntent.model_validate(given)]
@@ -916,7 +957,7 @@ def cmd_impact(args: argparse.Namespace) -> int:
                              "--field Stage --value Negotiation --sources <unit id>")  # fmt: skip
     _utf8_output()
     org = reader = None
-    if any(not i.creator_app for i in intents):
+    if any(not (i.creator_app or i.app) for i in intents):
         org, reader = open_read_client(service.org_for(p))
     code = 0
     for intent in intents:
@@ -997,6 +1038,7 @@ def cmd_build(args: argparse.Namespace) -> int:
 def cmd_scope(args: argparse.Namespace) -> int:
     """From the saved scope and the documents only. No org is read."""
     from copilot.planner import scope
+    from copilot.planner.export import Exported, write_word
     from copilot.projects.requirements import load_units
     from copilot.projects.workspace import open_project
 
@@ -1005,8 +1047,14 @@ def cmd_scope(args: argparse.Namespace) -> int:
     p = open_project(args.project)
     s = scope.load(p)
     _utf8_output()
-    print(scope.render_scope(s, load_units(p.requirements_dir), args.rate, args.currency))
-    return 0
+    md = scope.render_scope(s, load_units(p.requirements_dir), args.rate, args.currency)
+
+    def write() -> Exported:
+        out = Exported()
+        write_word(p, f"scope-v{s.version}", md, f"{p.slug}, scope v{s.version}", out)
+        return out
+
+    return _written(write, show=True)
 
 
 def cmd_verify(args: argparse.Namespace) -> int:
@@ -1020,20 +1068,21 @@ def cmd_verify(args: argparse.Namespace) -> int:
     if args.confirm:
         _require_human()
         prepared = service.prepare_confirmation(p, args.confirm, org.slug, args.note or "")
-        what = f"{args.confirm} is done in org '{org.slug}': {prepared.note}"
+        what = f"{args.confirm} is done in {shown(org.slug)}: {prepared.note}"
         if not _typed(args.confirm)(f"You confirm that {what}\nType {args.confirm} to confirm: "):
             print("Not confirmed.", file=sys.stderr)
             return 2
         service.confirm(p, prepared, _Unlock(f"Signing: {what}")())
         print(f"{args.confirm} confirmed (signed). Run copilot verify {p.slug} for a new report.")
         return 0
-    _, reader = open_read_client(org.slug)
+    reader = None if org.slug in (NO_CRM, NO_CRM_LIVE) else open_read_client(org.slug)[1]
     report, baseline = service.verify(p, org, reader)
     _utf8_output()
     print(render_verify_md(report))
     print(f"Saved: {p.path / 'verify' / f'verify.v{report.version}.md'}")
-    print("This is now the state `copilot drift` compares with." if baseline else
-          "Some areas failed to load, so `copilot drift` keeps comparing with the earlier state.")  # fmt: skip
+    if baseline is not None:
+        print("This is now the state `copilot drift` compares with." if baseline else
+              "Some areas failed to load, so `copilot drift` keeps comparing with the earlier state.")  # fmt: skip
     return 0 if report.ok else 3
 
 
@@ -1045,6 +1094,9 @@ def cmd_drift(args: argparse.Namespace) -> int:
 
     p = open_project(args.project)
     org = org_for(p, args.live)
+    if org.slug in (NO_CRM, NO_CRM_LIVE):
+        raise LookupError("drift compares the setup of a CRM org, and this project has none. For other apps "
+                          f"run copilot verify {p.slug} again: it compares every item of the plan")  # fmt: skip
     _, reader = open_read_client(org.slug)
     report = drift(p, org, reader)
     md = render_drift_md(report)
@@ -1420,6 +1472,10 @@ def build_parser() -> argparse.ArgumentParser:
     pi.add_argument("project")
     pi.set_defaults(func=cmd_project_ingest)
 
+    st = sub.add_parser("status", help="where a project stands and what to do next")
+    st.add_argument("project", nargs="?", help="without it: all projects")
+    st.set_defaults(func=cmd_status)
+
     pl = sub.add_parser("plan", help="review, approve, diff and export plans")
     pl_sub = pl.add_subparsers(dest="plan_cmd", required=True)
     ps = pl_sub.add_parser("show")
@@ -1439,11 +1495,19 @@ def build_parser() -> argparse.ArgumentParser:
     pd.add_argument("project")
     pd.add_argument("--old", type=int, help="default: latest approved version")
     pd.add_argument("--new", type=int, help="default: latest version")
+    pd.add_argument("--lang", choices=["ar", "en"], help="default: the language of the plan")
     pd.set_defaults(func=cmd_plan_diff)
-    pe = pl_sub.add_parser("export", help="client sign-off doc and/or UAT script")
+    pe = pl_sub.add_parser("export", help="Word files: for the client, and click lists for you")
     pe.add_argument("project")
-    pe.add_argument("what", nargs="+", choices=["signoff", "uat", "apps"])
+    pe.add_argument(
+        "what",
+        nargs="+",
+        choices=["signoff", "uat", "steps", "live"],
+        help="signoff: the scope to sign. uat: the client's test script. steps: what you do by hand "
+        "in Zoho. live: all of it, for a live org without a sandbox to deploy from",
+    )
     pe.add_argument("--version", type=int)
+    pe.add_argument("--lang", choices=["ar", "en"], help="default: the language of the plan")
     pe.set_defaults(func=cmd_plan_export)
 
     ch = sub.add_parser("changes", help="preview or list change sets")
@@ -1532,15 +1596,21 @@ def build_parser() -> argparse.ArgumentParser:
     ar.add_argument("slug")
     ar.add_argument("--revoke", action="store_true", help="also revoke the token at Zoho")
     ar.set_defaults(func=cmd_apps_remove)
-    li = sub.add_parser("links", help="which code connects CRM, Creator, Books and other services")
-    li.add_argument("project")
-    li.set_defaults(func=cmd_links)
+    ov = sub.add_parser(
+        "overview", aliases=["links"],
+        help="how the client's Zoho apps work together: what passes data to what, and what starts it",
+    )  # fmt: skip
+    ov.add_argument("project")
+    ov.set_defaults(func=cmd_overview)
     im = sub.add_parser(
-        "impact", help="what depends on something you want to change in CRM or a Creator app"
+        "impact", help="what depends on something you want to change in CRM or another Zoho app"
     )
     im.add_argument("project")
     im.add_argument(
         "--kind", help="e.g. remove_picklist_value, delete_field, deactivate_workflow, delete_form"
+    )
+    im.add_argument(
+        "--app", help="books, inventory, people, desk, ...: the app that changes, if not CRM"
     )
     im.add_argument("--creator-app", help="the Creator app that changes; --module is then the form")
     for option in ("module", "field", "value", "workflow", "report", "new-name", "new-type"):

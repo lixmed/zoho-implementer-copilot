@@ -38,7 +38,10 @@ On 27 small fake orgs, every reference in Zoho's metadata was found. References 
 `copilot verify` reads the org again and compares it with the approved plan, requirement by requirement. What has no API stays open until I confirm it with my passphrase. Writing it paid off immediately: it found that my own Builder switched off a new option when the same plan retired another one.
 
 **Q: Can it build across Zoho apps?**
-Where Zoho allows it. One plan covers CRM, Books, Creator and People, and one approval covers it all. CRM and Books are built through the API, Books only in organizations I mark as test orgs. Creator and People have no API for adding fields or functions, so the tool writes exact steps and the Deluge to paste, then checks with `verify` that the fields really exist. I'd rather say "no API, here are the steps" than fake it.
+Where Zoho allows it. One plan covers CRM, Books, Creator and People, and one approval covers it all. CRM and Books are built through the API, Books only in organizations I mark as test orgs: custom modules, lookups, functions and workflow rules, which stay switched off. A new Creator app comes as a file to import, with its forms, code and workflows. Everything else becomes exact steps and the Deluge to paste, and `verify` checks what is really there. I'd rather say "no API, here are the steps" than fake it.
+
+**Q: Give me an example of something hard.**
+A leave app in Creator. It copies the employees from People every night, and an approved request becomes a leave in People, once, even if somebody saves the record twice. If People refuses, the request says why. The tool writes the app and the code from the plan, and my tests play that app from its file. The open point: the file format isn't documented, so the first real import is still to be tried.
 
 **Q: How do you support a Zoho app you have never seen?**
 As data, not code. A profile says where the app lists its fields, which read-only permissions that needs, and how Deluge addresses it. The reader, the link checks, the planner and the integration generator all work from it. A profile can't widen access: only GET, only Zoho hosts, only the paths it names.
@@ -48,6 +51,15 @@ An agent does it in the browser, in a development environment, after I start a s
 
 **Q: Clients link CRM with Creator and Books. Does it understand that?**
 It reads Creator's and Books' setup, read-only, and finds the links in the Deluge code of all three apps. A CRM function writing to a Creator form gets checked against that form's real fields, including required ones. Creator has no API for its scripts, so it reads the app's exported file instead, and says how old that file is. Built-in syncs have no API at all, and every report says that it didn't see them.
+
+**Q: Someone takes over a client from a colleague. What do they get?**
+`copilot overview` writes one page: which function, script or webhook passes data to which app, what starts it, what is planned, and which names in the code are wrong. It says what it can't know, too. For example, Zoho lists the workflows in Books, but not which function each one runs, so the page names the possible ones instead of picking one.
+
+**Q: What usually goes wrong when a tested integration goes live?**
+The id of the Books organization is written in the code. You test against a test organization, deploy the sandbox, and the live CRM keeps writing to the test one. My tool finds such ids, writes the live version of the code, and lists what to replace after the deploy. `verify --live` then expects the live id.
+
+**Q: Does it need Zoho CRM?**
+No. A project can be only Books and Creator, for example. That took some work, because everything was first built around a CRM org.
 
 ## Phase 8: Packaging and demo
 

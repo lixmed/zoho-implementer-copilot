@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -22,12 +23,21 @@ import httpx
 from copilot.audit.log import AuditLog
 from copilot.auth import keys
 from copilot.auth.keys import UnlockedKey
-from copilot.changes.build import ChangeSet, Operation, build_changeset, render_preview
+from copilot.changes import books as in_books
+from copilot.changes.build import (
+    APP_KINDS,
+    ChangeSet,
+    Operation,
+    build_changeset,
+    needs_crm,
+    render_preview,
+)
 from copilot.changes.live import LiveOrg
-from copilot.orgs.registry import WRITABLE_ENVS, OrgRegistry
+from copilot.orgs.registry import NO_CRM, WRITABLE_ENVS, OrgRegistry, shown
 from copilot.orgs.session import open_read_client
 from copilot.orgs.write_access import Unlock, open_write_client
 from copilot.planner.store import ApprovedPlan, NotApprovedError, require_approved_plan
+from copilot.planner.validate import APP_ITEMS
 from copilot.projects.workspace import Project
 from copilot.zoho.client import ZohoAPIError
 from copilot.zoho.write import ZohoWriteClient, ZohoWriteResult
@@ -53,6 +63,7 @@ def _signed_bytes(data: dict) -> bytes:
 
 
 def save(project: Project, cs: ChangeSet, key: UnlockedKey | None = None, **extra: Any) -> Path:
+    cs.changed_at = datetime.now(UTC)
     if key:
         cs.signature = key.sign(_signed_bytes(cs.model_dump(mode="json")))
     folder = changesets_dir(project) / cs.id
@@ -112,7 +123,10 @@ def list_changesets(project: Project) -> list[ChangeSet]:
 
 
 def _org_and_reader(project: Project, http: httpx.Client | None):
+    """(None, None) for a project that uses other apps but not CRM."""
     if not project.info.org:
+        if project.info.apps:
+            return None, None
         raise ApplyRefusedError("project has no linked org (copilot project new ... --org <slug>)")
     org = OrgRegistry().get(project.info.org)
     if org.environment not in WRITABLE_ENVS:
@@ -132,7 +146,7 @@ def _approved(project: Project) -> ApprovedPlan:
 
 def _app_args(project: Project, plan, http) -> dict:
     """The setup of the project's Books, only if the plan builds something there."""
-    if not any(i.kind in ("app_field", "app_function") and i.app == "books" for i in plan.items):
+    if not any(isinstance(i, APP_ITEMS) and i.app == "books" for i in plan.items):
         return {}
     from copilot.apps import service as linked
     from copilot.deluge import handoff
@@ -146,6 +160,15 @@ def _app_args(project: Project, plan, http) -> dict:
     return {"apps": linked.load(project, http).setups, "code_of": code_of}
 
 
+def _changeset(project: Project, plan, org, live: LiveOrg | None, http) -> ChangeSet:
+    if org is None and (crm := needs_crm(plan)):
+        raise ApplyRefusedError(f"{', '.join(crm)}: built in CRM, but the project has no linked org "
+                                f"(copilot project link {project.slug} --org <org>)")  # fmt: skip
+    # without CRM only Books is written to, and only if it is a test organization (_books_gate)
+    where = (org.slug, org.environment) if org else (NO_CRM, "test")
+    return build_changeset(plan, live, project.slug, *where, **_app_args(project, plan, http))
+
+
 def _books_gate(cs: ChangeSet) -> dict:
     """Every Books organization this change set writes to must be a test org with write access."""
     from copilot.apps.connection import WRITE_SCOPES, AppRegistry
@@ -154,6 +177,13 @@ def _books_gate(cs: ChangeSet) -> dict:
     out = {}
     for slug in sorted(cs.apps_needed()):
         c = AppRegistry().get(slug)
+        accounts = {o.request.get("account") for o in cs.operations
+                    if o.kind in APP_KINDS and o.request["app"] == slug}  # fmt: skip
+        if accounts - {None, c.account}:  # None: written by an older version
+            raise ApplyRefusedError(
+                f"'{slug}' is not the same Books organization it was when {cs.id} was made. "
+                "Nothing was changed"
+            )
         if c.environment != "test":
             raise ApplyRefusedError(
                 f"'{slug}' is not marked as a test organization, so it is never written to"
@@ -178,9 +208,7 @@ def _books_writers(conns: dict, key, http, audit, project: Project, version: int
 def preview(project: Project, http: httpx.Client | None = None) -> ChangeSet:
     """Read-only: what would change if the latest approved plan were applied now."""
     org, reader = _org_and_reader(project, http)
-    plan = _approved(project).plan
-    return build_changeset(plan, LiveOrg(reader), project.slug, org.slug, org.environment,
-                           **_app_args(project, plan, http))  # fmt: skip
+    return _changeset(project, _approved(project).plan, org, org and LiveOrg(reader), http)
 
 
 def _resolve(value: Any, created: dict[str, str]) -> Any:
@@ -223,24 +251,23 @@ def _retire(w: ZohoWriteClient, live: LiveOrg, req: dict) -> ZohoWriteResult:
     return w.patch_layout(req["module"], req["layout_id"], layout)
 
 
-def _dispatch(w: ZohoWriteClient, live: LiveOrg, op: Operation, req: dict, books: dict | None = None) -> ZohoWriteResult:  # fmt: skip
-    k = op.kind
-    if k in ("books_field", "books_function"):
-        from copilot.apps.write import created_id
+def _find_rule(slug: str, http) -> Callable[[str, str], str | None]:
+    """The id of a rule in Books, by its name. Read with the connection that can only read."""
 
-        writer = (books or {})[req["app"]]
-        res = (
-            writer.create_field(req["body"])
-            if k == "books_field"
-            else writer.create_function(req["body"])
-        )
-        if res.ok:
-            new_id, api_name = created_id(res, "field" if k == "books_field" else "function")
-            if not new_id:
-                return ZohoWriteResult(status="error", code="NO_ID", message="created, but Zoho's answer has no id: check it in Books")  # fmt: skip
-            op.undo |= {"api_name": api_name, "entity": req["entity"], "app": req["app"]}
-            return ZohoWriteResult(status="success", details={"id": new_id})
-        return res
+    def find(name: str, entity: str) -> str | None:
+        from copilot.apps.connection import open_app
+
+        rows = open_app(slug, http)[1].books_list("/books/v3/settings/workflows", "workflows")
+        ids = [r.get("workflow_id") for r in rows if (r.get("workflow_name"), r.get("entity")) == (name, entity)]  # fmt: skip
+        return str(ids[0]) if ids and ids[0] else None
+
+    return find
+
+
+def _dispatch(w: ZohoWriteClient, live: LiveOrg, op: Operation, req: dict, books: dict | None = None, http=None) -> ZohoWriteResult:  # fmt: skip
+    k = op.kind
+    if k in APP_KINDS:
+        return in_books.run((books or {})[req["app"]], op, req, _find_rule(req["app"], http))
     if k == "picklist_retire":
         return _retire(w, live, req)
     if k == "create_module":
@@ -297,16 +324,15 @@ def apply(
 ) -> ChangeSet:
     org, reader = _org_and_reader(project, http)
     approved = _approved(project)
-    live = LiveOrg(reader)
-    cs = build_changeset(approved.plan, live, project.slug, org.slug, org.environment,
-                         **_app_args(project, approved.plan, http))  # fmt: skip
+    live = LiveOrg(reader) if org else None
+    cs = _changeset(project, approved.plan, org, live, http)
     if cs.errors:
         raise ApplyRefusedError("change set has problems: " + "; ".join(cs.errors))
     if not cs.operations:
         return cs
     missing = sorted(
         s
-        for s in cs.scopes_needed()
+        for s in (cs.scopes_needed() if org else ())
         if s not in org.write_scopes and not _covered(s, org.write_scopes)
     )
     if missing:
@@ -315,9 +341,9 @@ def apply(
             f"(copilot connect --name '{org.name}' --slug {org.slug} --env {org.environment} --allow-writes)"
         )
     books_conns = _books_gate(cs)
-    cs.zoho_org_id = org.zoho_org_id
+    cs.zoho_org_id = org.zoho_org_id if org else None
     touched = sorted({o.module for o in cs.operations})
-    before = live.snapshot(touched)
+    before = live.snapshot(touched) if live else {}
     save(project, cs, before=before)
     if not confirm(render_preview(cs) + f"\nType the project slug ({project.slug}) to apply: "):
         return cs
@@ -327,7 +353,7 @@ def apply(
         approved.confirm_signed_by(key)
     except NotApprovedError as exc:
         raise ApplyRefusedError(str(exc)) from None
-    writer = open_write_client(org, key, http, audit, project.slug, approved.plan.version)
+    writer = open_write_client(org, key, http, audit, project.slug, approved.plan.version) if org else None  # fmt: skip
     books = _books_writers(books_conns, key, http, audit, project, approved.plan.version)
     created: dict[str, str] = {}
     failed = False
@@ -336,7 +362,7 @@ def apply(
             op.status = "not_run"
             continue
         try:
-            res = _dispatch(writer, live, op, _resolve(op.request, created), books)
+            res = _dispatch(writer, live, op, _resolve(op.request, created), books, http)
         except Exception as exc:  # noqa: BLE001 (network errors etc. must stop the run cleanly)
             res = ZohoWriteResult(status="error", code=type(exc).__name__, message=str(exc))
         if res.ok:
@@ -344,6 +370,8 @@ def apply(
             op.created_id = _created_id(res)
             if op.created_id:
                 created[op.op_id] = op.created_id
+            if res.get("stop"):  # it is there and can be rolled back, but nothing may build on it
+                op.error, failed = res["stop"], True
         else:
             op.status, failed = "failed", True
             op.error = f"{res.get('code')}: {res.get('message')}"
@@ -352,10 +380,11 @@ def apply(
     cs.status = "partial" if failed else "applied"
     save(project, cs, key)
     try:
-        reader.clear_cache()
-        live.refresh(touched)
-        after = live.snapshot(touched)
-        save(project, cs, key, after=after, diff=summarize_diff(before, after))
+        if live:
+            reader.clear_cache()
+            live.refresh(touched)
+            after = live.snapshot(touched)
+            save(project, cs, key, after=after, diff=summarize_diff(before, after))
     except ZohoAPIError as exc:  # the writes are done and recorded; only the comparison is missing
         save(project, cs, key, diff={"error": f"could not read the org afterwards: {exc}"})
     if failed and any(o.status == "applied" for o in cs.operations) and offer_rollback(cs):
@@ -375,7 +404,7 @@ def _covered(scope: str, granted: list[str]) -> bool:
 def describe_rollback(cs: ChangeSet, hard: bool) -> str:
     """What a rollback will do, step by step, in the order it will happen."""
     out = [
-        f"{'HARD' if hard else 'Soft'} rollback of {cs.id} in org '{cs.org}' ({cs.environment}):"
+        f"{'HARD' if hard else 'Soft'} rollback of {cs.id} in {shown(cs.org)} ({cs.environment}):"
     ]
     for op in reversed([o for o in cs.operations if o.status == "applied"]):
         k, req = op.kind, op.request
@@ -393,20 +422,8 @@ def describe_rollback(cs: ChangeSet, hard: bool) -> str:
             what = f"DELETE workflow action '{name}'" if hard else f"leave unused action '{name}'"
         elif k == "create_module":
             what = f"module {op.module}: Zoho has no API to delete it, do it by hand"
-        elif k == "books_field":
-            name = f"Books {req['entity']}.{req['body']['label']}"
-            what = (
-                f"DELETE field {name} and ALL its data"
-                if hard
-                else f"switch off field {name} (data kept)"
-            )
-        elif k == "books_function":
-            name = req["body"]["function_name"]
-            what = (
-                f"DELETE Books function '{name}'"
-                if hard
-                else f"leave Books function '{name}' (it is not attached to anything)"
-            )
+        elif k in APP_KINDS:
+            what = in_books.describe(op, hard)
         else:
             what = f"undo: {op.summary}"
         out.append(f"  - {what}")
@@ -430,25 +447,26 @@ def rollback(
     applied = [o for o in cs.operations if o.status == "applied"]
     if not applied:
         return cs
-    if project.info.org != cs.org:
+    if cs.org not in (NO_CRM, project.info.org):
         raise ApplyRefusedError(
             f"change set {cs.id} was applied to org {cs.org!r}, but the project is now linked to "
             f"{project.info.org!r}. Nothing was changed"
         )
-    org, reader = _org_and_reader(project, http)
-    if (org.zoho_org_id, org.environment) != (cs.zoho_org_id, cs.environment):
+    org, reader = _org_and_reader(project, http) if cs.org != NO_CRM else (None, None)
+    if org and (org.zoho_org_id, org.environment) != (cs.zoho_org_id, cs.environment):
         raise ApplyRefusedError(
             f"'{org.slug}' is not the same Zoho org it was when {cs.id} was applied. "
             "Nothing was changed"
         )
+    books_conns = _books_gate(cs)
     if not confirm(describe_rollback(cs, hard)):
         raise ApplyRefusedError("rollback cancelled. Nothing was changed")
     key = unlock()
     if key.public_key != public_key:
         raise ApplyRefusedError("the change set was not signed with your key. Nothing was changed")
-    live = LiveOrg(reader)
-    w = open_write_client(org, key, http, audit, project.slug, cs.plan_version)
-    books = _books_writers(_books_gate(cs), key, http, audit, project, cs.plan_version)
+    live = LiveOrg(reader) if org else None
+    w = open_write_client(org, key, http, audit, project.slug, cs.plan_version) if org else None
+    books = _books_writers(books_conns, key, http, audit, project, cs.plan_version)
     for op in reversed(applied):
         try:
             res = _undo(w, live, op, hard, books)
@@ -456,7 +474,7 @@ def rollback(
             res = ZohoWriteResult(status="error", code=type(exc).__name__, message=str(exc))
         if res is None:
             op.status = "manual"
-            op.error = "no API to undo this; see the handoff checklist"
+            op.error = in_books.BY_HAND.get(op.kind, "no API to undo this; see the handoff checklist")  # fmt: skip
         elif res.ok:
             op.status = "rolled_back"
         else:
@@ -488,15 +506,8 @@ def _keep_list_patch(
 
 def _undo(w: ZohoWriteClient, live: LiveOrg, op: Operation, hard: bool, books: dict | None = None) -> ZohoWriteResult | None:  # fmt: skip
     k, mod = op.kind, op.module
-    if k == "books_field":
-        writer = (books or {})[op.request["app"]]
-        if hard:
-            return writer.delete_field(op.created_id, op.request["entity"])
-        if not op.undo.get("api_name"):
-            return None  # Zoho did not say its api name: switch it off by hand
-        return writer.set_field_active(op.undo["api_name"], op.request["entity"], False)
-    if k == "books_function":
-        return (books or {})[op.request["app"]].delete_function(op.created_id) if hard else _OK
+    if k in APP_KINDS:
+        return in_books.undo((books or {})[op.request["app"]], op, hard)
     if k == "create_module":
         return None  # Zoho has no module delete API
     if k == "create_field":

@@ -3,7 +3,7 @@
 Both commands only read. Tested on a fake Zoho only.
 
 ## `copilot verify client/project`
-Compares the org with the approved plan and writes a report per requirement (`verify/verify.vN.md`), with the evidence. `--live` checks the production org instead, for example after the sandbox was deployed.
+Compares the org with the approved plan and writes a report per requirement (`verify/verify.vN.md`), with the evidence. `--live` checks the production org instead, for example after the sandbox was deployed. It also compares the linked live accounts of the other apps, and expects their ids in the code. Without a CRM org, only the other apps are compared.
 
 | Status | Meaning |
 |---|---|
@@ -24,6 +24,10 @@ copilot verify client/project --confirm P-007 --note "rule is active, tried it w
 This asks for your passphrase and signs the confirmation. It stops counting if the item changes in a later plan, and an edited confirmation is ignored. An automatic result can't be overruled this way.
 
 **What is compared:** fields (type, label, options, lookup, place on the layout, required), options added, renamed or retired, modules (labels), workflow rules (module, trigger, conditions, actions, on or off), function code. **Not compared:** due date and priority of a task, field length, permissions.
+
+**In the other apps:** forms and modules with their fields, lists, functions, and what starts them.
+- **Creator** shows forms and fields through its API. Functions, workflows, schedules, buttons and locked fields are compared with an export of the app in the project's `apps` folder. Without one they need your confirmation.
+- **Books** shows that a rule exists and whether it is switched on, but not its conditions or what it runs. So a rule is never "verified": try it once and sign for it.
 
 The exit code is 0 if nothing is missing or different and everything could be read, otherwise 3.
 

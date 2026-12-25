@@ -12,7 +12,6 @@ import respx
 from copilot import cli
 from copilot.apps import connection as ap
 from copilot.apps import integrate, links, profiles, service, setup
-from copilot.apps.handoff import render_app_handoff
 from copilot.auth import secrets
 from copilot.browser import session
 from copilot.deluge import handoff
@@ -24,6 +23,7 @@ from copilot.orgs.registry import OrgRegistry
 from copilot.orgs.session import open_read_client
 from copilot.planner import service as planner
 from copilot.planner import store
+from copilot.planner.click_list import render_click_list
 from copilot.projects.workspace import create_project, open_project
 from copilot.verify import service as delivery
 from copilot.zoho.write import BUILDER_WRITE_SCOPES
@@ -293,7 +293,7 @@ def test_generated_code_passes_the_tools_own_checks(project):
         ("books", "invoice", 'zoho.books.createRecord("invoices", "ORGANIZATION_ID", values, "c")'),
         ("people", "Onboarding", 'zoho.people.create("Onboarding", values, "c")'),
         ("recruit", "Candidates", 'zoho.recruit.addRecord("Candidates", values, 1, false, "c")'),
-        ("crm", "Leads", 'zoho.crm.createRecord("Leads", values, Map(), "c")'),
+        ("crm", "Leads", 'zoho.crm.createRecord("Leads", values, Map())'),  # from Creator, which takes no connection here
     ],
 )  # fmt: skip
 def test_code_for_each_target(project, app, where, call):
@@ -468,8 +468,8 @@ def test_verify_trusts_zoho_not_the_agents_report(approved, suite):
 
 
 def test_handoff_pack_covers_every_app(approved):
-    md = render_app_handoff(approved, store.load_plan(approved, 1))
-    assert "## Zoho Creator" in md and "## Zoho Desk" in md and "copilot build start" in md
+    md = render_click_list(approved, store.load_plan(approved, 1))
+    assert "Zoho Creator" in md and "Zoho Desk" in md and "copilot build start" in md
     assert "Setup > Customization" in md
 
 

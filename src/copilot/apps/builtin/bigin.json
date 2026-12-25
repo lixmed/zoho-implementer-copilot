@@ -34,7 +34,7 @@
     ],
     "function_steps": [
       "In Bigin open Setup > Automation > Workflows and add a custom function for '{where}'.",
-      "Paste nothing: type the code, or copy only the part below the header.",
+      "Put in the code, only the part below the header. It has to be exactly the same.",
       "Save, reload the page, and check that the saved code is the one from this pack.",
       "Make it run: {runs_when}.",
       "Connections it needs: {connections}."

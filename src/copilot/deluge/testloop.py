@@ -11,7 +11,6 @@ appended to <name>.history.json, which gives "passed on first placement" for the
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import time
@@ -25,9 +24,10 @@ import httpx
 import keyring
 from pydantic import BaseModel, Field
 
+from copilot.apps import golive
 from copilot.audit.log import AuditLog
 from copilot.auth.keys import UnlockedKey
-from copilot.auth.secrets import SERVICE
+from copilot.auth.secrets import SERVICE, drop, put
 from copilot.deluge import handoff, orgcode
 from copilot.orgs.registry import WRITABLE_ENVS, OrgProfile, OrgRegistry
 from copilot.orgs.session import open_read_client
@@ -60,6 +60,7 @@ class TestPreview:
 
     text: str
     effects: tuple[str, ...]
+    live: bool = False  # it can write to a live account of another app: ask every time
 
 
 class TestRun(BaseModel):
@@ -108,14 +109,14 @@ def validate_api_key_url(url: str, org: OrgProfile, name: str) -> str:
 def save_api_key_url(org: OrgProfile, name: str, url: str, key: UnlockedKey) -> None:
     """Encrypted like a write token: whoever holds this URL can run the function."""
     sealed = key.seal(validate_api_key_url(url, org, name), binding(org, f"function-url:{name}"))
-    keyring.set_password(SERVICE, _url_key(org.slug, name), sealed)
+    put(_url_key(org.slug, name), sealed)
     _drop_legacy_url(org, name)
 
 
 def _drop_legacy_url(org: OrgProfile, name: str) -> bool:
     if not keyring.get_password(SERVICE, _legacy_url_key(org.slug, name)):
         return False
-    keyring.delete_password(SERVICE, _legacy_url_key(org.slug, name))
+    drop(_legacy_url_key(org.slug, name))
     return True
 
 
@@ -164,8 +165,7 @@ def _subst(value, record_id: str | None):
     return value
 
 
-def code_sha(code: str) -> str:
-    return hashlib.sha256(code.strip().encode()).hexdigest()[:12]
+code_sha = handoff.code_sha
 
 
 # ---------------------------------------------------------------- run
@@ -183,11 +183,10 @@ def _context(project: Project, http):
     return org, reader
 
 
-def _preview(
-    reader: ZohoReadClient, fn: dict, saved: str, cases: list, org: OrgProfile
+def preview_of(
+    code: str | None, saved: str, why: str, name: str, cases: list, org: OrgProfile, live: list[str]
 ) -> TestPreview:
-    name = fn["api_name"]
-    code, why = orgcode.read_code(reader, str(fn["id"]))
+    """`code`: as it is in the org, None if it can't be read (`why`). `live`: what it can write to."""
     lines = [f"Run {name} {len(cases)} time(s) in org '{org.slug}' ({org.environment})."]
     records = sorted({c.module for c in cases if c.record})
     if records:
@@ -206,7 +205,10 @@ def _preview(
         lines += [f"  - {e}" for e in effects]
     else:
         lines.append("No calls that reach outside the function were found in its code.")
-    return TestPreview("\n".join(lines), tuple(effects))
+    if live:
+        lines += ["", f"LIVE: it can write to the client's own {' and '.join(live)}. That makes real records, "
+                  "which you have to remove yourself. Better: a test organization, if the app has one."]  # fmt: skip
+    return TestPreview("\n".join(lines), tuple(effects), bool(live))
 
 
 def run_tests(
@@ -246,7 +248,9 @@ def run_tests(
                              "been removed. Regenerate it in Zoho, then: copilot deluge set-url")  # fmt: skip
         return _finish(project, run)
 
-    if not confirm(_preview(reader, fn, code, cases, org)):
+    there, why = orgcode.read_code(reader, str(fn["id"]))
+    live = golive.writes_to_live(project, there or code)
+    if not confirm(preview_of(there, code, why, fn["api_name"], cases, org, live)):
         run.setup_problem = "not confirmed, so nothing was run"
         return _finish(project, run)
     key = unlock()

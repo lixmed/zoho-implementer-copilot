@@ -225,8 +225,9 @@ def test_acme_realty_full_story(tmp_path, monkeypatch, capsys):
     uat = (exports / "uat-v1.md").read_text(encoding="utf-8")
     assert "> Flag hot leads so agents can react within an hour." in signoff
     assert "To confirm: Should the deal show the asking price" in signoff
-    assert "- [ ] P-003 Hot lead task: A Hot lead gets a call task due in 1 hour" in uat
-    assert "P-005 Post hot leads to Slack: (no acceptance test, ask the implementer)" in uat
+    assert "| P-003 | A Hot lead gets a call task due in 1 hour |" in uat
+    assert "| P-005 | We will show you this one: Post hot leads to Slack |" in uat
+    assert (exports / "signoff-v1.docx").exists() and (exports / "uat-v1.docx").exists()
 
     # --- 7b. Deluge: the agent writes post_hot_lead, the human pushes it -----------------
     brief = call("get_function_brief", project=SLUG, name="post_hot_lead")
@@ -379,11 +380,12 @@ def test_acme_realty_full_story(tmp_path, monkeypatch, capsys):
     capsys.readouterr()
     assert cli.main(["plan", "diff", SLUG]) == 0
     cr = (exports / "change-request-v1-to-v2.md").read_text(encoding="utf-8")
-    assert "P-007" in cr and "Viewing feedback" in cr
-    assert "P-005" in cr and "P-006" in cr and "Removed" in cr
-    assert "P-004" in cr and "+10m" in cr
-    assert "Resolved: Q-001" in cr
-    assert "-30 min configuration" in cr  # +15 (P-007) +10 (P-004) -45 (P-005) -10 (P-006)
+    assert "**Viewing feedback** (P-007, 0.2 h)" in cr
+    assert "(P-005, 0.8 h): withdrawn by the client (“" in cr and "(P-006, 0.2 h)" in cr
+    assert "(P-004, 0.2 h more)" in cr
+    assert "Should the deal show the asking price" in cr.split("no longer needed")[1]
+    assert "Effort: 0.5 h less" in cr  # +15 (P-007) +10 (P-004) -45 (P-005) -10 (P-006)
+    assert "compared with what was approved on" in cr
 
     # --- 10. project ends: revoke the client's grant ------------------------------------
     assert cli.main(["orgs", "remove", ORG, "--revoke"]) == 0

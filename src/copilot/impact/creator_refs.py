@@ -14,7 +14,8 @@ from collections import defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 
-from copilot.apps.creator_app import App, Node, Part
+from copilot.apps.creator_app import App, Node, Part, page_code
+from copilot.impact.code_refs import Code
 from copilot.impact.schema import VALUE_KINDS, Target
 
 _WORD = re.compile(r"[A-Za-z_]\w*")
@@ -80,7 +81,7 @@ class Finder:
             types = {name: {form} for form, name in given if form in self.app.forms}
             yield function_place(f), self.script(f.node, _Scope(None, types=types))
         for p in self.app.pages:
-            yield Place(f"page:{p.link}", f"page '{p.label}'"), self.page(p)
+            yield page_place(p), self.page(p)
         for p in self.app.permissions:
             yield Place(f"permission:{p.link}", f"permission set '{p.label}'"), self.permission(p)
         for u in self.app.unknown:
@@ -475,19 +476,6 @@ class Finder:
 
     # ------------------------------------------------------------ who runs what
 
-    def runs(self) -> dict[str, set[Place]]:
-        """Function -> what calls it."""
-        out: dict[str, set[Place]] = defaultdict(set)
-        for place, part in scripts(self.app):
-            for name in self.calls(part):
-                out[f"function:{name}"].add(place)
-        return out
-
-    def calls(self, part: Part) -> list[str]:
-        known = {f.link for f in self.app.functions}
-        names = re.findall(r"\bthisapp\.([\w.]+)\s*\(", self.bare[part.node.start : part.node.end])
-        return [n for n in dict.fromkeys(names) if n in known]
-
     def writes(self, w: Part) -> set[tuple[str, str]]:
         """(form, field) pairs that a workflow sets."""
         out = set()
@@ -528,3 +516,36 @@ def workflow_place(w: Part) -> Place:
 
 def function_place(f: Part) -> Place:
     return Place(f"function:{f.link}", f"function '{f.label}'")
+
+
+def page_place(p: Part) -> Place:
+    return Place(f"page:{p.link}", f"page '{p.label}'")
+
+
+def calls(app: App, code: str) -> list[str]:
+    """The app's own functions that a script calls. `code`: without comments and texts."""
+    known = {f.link for f in app.functions}
+    names = re.findall(r"\bthisapp\.([\w.]+)\s*\(", code)
+    return [n for n in dict.fromkeys(names) if n in known]
+
+
+def runs(app: App) -> dict[str, set[Place]]:
+    """Function -> what calls it."""
+    out: dict[str, set[Place]] = defaultdict(set)
+    rows = [(place, app.code.bare[p.node.start : p.node.end]) for place, p in scripts(app)]
+    rows += [(page_place(p), Code(page_code(app, p), by_line=True).bare) for p in app.pages]
+    for place, code in rows:
+        for name in calls(app, code):
+            out[f"function:{name}"].add(place)
+    return out
+
+
+def runners(called: dict[str, set[Place]], start: str) -> list[str]:
+    """What starts a function, directly or through another one."""
+    found, queue = {}, [start]
+    while queue:
+        for p in called.get(queue.pop(), ()):
+            if p.id not in found and p.id != start:
+                found[p.id] = p
+                queue.append(p.id)
+    return sorted(p.label + ("" if p.active else " [inactive]") for p in found.values())

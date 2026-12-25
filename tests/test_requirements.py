@@ -62,18 +62,22 @@ def test_ids_stay_the_same_when_a_file_is_added(tmp_path):
     assert [u.id for u in load_units(tmp_path)] == [*first, "b:1"]
 
 
-def test_email_drops_quotes_and_signature(tmp_path):
+def test_email_drops_greeting_and_signature_and_marks_quotes(tmp_path):
     msg = EmailMessage()
     msg["Subject"] = "Change: add viewing feedback"
     msg["From"] = "client@acme-realty.test"
     msg.set_content(
         "Hi,\nWe also need agents to record feedback after each viewing.\n\n"
-        "> old quoted text that must not appear\n--\nJane, Acme Realty\n"
+        "> What else do you need?\n--\nJane, Acme Realty\n"
     )
     (tmp_path / "cr1.eml").write_bytes(msg.as_bytes())
     units = load_units(tmp_path)
-    assert [u.text for u in units] == ["We also need agents to record feedback after each viewing."]
+    assert [u.text for u in units] == [
+        "We also need agents to record feedback after each viewing.",
+        "What else do you need?",
+    ]
     assert units[0].section == "Change: add viewing feedback"
+    assert units[1].section == "older mail, quoted"
 
 
 def test_docx_paragraphs_headings_and_tables(tmp_path):
@@ -100,10 +104,13 @@ def test_pdf_text_with_page_numbers(tmp_path):
     assert units[0].page == 1
 
 
-def test_unsupported_files_are_skipped(tmp_path):
+def test_unsupported_files_are_named(tmp_path):
     (tmp_path / "logo.png").write_bytes(b"\x89PNG")
     (tmp_path / "notes.txt").write_text("Two words here.", encoding="utf-8")
-    assert [u.doc for u in load_units(tmp_path)] == ["notes"]
+    assert [(u.doc, u.unread) for u in load_units(tmp_path)] == [
+        ("logo-png", True),
+        ("notes", False),
+    ]
     with pytest.raises(ValueError):
         read_blocks(tmp_path / "logo.png")
 

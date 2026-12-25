@@ -92,6 +92,18 @@ class AppConnection(BaseModel):
     write_scopes: list[str] = Field(default_factory=list)  # of the separate, encrypted token
     connected_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
+    @property
+    def live(self) -> bool:
+        """What the client works in, not a test organization or Creator's Development."""
+        return self.environment == "production" and self.stage is None
+
+    def label(self) -> str:
+        """Such as: Zoho Books 'Client Books' (test account)"""
+        kind = (
+            "live" if self.live else f"environment {self.stage}" if self.stage else "test account"
+        )
+        return f"{profiles.title(self.app)} '{self.name}' ({kind})"
+
 
 class _File(BaseModel):
     apps: dict[str, AppConnection] = Field(default_factory=dict)

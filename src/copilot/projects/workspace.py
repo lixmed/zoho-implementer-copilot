@@ -2,7 +2,7 @@
 
 <root>/<client>/<project>/
     project.json          client, project, linked org slug
-    requirements/         raw files from the client (.md .txt .eml .docx .pdf)
+    requirements/         whatever the client sent (docs/client-files.md)
     plans/plan.vN.json    machine-readable plan versions
     plans/plan.vN.md      human-readable rendering
     plans/approvals.json  who approved which version, signed
@@ -17,7 +17,14 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from copilot.orgs.registry import WRITABLE_ENVS, OrgRegistry, home_dir, slugify
+from copilot.orgs.registry import (
+    NO_CRM,
+    NO_CRM_LIVE,
+    WRITABLE_ENVS,
+    OrgRegistry,
+    home_dir,
+    slugify,
+)
 
 
 class ProjectInfo(BaseModel):
@@ -86,6 +93,13 @@ class Project:
     @property
     def slug(self) -> str:
         return self.info.slug
+
+    def target(self, live: bool = False) -> str | None:
+        """What reports and changes are filed under: the CRM org, or "no CRM" if there are only
+        other apps. None: nothing is linked."""
+        if live:
+            return self.info.production_org or (NO_CRM_LIVE if self.info.apps else None)
+        return self.info.org or (NO_CRM if self.info.apps else None)
 
 
 def check_org_roles(org: str | None, production_org: str | None) -> None:

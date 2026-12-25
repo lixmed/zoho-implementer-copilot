@@ -145,7 +145,8 @@ Client refresh tokens, the Zoho client secret, client org metadata, and (never i
 | Threat | Control |
 |---|---|
 | Client documents leaking via git | Project workspaces live in a user-chosen folder outside the repo. `snapshots/` and `handoff/` are gitignored. |
-| Contact details in requirements reaching the LLM | Emails and phone numbers are masked when units are extracted. Email signatures and quoted replies are dropped. |
+| Contact details in requirements reaching the LLM | Emails and phone numbers are masked when units are extracted, and signatures are dropped. People in a chat or a transcript become "person 1", also inside the messages. First names that are ordinary words ("Mark") stay, and so do names in other documents. |
+| A customer list sent as a requirement | A table with contact or personal data in five or more rows, or with more than 300 rows, becomes one line with the column names and the number of rows. Shorter lists are shown, with emails and phone numbers masked. |
 | Agent approving its own plan | There is no approve tool over MCP. Approval is a signature that needs the human's passphrase. |
 | Approved plan edited afterwards | The signed hash no longer matches, so the plan counts as not approved. |
 | Planner writing to Zoho | The planner tier writes only local files (`open_world_hint=False`). Zoho access stays read-only. |

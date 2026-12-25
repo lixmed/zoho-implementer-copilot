@@ -13,14 +13,14 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-from copilot.deluge.checks import _line_of, _strip_comments_and_strings
+from copilot.deluge.checks import VERSION, _line_of, _strip_comments_and_strings
 from copilot.impact.resolve import ModuleNames
 from copilot.impact.schema import Target
 from copilot.projects.requirements import mask_contacts
 
 MAX_LINES = 5
 _LITERAL = re.compile(r"\"[^\"]*\"|'[^']*'")
-_CREATES = re.compile(r"\bzoho\.crm\.(createRecord|create|bulkCreate|upsertRecord|upsert|insertRecord)\s*\(", re.I)  # fmt: skip
+_CREATES = re.compile(rf"\bzoho\.crm\.{VERSION}(createRecord|create|bulkCreate|upsertRecord|upsert|insertRecord)\s*\(", re.I)  # fmt: skip
 _CALL = re.compile(r"\b(?:standalone|automation|button|schedule|related_list|validation_rule)\.(\w+)\s*\(")  # fmt: skip
 
 

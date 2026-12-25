@@ -63,7 +63,7 @@ def render_impact_md(r: ImpactReport) -> str:
             if f.recent_usage:
                 out.append(f"- Recent use: {_line(f.recent_usage, 400)}")
             sure = (
-                "Zoho's metadata or the exported app names it"
+                "Zoho's metadata, the exported app or the plan names it"
                 if f.confidence == "exact"
                 else "found by matching text, so check it"
             )

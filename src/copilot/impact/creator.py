@@ -14,34 +14,34 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from copilot.apps import creator_app, links
+from copilot.apps import creator_app
 from copilot.apps import service as linked
 from copilot.apps.creator_app import App
 from copilot.apps.setup import ds_dir, ds_files
-from copilot.impact import collect
+from copilot.impact import elsewhere, plan_refs
 from copilot.impact.code_refs import Code
 from copilot.impact.creator_refs import (
     Finder,
     Place,
+    calls,
     function_place,
     report_place,
-    scripts,
+    runners,
+    runs,
     workflow_place,
 )
-from copilot.impact.resolve import UnresolvedError, norm, pick_one
+from copilot.impact.elsewhere import RANK, Source, finding
+from copilot.impact.resolve import UnresolvedError, norm, pick_one, squash
 from copilot.impact.rules import (
     CREATOR_NOT_CHECKED,
     CREATOR_RULES,
     CREATOR_WORKFLOW_RULES,
-    INACTIVE_MINUTES,
-    Rule,
     creator_severity,
 )
 from copilot.impact.schema import (
     VALUE_KINDS,
     ChangeIntent,
     Finding,
-    FunctionSource,
     ImpactReport,
     NotChecked,
     SourceStatus,
@@ -51,7 +51,6 @@ from copilot.impact.schema import (
 from copilot.privacy.untrusted import suspicious
 from copilot.projects.workspace import Project
 
-_RANK = {"high": 0, "medium": 1, "low": 2}
 # What the export states itself. The rest is found by reading code.
 _EXACT = {"lookup", "lookup_shows", "lookup_filter", "two_way", "default", "report_of", "filter", "column",
           "sort", "workflow_of", "trigger", "hides", "permission"}  # fmt: skip
@@ -88,7 +87,7 @@ def run(
             f"into {ds_dir(project)}, or connect Creator (copilot connect-app creator)")  # fmt: skip
     try:
         export, live = mine.pick(intent.creator_app or "")
-        app = _merged(export, live)
+        app = creator_app.merged(export, live)
         target = _target(app, intent)
     except UnresolvedError as exc:
         return exc.unresolved.model_copy(update={"sources": list(intent.sources)})
@@ -99,12 +98,13 @@ def run(
     else:
         findings, notes = _references(app, target, intent.kind), []
         findings += _other_apps(app, target, intent.kind, mine)
+        findings += _plan(project, app, target, intent.kind)
     outside, not_checked = _code_elsewhere(project, apps, mine, app, reader, org_wide, checked)
     if intent.kind != "deactivate_workflow":
         more, note = _outside(app, target, intent.kind, outside)
         findings += more
         notes += note
-    findings.sort(key=lambda f: (_RANK[f.severity], f.what, f.where, f.id))
+    findings.sort(key=lambda f: (RANK[f.severity], f.what, f.where, f.id))
     from copilot.impact.service import headline
 
     complete = all(s.status == "checked" for s in checked)
@@ -143,18 +143,6 @@ def _load(project: Project, apps) -> _Apps:
         out.notes.append(f"Older exports of the same app were left out: {', '.join(old)}.")
     out.sources += [s for s in apps.sources if s.area.startswith("Creator apps of")]
     return out
-
-
-def _merged(export: App | None, live: App | None) -> App:
-    """The export says more. The connection knows the link name, and what is new since then."""
-    if export is None or live is None:
-        return export or live
-    export.link = live.link
-    for link, form in live.forms.items():
-        known = export.forms.setdefault(link, creator_app.Form(link, form.label))
-        for name, f in form.fields.items():
-            known.fields.setdefault(name, f).label = f.label  # as people see it now
-    return export
 
 
 def _status_of(project, export, live, mine: _Apps) -> list[SourceStatus]:
@@ -232,22 +220,8 @@ def _target(app: App, i: ChangeIntent) -> Target:
 # ---------------------------------------------------------------- findings
 
 
-def _finding(
-    app: App, t: Target, kind: str, place: Place, cls: str, severity: str, rule: Rule,
-    evidence: list[str], exact: bool, used_by: list[str] | None = None,
-) -> Finding:  # fmt: skip
-    why, minutes = f"{severity}: {rule.why}", rule.minutes
-    if not place.active and severity != "low":
-        severity, minutes = "low", INACTIVE_MINUTES
-        why = f"low instead of {why}, because it is switched off: it would break if switched on again"  # fmt: skip
-    node = f"creator/{norm(app.name)}/{place.id}"
-    key = f"{node}|{cls}|{kind}|{t.node}"
-    return Finding(
-        id="F-" + hashlib.sha256(key.encode()).hexdigest()[:6], node=node, severity=severity,
-        confidence="exact" if exact else "heuristic", what=rule.title,
-        where=place.label + ("" if place.active else " [inactive]"), evidence=evidence, severity_rule=why,
-        used_by=used_by or [], suggested_action=rule.action, estimate_minutes=minutes,
-    )  # fmt: skip
+def _finding(app: App, t: Target, kind: str, *rest) -> Finding:
+    return finding(f"creator/{norm(app.name)}/", t, kind, *rest)
 
 
 def _known(app: App) -> set[str]:
@@ -270,25 +244,14 @@ def _evidence(app: App, t: Target, place: Place, positions: set[int], cls: str =
 
 def _references(app: App, t: Target, kind: str) -> list[Finding]:
     finder, out = Finder(app, t, kind), []
-    runs = finder.runs() if app.root else {}
+    called = runs(app) if app.root else {}
     for place, uses in finder.all().items():
         for cls, positions in uses.items():
             severity = creator_severity(cls, kind)
             if severity:
                 out.append(_finding(app, t, kind, place, cls, severity, CREATOR_RULES[cls], _evidence(app, t, place, positions, cls),
-                                    cls in _EXACT, _runners(runs, place.id)))  # fmt: skip
+                                    cls in _EXACT, runners(called, place.id)))  # fmt: skip
     return out
-
-
-def _runners(runs: dict[str, set[Place]], start: str) -> list[str]:
-    """What starts this function, directly or through another one."""
-    found, queue = {}, [start]
-    while queue:
-        for p in runs.get(queue.pop(), ()):
-            if p.id not in found and p.id != start:
-                found[p.id] = p
-                queue.append(p.id)
-    return sorted(p.label + ("" if p.active else " [inactive]") for p in found.values())
 
 
 def _switched_off(app: App, t: Target) -> tuple[list[Finding], list[str]]:
@@ -297,9 +260,9 @@ def _switched_off(app: App, t: Target) -> tuple[list[Finding], list[str]]:
     me, finder, out, notes = workflow_place(w), Finder(app, t, "deactivate_workflow"), {}, []
     severity, rule = CREATOR_WORKFLOW_RULES["runs"]
     functions = {f.link: f for f in app.functions}
-    for name in finder.calls(w):
+    for name in calls(app, app.code.bare[w.node.start : w.node.end]):
         place = function_place(functions[name])
-        others = [x for x in _runners(finder.runs(), place.id) if not x.startswith(me.label)]
+        others = [x for x in runners(runs(app), place.id) if not x.startswith(me.label)]
         text = [f"also run by: {', '.join(others)}" if others else "nothing else that was read runs it"]  # fmt: skip
         f = _finding(app, t, "deactivate_workflow", place, "runs", severity, rule, text, False)
         out[f.id] = f
@@ -352,36 +315,29 @@ def _other_apps(app: App, t: Target, kind: str, mine: _Apps) -> list[Finding]:
     return out
 
 
+def _plan(project, app: App, t: Target, kind: str) -> list[Finding]:
+    """Integrations of the plan. They name a form '<app>/<form>', and its lines '<app>/<form>.<subform>'."""
+    me = {squash(app.name), squash(app.link)} - {""}
+
+    def same(where: str) -> bool:
+        name, _, form = where.partition("/")
+        return squash(name) in me and (t.module is None or form == t.module)
+
+    def points_to(where: str, name: str) -> str | None:
+        link, _, form = where.partition("/")
+        f = app.forms[form].fields.get(name) if squash(link) in me and form in app.forms else None
+        return f"{f.ref_app or link}/{f.ref}" if f and f.ref else None
+
+    return plan_refs.findings(project, t, kind, "creator", same, points_to)
+
+
 # ---------------------------------------------------------------- code outside the app
-
-
-@dataclass
-class _Outside:
-    place: Place
-    code: str
-    by_line: bool = False
 
 
 def _code_elsewhere(project, apps, mine: _Apps, app: App, reader, org_wide, checked):
     """Deluge that could use this app through Creator's API or tasks, and what couldn't be read."""
-    out, not_checked = [], []
-    books = [f for s in apps.setups for f in s.functions]
-    if any(s.connection.app == "books" for s in apps.setups):
-        checked += [s for s in apps.sources if s.area == "Books functions"]
-    else:
-        not_checked.append(NotChecked(area="Zoho Books functions", why="not connected to this project"))  # fmt: skip
-    crm, status = _crm_functions(project, reader, org_wide)
-    if status:
-        checked.append(status)
-    else:
-        not_checked.append(NotChecked(area="Zoho CRM functions", why="no CRM org is linked to this project"))  # fmt: skip
-    for own, rows in (("CRM", crm), ("Books", books)):
-        out += [_Outside(Place(f"{own.casefold()}:{f.id}", f"{own} function '{f.api_name}'"), f.code) for f in rows if f.code]  # fmt: skip
-    for x in mine.exports:
-        key, of = ("", "") if x is app else (f"app:{norm(x.name)}/", f" in the app '{x.name}'")
-        for place, part in scripts(x):  # one by one, so the lines shown are of the right script
-            place = Place(f"{key}{place.id}", place.label + of, place.active)
-            out.append(_Outside(place, x.text[part.node.start : part.node.end], by_line=True))
+    out, status, not_checked = elsewhere.sources(project, apps, mine.exports, reader, org_wide, app)
+    checked += status
     if not mine.connected:
         not_checked.append(NotChecked(area="Other Creator apps", why="Creator is not connected to this project"))  # fmt: skip
     elif missing := [a.name for a in mine.connected if norm(a.name) not in {norm(x.name) for x in (*mine.exports, app)}]:  # fmt: skip
@@ -390,67 +346,29 @@ def _code_elsewhere(project, apps, mine: _Apps, app: App, reader, org_wide, chec
     return out, not_checked
 
 
-def _crm_functions(project, reader, org_wide) -> tuple[list[FunctionSource], SourceStatus | None]:
-    slug = project.info.production_org or project.info.org
-    if org_wide is not None:
-        status = next((s for s in org_wide.sources if s.area == "Deluge functions"), None)
-        if status:
-            return org_wide.functions, status.model_copy(update={"area": "CRM functions"})
-    if reader is None and not slug:
-        return [], None
-    try:
-        if reader is None:
-            from copilot.orgs.session import open_read_client
-
-            _, reader = open_read_client(slug)
-        rows, problems = collect.functions(reader, None)
-    except (*collect.ERRORS, LookupError) as exc:
-        return [], collect._status("CRM functions", 0, [collect.reason(exc)], failed=True)
-    return rows, collect._status("CRM functions", len(rows), problems)
-
-
-def _outside(app: App, t: Target, kind: str, sources: list[_Outside]) -> tuple[list[Finding], list[str]]:  # fmt: skip
-    out, unknown = [], []
+def _outside(app: App, t: Target, kind: str, sources: list[Source]) -> tuple[list[Finding], list[str]]:  # fmt: skip
     me = {norm(app.name), norm(app.link)} - {""}
     form = (t.module or "").split(".")[0]
-    reports = {r.link for r in app.reports if r.form == form}
-    for s in sources:
-        f = FunctionSource(id=s.place.id, api_name=s.place.id, code=s.code, by_line=s.by_line)
-        code, lines, adds = Code(s.code, by_line=s.by_line), set(), set()
-        for link in links.find([f], [], "-"):
-            if link.app != "Creator":
-                continue
-            if not link.target or "(set at run time)" in link.target:
-                unknown.append(s.place.label)
-                continue
-            name, _, part = link.target.partition("/")
-            if norm(name) not in me or part not in ({t.report} if t.report else {form, *reports}):
-                continue
-            lines.add(link.line)
-            if part == form and link.action == "writes to":
-                adds.add(link.line)
-        if not lines:
-            continue
-        starts = [0, *(i + 1 for i, c in enumerate(s.code) if c == "\n")]
-        named = {p for p, text in code.literals if t.field and text == t.field}
-        values = {p for p, text in code.literals if text.casefold() in {v.casefold() for v in t.value_names}}  # fmt: skip
-        calls = {starts[n - 1] for n in lines}
-        if kind == "require_field":
-            cls, hits = "outside_adds", {starts[n - 1] for n in adds} if not named else set()
-        elif not t.field:
-            cls, hits = "outside", calls
-        elif named and (values or kind not in VALUE_KINDS):
-            cls, hits = "outside", named | values
-        else:
-            cls, hits = "outside_weak", named or calls
-        severity = creator_severity(cls, kind)
-        if hits and severity:
-            evidence = code.evidence(hits, t, _known(app))
-            out.append(_finding(app, t, kind, s.place, cls, severity, CREATOR_RULES[cls], evidence, False))  # fmt: skip
+    parts = {t.report} if t.report else {form, *(r.link for r in app.reports if r.form == form)}
+
+    def mine(target: str) -> bool:
+        name, _, part = target.partition("/")
+        return norm(name) in me and part in parts
+
+    def named(code: Code) -> set[int]:
+        return {p for p, text in code.literals if t.field and text == t.field}
+
+    # what a script inside the app does with a field was found before, by reading the export
+    subject = elsewhere.Subject("Creator", mine, named, known=_known(app))
+    hits, unclear = elsewhere.uses(subject, t, kind, sources)
+    out = []
+    for h in hits:
+        cls = {"uses": "outside", "adds": "outside_adds"}.get(h.cls, "outside_weak")
+        if severity := creator_severity(cls, kind):
+            out.append(_finding(app, t, kind, h.source.place, cls, severity, CREATOR_RULES[cls], h.evidence, False))  # fmt: skip
     notes = []
-    if unknown:
-        names = ", ".join(dict.fromkeys(unknown))
-        notes.append(f"Some code uses Creator, but the app or form is set at run time: {names}. Read it yourself.")  # fmt: skip
+    if unclear:
+        notes.append(f"Some code uses Creator, but the app or form is set at run time: {', '.join(unclear)}. Read it yourself.")  # fmt: skip
     return out, notes
 
 

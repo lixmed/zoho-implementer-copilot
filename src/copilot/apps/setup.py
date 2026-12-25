@@ -14,13 +14,11 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from copilot.apps import profiles
 from copilot.apps.connection import AppClient, AppConnection, rows_at
-from copilot.impact.code_refs import Code
 from copilot.impact.collect import ERRORS, _status, reason
 from copilot.impact.schema import FunctionSource, SourceStatus
 from copilot.privacy.masking import pick
@@ -45,9 +43,6 @@ CREATOR_TYPES = {
     31: "integration", 34: "time",
 }  # fmt: skip
 USES_CRM = re.compile(r"\bzoho\.crm\.|/crm/v\d|\bZohoCRM\b", re.I)
-MAX_BLOCK_LINES = 150
-# A line that defines a form or field in an export, not a script: "type = picklist" has no ";".
-_DEFINITION = re.compile(r"^\s*(type|displayname|values|width|height)\s*=[^;]*$", re.M)
 
 
 @dataclass
@@ -233,17 +228,9 @@ def books_fields(client: AppClient, entity: str) -> list[dict]:
 
 
 def _books(out: AppSetup, client: AppClient) -> None:
-    problems, count = [], 0
-    for entity in BOOKS_ENTITIES.values():
-        try:
-            out.fields[entity] = books_fields(client, entity)
-            count += len(out.fields[entity])
-        except ERRORS as exc:
-            problems.append(f"{entity}: {reason(exc)}")
-    out.sources.append(_status("Books custom fields", count, problems, failed=not out.fields))
     plain = (
         ("Books custom modules", "modules", "/books/v3/settings/modules", "modules",
-         ("module_api_name", "module_name", "is_active")),
+         ("module_api_name", "module_name", "is_active", "module_id")),
         ("Books workflows", "workflows", "/books/v3/settings/workflows", "workflows",
          ("workflow_id", "workflow_name", "entity", "rule_type", "is_active")),
         ("Books buttons", "buttons", "/books/v3/settings/custombuttons", "custom_buttons",
@@ -258,6 +245,17 @@ def _books(out: AppSetup, client: AppClient) -> None:
             out.sources.append(_status(area, len(rows), []))
         except ERRORS as exc:
             out.sources.append(_status(area, 0, [reason(exc)], failed=True))
+    problems, count = [], 0
+    # That this call takes a custom module as `entity` follows from its answers for others. It is
+    # not said anywhere, so a refusal is only reported.
+    own = [str(m["module_api_name"]) for m in out.modules if m.get("module_api_name")]
+    for entity in [*BOOKS_ENTITIES.values(), *own]:
+        try:
+            out.fields[entity] = books_fields(client, entity)
+            count += len(out.fields[entity])
+        except ERRORS as exc:
+            problems.append(f"{entity}: {reason(exc)}")
+    out.sources.insert(0, _status("Books custom fields", count, problems, failed=not out.fields))
     try:  # a webhook's URL can hold a key, so only the host is kept
         for w in client.books_list("/books/v3/settings/webhooks", "webhooks"):
             row = pick(w, ("webhook_id", "webhook_name", "entity", "method", "is_active"))
@@ -296,7 +294,8 @@ def _books_functions(out: AppSetup, client: AppClient) -> None:
                 problems.append(f"the code of '{name}' was not checked ({reason(exc)})")
         state = "" if f.get("is_active", True) else ", inactive"
         out.functions.append(FunctionSource(
-            id=f"books:{fid}", api_name=name, category=f"Books function on {f.get('entity')}{state}", code=code))  # fmt: skip
+            id=f"books:{fid}", api_name=name, category=f"Books function on {f.get('entity')}{state}", code=code,
+            where=f.get("entity"), active=not state))  # fmt: skip
     out.sources.append(_status(area, len(rows), problems))
 
 
@@ -312,66 +311,35 @@ def ds_files(project: Project) -> list[Path]:
 
 
 def ds_scripts(project: Project) -> tuple[list[FunctionSource], SourceStatus | None]:
-    """The parts of exported Creator apps that use CRM. None if the project has no .ds file."""
-    files, out, problems, dates = ds_files(project), [], [], []
+    """The scripts of exported Creator apps that work with another app or service. None if the
+    project has no .ds file."""
+    from copilot.apps import creator_app, creator_code
+
+    files = ds_files(project)
     if not files:
         return [], None
-    for path in files:
-        try:
-            text = path.read_text("utf-8-sig")
-        except UnicodeDecodeError:
-            problems.append(f"{path.name} is not a text file")
-            continue
-        if "{" not in text:
-            problems.append(f"{path.name} does not look like a Creator export")
-            continue
-        dates.append(
-            f"{path.name} from {datetime.fromtimestamp(path.stat().st_mtime, UTC):%Y-%m-%d}"
-        )
-        for n, (first, last, block) in enumerate(_crm_blocks(text), 1):
+    apps, problems, old = creator_app.read_files(files)
+    for path in files:  # not recognised as an app, but there may be code in it
+        if any(p.startswith(f"{path.name}:") for p in problems):
+            app = creator_app.parse(path.read_text("utf-8-sig"))
+            app.name, app.file = path.stem, path.name
+            apps.append(app)
+    out = []
+    for app in apps:
+        problems += [f"{app.file}: {p}" for p in app.problems if app.forms]
+        for s in creator_code.scripts(app):
             out.append(FunctionSource(
-                id=f"creator:{path.stem}:{n}", api_name=f"{path.stem} lines {first}-{last}",
-                category="Creator app, exported file", code=block, by_line=True))  # fmt: skip
+                id=f"creator:{app.name}:{s.id}", api_name=app.name, category="Creator app, exported file", code=s.code,
+                by_line=True, active=s.active, label=f"Creator app '{app.name}', {s.label}", own_app=app.name,
+                started_by=s.started_by))  # fmt: skip
     status = _status("Creator scripts (exported files)", len(files), problems)
     if not problems:
-        status.detail = f"as exported: {', '.join(dates)}"
+        status.detail = (
+            f"as exported: {', '.join(f'{a.file} from {a.exported:%Y-%m-%d}' for a in apps)}"
+        )
+        if old:
+            status.detail += f". Older exports of the same app were left out: {', '.join(old)}"
     return out, status
-
-
-def _crm_blocks(text: str) -> list[tuple[int, int, str]]:
-    """(first line, last line, code) around each use of CRM. The code is padded with empty lines,
-    so line numbers are those of the file. An export is one big block of nested braces: this takes
-    the largest one around the call that still has the size of a script."""
-    bare = Code(text, by_line=True).bare
-    spans, stack = [], []
-    for m in re.finditer(r"[{}]", bare):
-        if m.group(0) == "{":
-            stack.append(m.start())
-        elif stack:
-            spans.append((stack.pop(), m.end()))
-
-    def lines(a: int, b: int) -> tuple[int, int]:
-        return text.count("\n", 0, a) + 1, text.count("\n", 0, b) + 1
-
-    found: list[tuple[int, int]] = []
-    for hit in USES_CRM.finditer(text):
-        around = [(a, b) for a, b in spans if a <= hit.start() < b]
-        fitting = [s for s in around if lines(*s)[1] - lines(*s)[0] < MAX_BLOCK_LINES
-                   and not _DEFINITION.search(text, s[0], s[1])]  # fmt: skip
-        if fitting:
-            span = max(fitting, key=lambda s: s[1] - s[0])
-        elif around:
-            span = min(around, key=lambda s: s[1] - s[0])
-        else:
-            span = (0, len(text))
-        if span not in found:
-            found.append(span)
-    out = []
-    for a, b in sorted(found):
-        if not any(x <= a and b <= y and (x, y) != (a, b) for x, y in found):
-            first, last = lines(a, b)
-            out.append((first, last, "\n" * (first - 1) + text[a:b]))
-    return out
 
 
 def uses_crm(f: FunctionSource) -> bool:

@@ -89,6 +89,28 @@ class FakeCreator:
         }  # fmt: skip
         self.broken: dict[str, int] = {}  # part of a path -> HTTP status
 
+    def import_app(self, link: str, text: str) -> None:
+        """What Creator would show after "Import from file". The file is read with the parser that
+        was made for exports of real apps, so this says nothing about Creator's own import."""
+        from copilot.apps.creator_app import parse
+        from copilot.apps.design import FILE_TYPES
+        from copilot.apps.setup import CREATOR_TYPES
+
+        app, numbers = parse(text), {v: k for k, v in CREATOR_TYPES.items()}
+        plan_types = {v: k for k, v in FILE_TYPES.items() if k != "lookup"}
+
+        def row(f) -> dict:
+            kind = "currency" if re.fullmatch("[A-Z]{3}", f.type) else plan_types[f.type]
+            out = {"link_name": f.link, "display_name": f.label, "type": numbers[kind], "mandatory": f.mandatory}  # fmt: skip
+            if f.options:
+                out["choices"] = [{"key": f"choice{n}", "value": o} for n, o in enumerate(f.options, 1)]  # fmt: skip
+            if f.ref and f.type != "grid":
+                out |= {"is_lookup_field": True, "ref_form": f.ref, "ref_application": link}
+            return out
+
+        forms = {k: [row(f) for f in form.fields.values()] for k, form in app.forms.items() if "." not in k}  # fmt: skip
+        self.apps[link] = {"name": app.name, "forms": forms, "reports": [r.link for r in app.reports]}  # fmt: skip
+
     def handle(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path.split("/creator/v2.1/meta/", 1)[1]
         for part, status in self.broken.items():
@@ -111,7 +133,8 @@ class FakeCreator:
 
 
 class FakeBooks:
-    def __init__(self):
+    def __init__(self, organization: str = "600001"):
+        self.organization = organization
         self.fields = {
             "invoice": [{"field_id": "f1", "label": "Deal", "api_name": "cf_deal_id", "data_type": "string", "is_active": True}]
         }  # fmt: skip
@@ -124,17 +147,40 @@ class FakeBooks:
         self.broken: dict[str, int] = {}
         self.writes: list[str] = []
         self.ids = iter(range(5000, 6000))
+        self.refuse: list[str] = []  # parts of a path that it answers with an error
+        self.suffix, self.rename = "", {}  # names it chooses that nobody expects
+        self.silent = False  # a new rule's answer has no id
 
     def _write(self, request: httpx.Request, path: str, q) -> httpx.Response:
         import json
 
         self.writes.append(f"{request.method} {path}")
+        if any(part in path for part in self.refuse):
+            return httpx.Response(400, json={"code": 9, "message": "refused"})
         body = json.loads(request.content) if request.content else {}
+        if request.method == "POST" and path == "settings/modules":
+            api = "cm_" + re.sub(r"\W+", "_", body["module_name"].lower()).strip("_") + self.suffix
+            row = {**body, "module_id": str(next(self.ids)), "module_api_name": api, "singular_name": body["module_name"], "is_active": True}  # fmt: skip
+            self.modules.append(row)
+            return httpx.Response(201, json={"code": 0, "message": "The module has been created.", "module": row})  # fmt: skip
+        if m := re.fullmatch(r"settings/modules/(cm_\w+)", path):
+            self.modules = [x for x in self.modules if x["module_api_name"] != m[1]]
+            self.fields.pop(m[1], None)
+            return httpx.Response(200, json={"code": 0, "message": "The module has been deleted."})
+        if request.method == "POST" and path == "settings/workflows":
+            row = {**body, "workflow_id": str(next(self.ids)), "is_active": True}
+            self.workflows.append(row)
+            return httpx.Response(201, json={"code": 0, "message": "success", "workflow": {} if self.silent else row})  # fmt: skip
+        if m := re.fullmatch(r"settings/workflows/(\d+)(/inactive)?", path):
+            if m[2]:
+                next(w for w in self.workflows if w["workflow_id"] == m[1])["is_active"] = False
+            else:
+                self.workflows = [w for w in self.workflows if w["workflow_id"] != m[1]]
+            return httpx.Response(200, json={"code": 0, "message": "success"})
         if request.method == "POST" and path == "settings/fields":
             fid = str(next(self.ids))
             api = "cf_" + re.sub(r"\W+", "_", body["label"].lower()).strip("_")
-            row = {"field_id": fid, "label": body["label"], "api_name": api, "data_type": body["data_type"],
-                   "is_active": True, "is_mandatory": body.get("is_mandatory", False)}  # fmt: skip
+            row = {**body, "field_id": fid, "api_name": self.rename.get(body["label"], api), "is_active": True}  # fmt: skip
             self.fields.setdefault(body["entity"], []).append(row)
             return httpx.Response(
                 201, json={"code": 0, "message": "The custom field has been created.", "field": row}
@@ -173,18 +219,18 @@ class FakeBooks:
     def handle(self, request: httpx.Request) -> httpx.Response:
         path, q = request.url.path.split("/books/v3/", 1)[1], request.url.params
         if request.method != "GET":
-            if q.get("organization_id") != "600001":
+            if q.get("organization_id") != self.organization:
                 return httpx.Response(400, json={"code": 6041, "message": "wrong organization"})
             return self._write(request, path, q)
         for part, status in self.broken.items():
             if part in path:
                 return httpx.Response(status, json={"code": 57, "message": "injected"})
         if path == "organizations":
-            rows = [{"organization_id": "600001", "name": "Acme Realty", "email": "omar@acme.test", "contact_name": "Omar"}]  # fmt: skip
+            rows = [{"organization_id": self.organization, "name": "Acme Realty", "email": "omar@acme.test", "contact_name": "Omar"}]  # fmt: skip
             return httpx.Response(
                 200, json={"code": 0, "message": "success", "organizations": rows}
             )
-        if q.get("organization_id") != "600001":
+        if q.get("organization_id") != self.organization:
             return httpx.Response(400, json={"code": 6041, "message": "wrong organization"})
         if path == "settings/fields":
             return httpx.Response(200, json={"code": 0, "fields": self.fields.get(q["entity"], [])})
@@ -255,6 +301,7 @@ class FakeSuite:
     def __init__(self, crm):
         self.crm, self.creator, self.books, self.seen = crm, FakeCreator(), FakeBooks(), []
         self.people = FakePeople()
+        self.other_books: dict[str, FakeBooks] = {}  # organization id -> a second organization
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         self.seen.append(request)
@@ -262,7 +309,8 @@ class FakeSuite:
         if path.startswith("/creator/"):
             return self.creator.handle(request)
         if path.startswith("/books/"):
-            return self.books.handle(request)
+            org = request.url.params.get("organization_id")
+            return self.other_books.get(org, self.books).handle(request)
         if path.startswith("/people/"):
             return self.people.handle(request)
         return self.crm.handle(request)

@@ -29,7 +29,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
-from copilot.auth.secrets import SERVICE
+from copilot.auth.secrets import SERVICE, put
 
 KEY_NAME = "approval-key"
 MIN_PASSPHRASE = 12
@@ -152,7 +152,7 @@ def create(passphrase: str, replace: bool = False, scrypt_n: int = SCRYPT_N) -> 
               "salt": _b64(os.urandom(16)), "public": _b64(key.public_key)}  # fmt: skip
     nonce = os.urandom(12)
     box = AESGCM(_kek(passphrase, record)).encrypt(nonce, seed + vault, _header(record))
-    keyring.set_password(SERVICE, KEY_NAME, json.dumps(record | {"box": _b64(nonce + box)}))
+    put(KEY_NAME, json.dumps(record | {"box": _b64(nonce + box)}))
     return key
 
 

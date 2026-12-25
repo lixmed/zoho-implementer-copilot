@@ -16,19 +16,24 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from copilot.apps import golive
+from copilot.apps.connection import AppConnection, AppRegistry
 from copilot.auth import keys
 from copilot.auth.keys import UnlockedKey
 from copilot.changes.apply import list_changesets
+from copilot.changes.build import needs_crm
 from copilot.deluge import handoff
 from copilot.deluge.testloop import TestRun, code_sha
 from copilot.impact.schema import SourceStatus
-from copilot.orgs.registry import OrgProfile, OrgRegistry
+from copilot.orgs.registry import NO_CRM, NO_CRM_LIVE, OrgProfile, OrgRegistry
 from copilot.planner import store
 from copilot.planner.schema import Plan
+from copilot.planner.validate import APP_ITEMS
 from copilot.projects.requirements import load_units
 from copilot.projects.workspace import Project
+from copilot.verify.apps import Export
 from copilot.verify.check import ItemCheck, check_items, combine, planned_modules
-from copilot.verify.state import OrgState, read_state
+from copilot.verify.state import NoCrm, OrgState, read_state
 
 LABEL = {
     "missing": "missing",
@@ -78,6 +83,7 @@ class VerifyReport(BaseModel):
     items: list[ItemCheck]
     notes: list[str] = Field(default_factory=list)
     sources: list[SourceStatus] = Field(default_factory=list)
+    apps: list[str] = Field(default_factory=list)  # the accounts of other apps it was compared with
 
     @property
     def ok(self) -> bool:
@@ -85,12 +91,25 @@ class VerifyReport(BaseModel):
         return self.complete and not any(i.status in ("missing", "different") for i in self.items)
 
 
-def org_for(project: Project, live: bool) -> OrgProfile:
-    slug = project.info.production_org if live else project.info.org
-    if not slug:
-        raise LookupError(f"project {project.slug} has no {'production' if live else 'linked'} org "
-                          "(copilot project link)")  # fmt: skip
-    return OrgRegistry().get(slug)
+def org_for(project: Project, live: bool) -> OrgProfile | NoCrm:
+    """What to compare with: the CRM org or, if the plan builds nothing there, the other apps."""
+    slug = project.target(live)
+    if slug not in (None, NO_CRM, NO_CRM_LIVE):
+        return OrgRegistry().get(slug)
+    crm = needs_crm(signed_plan(project))
+    if crm or slug is None:
+        why = f"{', '.join(crm)}: built in CRM, but the project" if crm else "the project"
+        raise LookupError(f"{why} has no {'production' if live else 'linked'} org (copilot project link "
+                          f"{project.slug} {'--production-org' if live else '--org'} <org>)")  # fmt: skip
+    if live and not live_apps(project):
+        raise LookupError("no live account is linked, only test accounts. Connect the client's own, read-only: "
+                          "copilot connect-app <app> --name <name>, then copilot project link")  # fmt: skip
+    return NoCrm(slug=slug, environment="production" if live else "test")
+
+
+def live_apps(project: Project) -> list[AppConnection]:
+    registry = AppRegistry()
+    return [c for slug in project.info.apps if (c := registry.get(slug)).live]
 
 
 def signed_plan(project: Project) -> Plan:
@@ -155,7 +174,7 @@ def confirm(project: Project, prepared: Confirmation, key: UnlockedKey) -> Confi
     return signed
 
 
-def _apply_confirmations(
+def apply_confirmations(
     project: Project, plan: Plan, org: str, checks: list[ItemCheck]
 ) -> list[str]:
     public, notes = keys.public_key(), []
@@ -181,10 +200,16 @@ def _apply_confirmations(
     return notes
 
 
+def last_confirmation(project: Project, org: str, items: set[str]) -> datetime | None:
+    rows = [c for c in _load_confirmations(project) if c.org == org and c.item_id in items]
+    return max((c.confirmed_at for c in rows), default=None)
+
+
 # ---------------------------------------------------------------- verify
 
 
-def _function_files(project: Project, plan: Plan) -> tuple[dict[str, str], dict[str, dict]]:
+def _function_files(project: Project, plan: Plan, live: bool) -> tuple[dict[str, str], dict[str, dict]]:  # fmt: skip
+    """The saved code, with the ids of the live accounts if it is compared with them, and its tests."""
     saved, tests = {}, {}
     for item in plan.items:
         if item.kind not in ("function", "app_function"):
@@ -198,14 +223,17 @@ def _function_files(project: Project, plan: Plan) -> tuple[dict[str, str], dict[
             run = TestRun.model_validate_json(path.read_text("utf-8"))
             same = run.all_passed and run.code_sha == code_sha(saved[item.name])
             tests[item.name] = {"org": run.org, "passed": run.passed, "at": run.at.isoformat(), "passed_this_code": same}  # fmt: skip
+    if live:
+        saved = {name: golive.for_live(project, code) for name, code in saved.items()}
     return saved, tests
 
 
-def _from_changesets(project: Project, org: str, checks: list[ItemCheck]) -> None:
+def _from_changesets(project: Project, org: OrgProfile | NoCrm, checks: list[ItemCheck]) -> None:
     """Which operation created it, and whether it was rolled back since."""
     by_id = {c.item_id: c for c in checks}
+    here = {org.slug} if org.environment == "production" else {org.slug, NO_CRM}
     for cs in list_changesets(project):
-        if cs.org != org:
+        if cs.org not in here:
             continue
         for op in cs.operations:
             if op.item_id in by_id and op.status in ("applied", "rolled_back"):
@@ -213,20 +241,25 @@ def _from_changesets(project: Project, org: str, checks: list[ItemCheck]) -> Non
                 by_id[op.item_id].evidence.append(f"{op.status.replace('_', ' ')} in {cs.id}: {op.summary}{made}")  # fmt: skip
 
 
-def verify(project: Project, org: OrgProfile, reader) -> tuple[VerifyReport, bool]:
-    """(report, whether this state is the new baseline for `drift`)."""
+def verify(project: Project, org: OrgProfile | NoCrm, reader, http=None) -> tuple[VerifyReport, bool | None]:  # fmt: skip
+    """(report, whether this state is the new baseline for `drift`, None without a CRM org)."""
     plan = signed_plan(project)
-    state, codes, _ = read_state(org, reader, planned_modules(plan) | _impact_modules(project))
-    saved, tests = _function_files(project, plan)
+    if isinstance(org, NoCrm):
+        state, codes = OrgState(org=org.slug, environment=org.environment), {}
+    else:
+        state, codes, _ = read_state(org, reader, planned_modules(plan) | _impact_modules(project))
+    live = org.environment == "production"
+    saved, tests = _function_files(project, plan, live)
     apps = None
-    if project.info.apps and any(i.kind in ("app_field", "app_function") for i in plan.items):
+    if project.info.apps and any(isinstance(i, APP_ITEMS) for i in plan.items):
         from copilot.apps import service as linked
 
-        apps = linked.load(project).setups
-    checks = check_items(plan, state, codes, saved, tests, apps, _exports(project))
+        apps = linked.load(project, http).setups
+    checks = check_items(plan, state, codes, saved, tests, apps, _exports(project),
+                         (lambda code: golive.swaps(project, code)) if live else None)  # fmt: skip
     _from_browser(project, plan, checks)
-    notes = _apply_confirmations(project, plan, org.slug, checks)
-    _from_changesets(project, org.slug, checks)
+    notes = apply_confirmations(project, plan, org.slug, checks)
+    _from_changesets(project, org, checks)
     newest = store.versions(project)[-1]
     if newest != plan.version:
         notes.append(f"plan v{newest} exists but is not approved. This compares with the approved v{plan.version}")  # fmt: skip
@@ -237,8 +270,11 @@ def verify(project: Project, org: OrgProfile, reader) -> tuple[VerifyReport, boo
         project=project.slug, plan_version=plan.version, org=org.slug, environment=org.environment,
         checked_at=state.taken_at, complete=all(s.status == "checked" for s in state.sources),
         requirements=_requirements(plan, units, checks), items=checks, notes=notes, sources=state.sources,
+        apps=_compared(plan, apps or [], live),
     )  # fmt: skip
     _save(project, report)
+    if isinstance(org, NoCrm):
+        return report, None
     baseline = not any(s.status == "failed" for s in state.sources)
     if baseline or not state_path(project, org.slug).exists():
         links = {}
@@ -253,16 +289,24 @@ def verify(project: Project, org: OrgProfile, reader) -> tuple[VerifyReport, boo
     return report, baseline
 
 
-def _exports(project: Project) -> list[tuple[str, str, str]]:
-    """(file, date, text without white space) of the exported Creator apps in the project."""
+def _compared(plan: Plan, setups: list, live: bool) -> list[str]:
+    """The account that was read for each app in the plan."""
+    out = {}
+    for s in setups:
+        if s.connection.live or not live:
+            out.setdefault(s.connection.app, s.connection.label())
+    return [out[a] for a in sorted({getattr(i, "app", None) for i in plan.items} & out.keys())]
+
+
+def _exports(project: Project) -> list[Export]:
+    """The exported Creator apps in the project, the newest first."""
+    from copilot.apps.creator_app import parse
     from copilot.apps.setup import ds_files
 
     out = []
-    for path in ds_files(project):
+    for path in sorted(ds_files(project), key=lambda p: p.stat().st_mtime, reverse=True):
         date = datetime.fromtimestamp(path.stat().st_mtime, UTC).strftime("%Y-%m-%d")
-        out.append(
-            (path.name, date, re.sub(r"\s+", "", path.read_text("utf-8-sig", errors="replace")))
-        )
+        out.append(Export(path.name, date, parse(path.read_text("utf-8-sig", errors="replace"))))
     return out
 
 

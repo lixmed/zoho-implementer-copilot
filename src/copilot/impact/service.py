@@ -44,7 +44,7 @@ def org_for(project: Project) -> str:
 def run(
     project: Project,
     intent: ChangeIntent,
-    org: OrgProfile | None = None,  # not needed for a change in a Creator app
+    org: OrgProfile | None = None,  # only needed for a change in CRM
     reader: ZohoReadClient | None = None,
     org_wide: collect.OrgWide | None = None,
     save: bool = True,
@@ -59,6 +59,11 @@ def run(
         from copilot.impact import creator
 
         report = creator.run(project, intent, reader, org_wide, apps)
+        return _save(project, report) if save and isinstance(report, ImpactReport) else report
+    if intent.app:
+        from copilot.impact import app as other
+
+        report = other.run(project, intent, reader, org_wide, apps)
         return _save(project, report) if save and isinstance(report, ImpactReport) else report
     if org is None or reader is None:
         raise ValueError("a change in CRM needs the linked org")
@@ -101,6 +106,7 @@ def run(
     connected = linked.describe(apps, wide)
     for f in findings:
         f.other_apps = connected.get(f.node, [])
+    findings = _with_plan(project, reader, intent, target, findings)
     complete = all(s.status == "checked" for s in checked)
     report = ImpactReport(
         project=project.slug,
@@ -122,6 +128,30 @@ def run(
         ),
     )
     return _save(project, report) if save else report
+
+
+def _with_plan(project, reader, intent: ChangeIntent, t: Target, findings: list) -> list:
+    """Together with the integrations of the plan that use the field."""
+    if intent.kind == "deactivate_workflow":
+        return findings
+    from copilot.impact import elsewhere, plan_refs
+
+    lookups: dict[str, dict] = {}
+
+    def points_to(where: str, name: str) -> str | None:
+        module = where.split(".")[-1]
+        if module not in lookups:
+            try:
+                lookups[module] = {f["api_name"]: f.get("lookup_module") for f in metadata.get_fields(reader, module)}  # fmt: skip
+            except collect.ERRORS:
+                lookups[module] = {}
+        return lookups[module].get(name)
+
+    def same(where: str) -> bool:
+        return t.module in (where, where.split(".")[-1])  # the lines of a quote are a module
+
+    more = plan_refs.findings(project, t, intent.kind, "crm", same, points_to)
+    return sorted([*findings, *more], key=lambda f: (elsewhere.RANK[f.severity], f.what, f.where, f.id))  # fmt: skip
 
 
 def snapshot_hash(s: Snapshot) -> str:

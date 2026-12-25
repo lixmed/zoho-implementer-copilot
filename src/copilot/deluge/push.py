@@ -145,6 +145,7 @@ def push_function(
         "message": result.get("message"),
         "details": result.get("details"),
         "attached_to_workflow": False,
+        "code_sha": handoff.code_sha(code),
     }
     if not result.ok and result.get("code") == "INVALID_REQUEST" and not existing:
         # Seen on a real free/trial org (2026-11-26): GET /settings/functions works but
