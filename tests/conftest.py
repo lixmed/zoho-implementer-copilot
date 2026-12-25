@@ -1,5 +1,7 @@
+import functools
 import socket
 
+import httpx
 import keyring
 import pytest
 from keyring.backend import KeyringBackend
@@ -22,6 +24,17 @@ class MemoryKeyring(KeyringBackend):
         if (service, username) not in self.store:
             raise keyring.errors.PasswordDeleteError(username)
         del self.store[(service, username)]
+
+
+@pytest.fixture(autouse=True, scope="session")
+def certificates_read_once():
+    """Every new HTTP client reads the whole list of certificates, which takes longer than most
+    tests. None of them talks to a real server, so once is enough."""
+    transport = httpx._transports.default
+    real = transport.create_ssl_context
+    transport.create_ssl_context = functools.cache(real)
+    yield
+    transport.create_ssl_context = real
 
 
 @pytest.fixture(autouse=True)
