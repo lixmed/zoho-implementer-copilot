@@ -63,7 +63,9 @@ class _File:
         self.zone = next((i.time_zone for i in self.forms if i.time_zone), None)
         self.rules = [i for i in items if isinstance(i, AppWorkflowItem) and i.app == "creator" and i.where.partition("/")[0] == link]  # fmt: skip
         self.functions = [i for i in items if isinstance(i, AppFunctionItem) and i.app == "creator" and i.where == link]  # fmt: skip
-        self.links = _unique({i.id: _name(i.title) or i.id.replace("-", "_") for i in self.rules})
+        self.links = _unique(
+            {i.id: link_name(i.title) or i.id.replace("-", "_") for i in self.rules}
+        )
 
     def side(self, form: str) -> Side:
         found = side("creator", f"{self.link}/{form}", self.items, self.org)
@@ -141,10 +143,12 @@ class _File:
             where = f"show all rows from {link}" + (f" [{criteria}]" if criteria else "")
             return block(head, [f"displayName = {quoted(title)}", *_bracket(where, rows(columns))])
 
-        out = one(f"default list {_name(f'All {plural}')}", f"All {plural}", every)
+        out = one(f"default list {link_name(f'All {plural}')}", f"All {plural}", every)
         for r in i.reports:
             asked = [conditions.criteria(c, here.kind(c.field)) for c in r.conditions]
-            out += one(f"list {_name(r.label)}", r.label, r.columns or every, " && ".join(asked))
+            out += one(
+                f"list {link_name(r.label)}", r.label, r.columns or every, " && ".join(asked)
+            )
         return out
 
     # ------------------------------------------------------------ what starts a function
@@ -240,7 +244,7 @@ def _script(lines: list[str]) -> list[str]:
     return block("actions", _bracket("custom deluge script", lines))
 
 
-def _name(text: str) -> str:
+def link_name(text: str) -> str:
     """A link name, as Creator makes one from a label."""
     word = re.sub(r"\W+", "_", text, flags=re.ASCII).strip("_")
     return f"L_{word}" if word[:1].isdigit() else word

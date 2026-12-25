@@ -265,7 +265,8 @@ class _List:
                  f"Try it with one test record in {source}: {op.does if op else i.operation}. Then look in {target} whether it happened, and compare with the table."]  # fmt: skip
         if i.result_in:
             steps.append(f"The outcome is in `{i.result_in}`: `done`, or what was missing.")
-        if i.store_id_in or i.result_in:
+        rule = next((r for r in self.plan.items if r.kind == "app_workflow" and r.runs == i.function), None)  # fmt: skip
+        if (i.store_id_in or i.result_in) and not (rule and rule.trigger == "create"):
             steps.append("Start it a second time with the same record. Nothing more may happen.")
         notes = [f"Before you try it: {op.sends}"] if op and op.sends else []
         notes += ["This changes something in live apps. Agree on the test record with the client."] if self.live else []  # fmt: skip
@@ -374,8 +375,10 @@ class _List:
         out += [*rows, ""] if rows else []
         out += [*(f"{n}. {s}" for n, s in enumerate(after, len(steps) + 1)), ""] if after else []
         out += [f"- {n}" for n in notes]
+        why: dict[str, list[str]] = {}
         for x in items:
-            out.append(f"- Why{f' ({x.id})' if len(items) > 1 else ''}: {x.rationale}")
+            why.setdefault(x.rationale, []).append(x.id)
+        out += [f"- Why{f' ({', '.join(ids)})' if len(why) > 1 else ''}: {text}" for text, ids in why.items()]  # fmt: skip
         tests = [x.acceptance_test for x in items if x.acceptance_test]
         return [*out, f"- [ ] Done{': ' + ' / '.join(tests) if tests else ''}", ""]
 
@@ -405,8 +408,11 @@ def _intro(project: Project, plan: Plan, live: bool, swaps: dict) -> list[str]:
     crm = any(i.kind == "function" for i in plan.items)
     if not live:
         where = f" In the org '{build.name}' ({build.environment})." if build else ""
-        rest = "`copilot apply`" + (" and `copilot deluge push`" if crm else "")
-        return [f"What no API can do, in an order that works.{where} The rest is built by {rest}.", ""]  # fmt: skip
+        rest = " The rest is built by `copilot apply`" + (
+            " and `copilot deluge push`." if crm else "."
+        )
+        rest = rest if crm or "api" in plan.delivery.values() else ""
+        return [f"What no API can do, in an order that works.{where}{rest}", ""]
     whose = "a live org without a sandbox to deploy from" if build else "the client's live accounts"
     out = [f"Everything in the plan, in an order that works, for {whose}. "
            "Start when the client has tried it and agreed. This tool never writes to a live account.", ""]  # fmt: skip

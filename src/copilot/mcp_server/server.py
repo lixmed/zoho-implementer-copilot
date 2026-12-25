@@ -356,7 +356,7 @@ def save_deluge(project: str, name: str, code: str, tests: list[dict]) -> dict:
     return {
         **out,
         "warnings": [i.model_dump() for i in issues if i.level == "warning"],
-        "next_step": f"Human pushes it to the dev org with: copilot deluge push {p.slug} {name}",
+        "next_step": handoff.next_step(p, plan, fn),
     }
 
 
@@ -478,12 +478,24 @@ def get_app_setup(app: str, part: str | None = None) -> dict:
 
 
 @_read_tool
+def get_app_operations(app: str) -> dict:
+    """What generated code can tell an app to do, besides creating and updating its records: book or
+    cancel a leave or check somebody in ("people"), void an invoice, mark it sent, stop a recurring
+    one ("books"), ... For `command` items of a plan: the name goes into `operation`, the values into
+    `mapping`. Each says which permission it needs, who may hear of it, and what Zoho's docs leave
+    open. `app` is a kind of app, connected or not."""
+    from copilot.apps import drafts
+
+    return drafts.operations(app)
+
+
+@_read_tool
 def get_app_links(project: str) -> dict:
     """How the client's Zoho apps work together: links between CRM, Creator, Books and outside
     services, found in the Deluge code of CRM and Books, in exported Creator apps, in webhooks and in
     lookups between Creator apps. `started_by` says what runs the code, where Zoho shows it. Says
-    which names were checked and which don't exist. `planned`: the integrations of the project's plan
-    and how far each one is. The human gets the same as a page with `copilot overview`."""
+    which names were checked and which don't exist. `planned`: what the project's plan sends, reads or
+    does between apps, and how far each one is. The human gets the same as a page with `copilot overview`."""
     from copilot.apps import overview, service
 
     p = _project(project)
@@ -515,21 +527,22 @@ def _app_issues(p, name: str, code: str) -> list:
 
 @_read_tool
 def draft_integration(project: str, item_id: str) -> dict:
-    """First version of the Deluge for an integration item of the plan, generated from its field
-    mapping: null-safe, logs its steps, looks up ids, copies lines, never sends a record twice, and
-    writes nothing when a record was not found or it isn't clear which one is meant. Read `check` for
-    what Zoho's docs leave open. Review it against the docs, run check_deluge, then save_deluge each
-    function."""
-    from copilot.apps import integrate
+    """First version of the Deluge for an integration, command or pull item of the plan, generated
+    from its field mapping: null-safe, logs its steps, looks up ids, copies lines, never sends a
+    record twice, never does a command twice where that would do harm, and writes nothing when a
+    record was not found or it isn't clear which one is meant. The conditions of the rule that starts
+    it are checked in the code. Read `check` for what Zoho's docs leave open. Review it against the
+    docs, run check_deluge, then save_deluge each function."""
+    from copilot.apps import drafts
     from copilot.deluge import handoff
 
     p, org = _function_ctx(project)
     plan = handoff.plan_for_functions(p)
-    item = next((i for i in plan.items if i.id == item_id and i.kind == "integration"), None)
+    item = next((i for i in plan.items if i.id == item_id and i.kind in drafts.KINDS), None)
     if item is None:
-        raise LookupError(f"plan v{plan.version} has no integration {item_id!r}")
-    problems = [f"{lv}: {m}" for lv, m in integrate.check(item, plan.items, org)]
-    return label("plan and app setup", {"code": integrate.generate(item, org), "check": problems})
+        raise LookupError(f"plan v{plan.version} has no integration, command or pull {item_id!r}")
+    problems = [f"{lv}: {m}" for lv, m in drafts.check(item, plan.items, org)]
+    return label("plan and app setup", {"code": drafts.generate(item, org, plan.items), "check": problems})  # fmt: skip
 
 
 # ---------------------------------------------------------------------------
@@ -653,7 +666,8 @@ Steps:
    first: they can type its content into a text file. A later mail or message counts more than an
    earlier one (see `section`): if two contradict each other and it isn't clear, ask.
 2. If the client mentions another Zoho app (Creator, Books, People, Desk, ...): list_apps,
-   get_app_setup and get_app_links.
+   get_app_setup and get_app_links. If something has to happen in another app (a leave, a check-in,
+   an invoice that becomes void): get_app_operations.
    If the project has a linked org: get_modules, then get_fields / get_layouts /
    get_workflow_rules / get_functions for the relevant modules. Reuse existing fields;
    never invent api_names for fields you claim already exist.
@@ -675,16 +689,32 @@ Steps:
    - Things with no API (validation rules, buttons, blueprints, related lists, new layouts) are
      UiOnly items with steps_hint.
    - Custom development beyond configuration becomes a developer ticket.
-   - Work in Zoho Books, Creator or People: app_field and app_function items, with `where` taken
-     from get_app_setup. Books is built by the Builder (test organizations only). Creator and
-     People have no API for this, and neither do the other apps: their items become steps, done by
-     hand or by an agent in the browser after the human starts a build session.
-   - Data that has to move from one app to another: an `integration` item with the field mapping,
-     plus the function item that holds its code, the connection, and a source field for
-     store_id_in. Both sides are checked against the apps. When the target has to follow later
-     changes: action update_or_create (or update), match_by if records may exist on both sides
-     already. If data goes both ways, map each record's id into the other's store_id_in, and use
-     last_sent_in. Use result_in, a text field where the user of the source app sees what failed.
+   - Work in Zoho Books, Creator, People or another app, with `where` taken from get_app_setup, or
+     from an app_module of this plan:
+     app_module: a new form (Creator), custom module (Books) or form with its fields, lookups and
+     lists. app_field: one more field on something that exists. app_function: the code.
+     app_workflow: what starts it: a record is created, edited or deleted, a field is typed in, a
+     button, a schedule. Give it `conditions` and `on_fields`: the generated code checks the
+     conditions as well.
+     A whole new Creator app: app_modules with the same new link name in front of the "/", and
+     `app_label` and `time_zone` on the first. It becomes a file that Creator imports.
+     Books is built by the Builder (test organizations only; its rules are made switched off). The
+     other apps have no API for this: their items become a file or steps, done by hand or by an
+     agent in the browser after the human starts a build session.
+   - Something has to happen in another app, not only a record written: a `command` item, with a
+     name from get_app_operations and a field for result_in. When doing it twice would do harm
+     (add_leave, check_in), it needs store_id_in or result_in, so that it is done once per record.
+   - A Creator app needs data of another app: a `pull` item. mode "sync" copies all records at
+     night (app_workflow with trigger schedule), so that lookups can use them. mode "fill" reads one
+     record while somebody fills in the form (trigger field_input). Map the id of the other app into
+     a text field: commands and updates need it.
+   - Data that has to move from one app to another, or from a custom module to an invoice, a
+     customer or an item of the same Books: an `integration` item with the field mapping, plus the
+     function item that holds its code, the connection, and a source field for store_id_in. Both
+     sides are checked against the apps. When the target has to follow later changes: action
+     update_or_create (or update), match_by if records may exist on both sides already. If data goes
+     both ways, map each record's id into the other's store_id_in, and use last_sent_in. Use
+     result_in, a text field where the user of the source app sees what failed.
      A field that holds another record, like the customer of an invoice: map the name, email or
      SKU and add `find`, because ids of one app mean nothing in another. Prefer if_missing "stop"
      and ask the client before records are created on the way. Invoices, orders and quotes: fill

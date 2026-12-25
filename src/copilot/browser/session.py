@@ -21,9 +21,10 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from copilot.apps import profiles
+from copilot.apps import creator_file, drafts, profiles
 from copilot.apps.connection import AppRegistry
-from copilot.apps.handoff import steps
+from copilot.apps.handoff import Script, steps
+from copilot.apps.handoff import scripts as rule_scripts
 from copilot.audit.log import AuditLog
 from copilot.auth import keys
 from copilot.auth.keys import UnlockedKey
@@ -32,6 +33,7 @@ from copilot.deluge import handoff
 from copilot.orgs.registry import WRITABLE_ENVS, OrgRegistry
 from copilot.planner import store
 from copilot.planner.schema import Plan
+from copilot.planner.validate import APP_ITEMS
 from copilot.projects.workspace import Project
 
 HOURS = 4
@@ -45,6 +47,7 @@ RULES = [
     "After saving, reload the page and read back what was saved. Only then record the step as done.",
     "For code: read the saved code back, remove all white space, and give its text to record_build_step as `saved_code`. The tool compares it with the approved code.",
     "If an item has a place_script and a read_script: run place_script unchanged on the page with the open editor to put in the code, and after saving and reloading run read_script and pass its fingerprint as `saved_fingerprint`. Never run them on another page, and never type code. If place_script says the editor already holds other code, stop and ask the human.",
+    "An item with `scripts` is one workflow for each of them. Do this for every one, and pass all their fingerprints, separated by commas.",
 ]
 UI_HINTS = [
     "After every navigation take a new screenshot before clicking by position.",
@@ -105,13 +108,24 @@ def _log_path(project: Project) -> Path:
 
 def eligible(plan: Plan, app: str) -> list:
     """Items without an API. Connections are left out: approving one is always the human's."""
+    from copilot.planner.click_list import in_order
+
+    items = [i for i in in_order(plan.items) if plan.delivery.get(i.id) == "handoff"]
     if app == "crm":
-        skip = ("connection", "integration", "app_field", "app_function")
-        return [
-            i for i in plan.items if plan.delivery.get(i.id) == "handoff" and i.kind not in skip
-        ]
-    return [i for i in plan.items if i.kind in ("app_field", "app_function") and i.app == app
-            and plan.delivery.get(i.id) == "handoff"]  # fmt: skip
+        skip = ("connection", *drafts.KINDS)  # the code of an integration is in its function
+        return [i for i in items if i.kind not in skip and not isinstance(i, APP_ITEMS)]
+    return [i for i in items if isinstance(i, APP_ITEMS) and i.app == app]
+
+
+def _scripts(project: Project, i) -> list[Script]:
+    """What a rule in Creator runs. In the other apps a function is chosen in a menu."""
+    if i.kind != "app_workflow" or i.app != "creator":
+        return []
+    return rule_scripts(i, handoff.load_function_code(project, i.runs))
+
+
+def _prints(scripts: list[Script]) -> str:
+    return ",".join(sorted(fingerprint(x.text) for x in scripts))
 
 
 def _tld(accounts_server: str) -> str | None:
@@ -169,6 +183,8 @@ def prepare(project: Project, app: str) -> BuildSession:
     for i in items:
         if i.kind == "app_function":
             code[i.name] = fingerprint(handoff.load_function_code(project, i.name))
+        elif scripts := _scripts(project, i):
+            code[i.id] = _prints(scripts)
     now = datetime.now(UTC).replace(microsecond=0)
     return BuildSession(
         project=project.slug, app=app, account=account, place=place, start_url=url,
@@ -183,6 +199,8 @@ def start(project: Project, prepared: BuildSession, key: UnlockedKey, audit: Aud
     s = prepared.model_copy(update={"signature": key.sign(prepared.payload())})
     _dir(project).mkdir(exist_ok=True)
     _path(project, s.app).write_text(s.model_dump_json(indent=2), "utf-8")
+    if s.app == "creator":
+        creator_file.save(project, store.load_plan(project, s.plan_version))
     (audit or AuditLog()).record(
         org=f"{s.app}:{s.account}", environment="browser", action="build.start", target=s.place,
         result="success", after=s.items, project=s.project, plan_version=s.plan_version,
@@ -227,33 +245,47 @@ def instructions(project: Project, app: str) -> dict:
     s, plan = current(project, app)
     done = {x["item_id"]: x["status"] for x in log(project) if x["app"] == app and x["plan_version"] == s.plan_version}  # fmt: skip
     out = []
-    for i in (i for i in plan.items if i.id in s.items):
+    by_id = {i.id: i for i in plan.items}
+    for i in (by_id[x] for x in s.items):
         row = {"item_id": i.id, "title": i.title, "kind": i.kind, "status": done.get(i.id, "to do")}
         if app == "crm":
             row["steps"] = _crm_steps(i)
-        elif i.kind == "app_field":
-            row["steps"] = steps(i)
-        if i.kind == "app_function":
+        elif i.kind == "app_function":
             code = handoff.load_function_code(project, i.name)
             if fingerprint(code) != s.code.get(i.name):
-                raise NoSessionError(f"the code of {i.name} changed since the session was started. Ask the human to start it again")  # fmt: skip
-            row |= {"steps": steps(i, code), "code": code}
-            if profiles.get(app).build.code_editor == "codemirror":
-                row |= {
-                    "place_script": editor.place_script(code, i.name),
-                    "read_script": editor.read_script(),
-                }
+                raise _changed(i.name)
+            row |= {"steps": steps(i, code), "code": code, **_editor(app, code, i.name)}
+        elif scripts := _scripts(project, i):
+            if _prints(scripts) != s.code.get(i.id):
+                raise _changed(i.runs)
+            row["steps"] = steps(i, handoff.load_function_code(project, i.runs))
+            row["scripts"] = [{"workflow": x.place or i.title, "code": x.text, **_editor(app, x.text, i.runs)} for x in scripts]  # fmt: skip
+        else:
+            row["steps"] = steps(i)
         out.append(row)
     hints = profiles.get(app).build.hints if app != "crm" else []
     extra = []
     if app == "creator":
         extra.append("If the app has no separate Development environment, the builder changes the live app directly: stop and tell the human.")  # fmt: skip
+        extra += [f"The app '{link}' is new. If it is not there, stop and ask the human to import its file: {creator_file.folder(project) / f'{link}.ds'}. "
+                  "If it is there, its file has made most of this already: compare each item with its steps, correct what differs, and record it as done."
+                  for link in plan.new_apps]  # fmt: skip
     return {
         "place": s.place, "start_url": s.start_url, "ends_at": s.expires_at.isoformat(),
         "rules": [*RULES, *extra], "hints": [*hints, *UI_HINTS], "items": out,
         "afterwards": f"Tell the human what was built and what is blocked. They run `copilot verify {project.slug}`, "
                       "check it, and publish it themselves.",
     }  # fmt: skip
+
+
+def _changed(function: str) -> NoSessionError:
+    return NoSessionError(f"the code of {function} changed since the session was started. Ask the human to start it again")  # fmt: skip
+
+
+def _editor(app: str, code: str, name: str) -> dict[str, str]:
+    if profiles.get(app).build.code_editor != "codemirror":
+        return {}
+    return {"place_script": editor.place_script(code, name), "read_script": editor.read_script()}
 
 
 def _crm_steps(item) -> list[str]:
@@ -278,16 +310,13 @@ def record(project: Project, app: str, item_id: str, status: str, seen: str, sav
     if not seen.strip():
         raise ValueError("say what you saw on the page after saving")
     item = next(i for i in plan.items if i.id == item_id)
-    checked = None
-    if item.kind == "app_function" and status == "done":
+    checked, approved = None, s.code.get(item.name if item.kind == "app_function" else item.id)
+    if approved and status == "done":
         if not (saved_code or saved_fingerprint):
-            raise ValueError("read the saved code back from the page and pass it as saved_code, or the result of read_script as saved_fingerprint")  # fmt: skip
-        seen_print = (
-            fingerprint(saved_code)
-            if saved_code
-            else re.sub(r"\s+", "", saved_fingerprint or "").lower()
-        )
-        checked = seen_print == s.code[item.name]
+            several = ", one after the other with a comma" if "," in approved else ""
+            raise ValueError(f"read the saved code back from the page and pass it as saved_code, or the result of read_script as saved_fingerprint{several}")  # fmt: skip
+        read = re.sub(r"\s+", "", saved_fingerprint or "").lower()
+        checked = approved == (fingerprint(saved_code) if saved_code else ",".join(sorted(read.split(","))))  # fmt: skip
         if not checked:
             return {"recorded": False, "problem": "the code on the page is not the approved code. Replace everything in the editor with the approved code in one go (don't type it), save, reload, and read it back"}  # fmt: skip
     row = {"at": datetime.now(UTC).isoformat(timespec="seconds"), "app": app, "account": s.account, "item_id": item_id,

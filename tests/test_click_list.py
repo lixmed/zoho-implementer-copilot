@@ -252,7 +252,7 @@ def test_commands_and_reads_end_with_a_try(project):
     p = parts(shown(project))
     text = p["P-026"]
     assert "`check_in` runs when a request is saved" in text and '| time | "now" |' in text and "`Outcome`" in text  # fmt: skip
-    assert "second time" in text
+    assert "second time" not in text  # it runs when a record is made, so there is no second time
     fill = p["P-027"]
     assert "type a value of an existing record into `Mail`" in fill and "| EmailID | Mail, which tells the records apart |" in fill  # fmt: skip
 

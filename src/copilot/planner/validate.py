@@ -402,16 +402,10 @@ def validate(
                     warn(i.id, f"{message} (planned in an earlier version)")
                 else:
                     (err if level == "error" else warn)(i.id, message)
-        elif isinstance(i, IntegrationItem):
-            from copilot.apps import integrate
+        elif isinstance(i, (IntegrationItem, CommandItem, PullItem)):
+            from copilot.apps import drafts
 
-            for level, message in integrate.check(i, draft.items, org):
-                (err if level == "error" else warn)(i.id, message)
-        elif isinstance(i, (CommandItem, PullItem)):
-            from copilot.apps import commands, pulls
-
-            found = commands.check if isinstance(i, CommandItem) else pulls.check
-            for level, message in found(i, draft.items, org):
+            for level, message in drafts.check(i, draft.items, org):
                 (err if level == "error" else warn)(i.id, message)
         elif isinstance(i, ConnectionItem):
             for s in i.scopes:

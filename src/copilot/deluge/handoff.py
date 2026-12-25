@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 from copilot.deluge.checks import DECL_KEYWORD, FieldCatalog
 from copilot.planner.schema import (
     AppFunctionItem,
+    AppWorkflowItem,
     ConnectionItem,
     FieldItem,
     FunctionItem,
@@ -98,10 +99,12 @@ def plan_for_functions(project: Project) -> Plan:
     return load_plan(project, approved_version(project))
 
 
-def app_place(app: str, where: str) -> str:
+def app_place(app: str, where: str, plan: Plan | None = None) -> str:
     """Where a function is made. Menu names are from Zoho's help pages and change over time."""
     from copilot.apps import profiles
 
+    if plan and app == "creator" and where in plan.new_apps:
+        return f"in the file of the new app, handoff/creator/{where}.ds"
     step = profiles.get(app).build.function_steps[0]
     return step.replace("{where}", where).replace("{app}", where.split("/")[0])
 
@@ -150,30 +153,69 @@ def _title(app: str) -> str:
     return profiles.title(app)
 
 
+def rules_for(plan: Plan, fn: AppFunctionItem) -> list[tuple[AppWorkflowItem, str]]:
+    """What starts it, and when in words."""
+    from copilot.planner.click_list import starts_when
+
+    return [(r, starts_when(r)) for r in plan.items
+            if isinstance(r, AppWorkflowItem) and (r.app, r.runs) == (fn.app, fn.name)]  # fmt: skip
+
+
+def _names(plan: Plan, fn: AppFunctionItem, org: OrgMetadata) -> dict | str:
+    """The fields it can use, by form or module: what is there, and what the plan adds."""
+    from copilot.apps.sides import Side, side
+
+    places = {fn.where}
+    if fn.app == "creator":  # a function belongs to the app, so it sees all its forms
+        places = {i.where for i in plan.items if getattr(i, "app", "") == "creator" and i.where.startswith(f"{fn.where}/")}  # fmt: skip
+        there = [s.apps[fn.where]["forms"] for s in org.apps or [] if s.connection.app == "creator" and fn.where in s.apps]  # fmt: skip
+        places |= {f"{fn.where}/{form}" for forms in there for form in forms or {}}
+    found = {w: side(fn.app, w, plan.items, org) for w in sorted(places)}
+    if not found or all(isinstance(x, str) for x in found.values()):
+        return next((x.lstrip("!") for x in found.values() if isinstance(x, str)), f"no {_title(fn.app)} connected")  # fmt: skip
+    return {w: sorted(x.names) if isinstance(x, Side) else x.lstrip("!") for w, x in found.items()}
+
+
+def _built_by(plan: Plan, fn: AppFunctionItem) -> str:
+    if fn.app == "books":
+        return "the Builder, after approval. Rules that start it are made switched off"
+    if fn.where in plan.new_apps:
+        return "the app's file, which a person imports into Creator"
+    return "hand, or an agent in the browser (no API)"
+
+
+def next_step(project: Project, plan: Plan, fn: FunctionItem | AppFunctionItem) -> str:
+    """After its code was saved."""
+    if isinstance(fn, FunctionItem):
+        return f"Human pushes it to the dev org with: copilot deluge push {project.slug} {fn.name}"
+    if fn.app == "books":
+        return f"The Builder creates it once the plan is approved: copilot apply {project.slug}"
+    steps = f"copilot plan export {project.slug} steps"
+    if fn.where in plan.new_apps:
+        return f"When all functions of '{fn.where}' are saved, this writes the app's file and the steps: {steps}"  # fmt: skip
+    return f"It is placed by hand ({steps}) or in the browser: copilot build start {project.slug} --app {fn.app}"  # fmt: skip
+
+
 def app_brief(plan: Plan, fn: AppFunctionItem, org: OrgMetadata) -> dict:
     connections = [
         c.model_dump(include={"service", "link_name", "scopes"})
         for c in plan.items if isinstance(c, ConnectionItem) and c.link_name in fn.connections
     ]  # fmt: skip
-    setup = next((s for s in org.apps or [] if s.connection.app == fn.app), None)
-    names: object = f"not read: no {_title(fn.app)} connected"
-    if setup is not None and fn.app == "books":
-        names = {"custom_fields": [f.get("api_name") for f in setup.fields.get(fn.where, [])]}
-    elif setup is not None and fn.where in setup.forms:
-        names = {"fields": [f["link_name"] for f in setup.forms[fn.where]["fields"] or []]}
-    elif setup is not None and fn.app == "creator" and fn.where in setup.apps:
-        names = {"forms": sorted(setup.apps[fn.where]["forms"] or {})}
+    from copilot.apps import drafts
+
+    draft = [i.id for i in plan.items if i.kind in drafts.KINDS and i.function == fn.name]
     return {
         "plan_version": plan.version, "function": fn.model_dump(), "app": fn.app,
-        "place": app_place(fn.app, fn.where), "names_in_the_app": names,
+        "place": app_place(fn.app, fn.where, plan), "names_in_the_app": _names(plan, fn, org),
+        "started_by": [{"id": r.id, "on": r.where, "when": starts} for r, starts in rules_for(plan, fn)],
         "connections": connections,
+        **({"first_version": f"draft_integration(project, '{draft[0]}') writes it"} if draft else {}),
         "conventions": (
             f"Write the body of a {_title(fn.app)} function. Look up how it receives its "
             f"input in Zoho's docs first: search_deluge_docs('custom function', '{fn.app}'). Use only the "
             "names listed here, a connection for every call outside, info logs, no ids or emails."
         ),
-        "built_by": "the Builder, after approval (never attached to a workflow)" if fn.app == "books"
-        else "hand, from the handoff pack (no API)",
+        "built_by": _built_by(plan, fn),
     }  # fmt: skip
 
 
@@ -206,16 +248,17 @@ def brief(project: Project, name: str, org: OrgMetadata) -> dict:
 
 def render_header(plan: Plan, fn: FunctionItem | AppFunctionItem) -> str:
     if isinstance(fn, AppFunctionItem):
-        built = "by the Builder (copilot apply)" if fn.app == "books" else "by hand: no API"
+        started = [f"  Started by  : {r.id} '{r.title}': {starts}" for r, starts in rules_for(plan, fn)]  # fmt: skip
         return "\n".join([
             HEADER_START,
             f"  Function    : {fn.name}   (plan {fn.id}, v{plan.version})",
             f"  App         : {_title(fn.app)}, {fn.where}",
             f"  Purpose     : {fn.purpose}",
-            f"  Where       : {app_place(fn.app, fn.where)}",
+            f"  Where       : {app_place(fn.app, fn.where, plan)}",
             f"  Runs when   : {fn.runs_when}",
+            *started,
             "  Connections : " + (", ".join(fn.connections) or "none"),
-            f"  Created     : {built}. NOT attached to anything automatically.",
+            f"  Created by  : {_built_by(plan, fn)}.",
             HEADER_END,
         ])  # fmt: skip
     triggers = triggers_for(plan, fn)

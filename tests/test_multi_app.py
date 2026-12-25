@@ -332,7 +332,7 @@ def test_handoff_pack_for_creator_and_people(project, capsys):
 def test_mcp_brief_and_setup_for_other_apps(project):
     approved(project)
     brief = mcp.get_function_brief(project.slug, "verify_deal")["data"]
-    assert brief["app"] == "books" and "cf_deal_id" in brief["names_in_the_app"]["custom_fields"]
+    assert brief["app"] == "books" and "cf_deal_id" in brief["names_in_the_app"]["invoice"]
     assert mcp.get_app_setup("people", "Onboarding")["data"]["setup"][0]["link_name"] == "Deal_Name"
     out = mcp.save_deluge(project.slug, "remind_agent", 'info "reminder";', [])
     assert out["saved"] and "remind_agent.dg" in out["saved"]

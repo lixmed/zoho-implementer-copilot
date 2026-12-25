@@ -12,7 +12,7 @@ from datetime import datetime
 
 from pydantic import BaseModel
 
-from copilot.apps import profiles, service
+from copilot.apps import commands, drafts, profiles, service
 from copilot.apps.creator_app import App
 from copilot.apps.links import Link, titles
 from copilot.apps.setup import AppSetup, ds_files
@@ -25,7 +25,7 @@ IN_CODE = ("done", "built, to try out")
 
 
 class Planned(BaseModel):
-    """An integration of the project's plan."""
+    """What the project's plan sends to another app, reads from it, or makes happen there."""
 
     id: str
     title: str
@@ -104,9 +104,8 @@ def _crm_name(project: Project) -> str:
 
 
 def planned(project: Project) -> tuple[list[Planned], int | None]:
-    """The integrations of the plan, and how far each one is."""
+    """What the plan sends, reads or does between apps, and how far each one is."""
     from copilot.planner import store
-    from copilot.planner.schema import IntegrationItem
     from copilot.projects.status import STATE_LABEL, status
 
     if not store.versions(project):
@@ -116,7 +115,7 @@ def planned(project: Project) -> tuple[list[Planned], int | None]:
     states = {i.item_id: i.state for i in s.items}
     code = {i.function: i.state for i in s.items if i.kind in ("function", "app_function")}
 
-    def state(i: IntegrationItem) -> str:
+    def state(i) -> str:
         if s.approved != plan.version:
             return "planned, not approved yet"
         if states.get(i.id) in ("answer", "problem", "done"):
@@ -124,12 +123,22 @@ def planned(project: Project) -> tuple[list[Planned], int | None]:
         built = code.get(i.function, "write_code")
         return "built, to try out" if built == "done" else STATE_LABEL[built]
 
-    does = {"create": "creates", "update": "updates", "update_or_create": "updates or creates"}
+    verbs = {"create": "creates", "update": "updates", "update_or_create": "updates or creates"}
+
+    def does(i) -> tuple[str, str]:
+        """The verb, and what it is about in the other app."""
+        if i.kind == "integration":
+            return verbs[i.action], i.target_where
+        if i.kind == "pull":
+            return "is copied into" if i.mode == "sync" else "fills in", i.target_where
+        op = commands.operations(i.target_app).get(i.operation)
+        return "tells", f"to {op.does.split('. ')[0] if op else i.operation}"
+
     return [
         Planned(id=i.id, title=i.title, event=i.event, source_app=profiles.short(i.source_app), source=i.source_where,
-                does=does[i.action], target_app=profiles.short(i.target_app), target=i.target_where,
+                does=does(i)[0], target_app=profiles.short(i.target_app), target=does(i)[1],
                 function=i.function, state=state(i))
-        for i in plan.items if isinstance(i, IntegrationItem)
+        for i in plan.items if i.kind in drafts.KINDS
     ], plan.version  # fmt: skip
 
 

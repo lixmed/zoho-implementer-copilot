@@ -7,6 +7,8 @@ used twice: a person can follow them (copilot.planner.click_list), and an agent 
 
 from __future__ import annotations
 
+from typing import NamedTuple
+
 from copilot.apps import conditions, profiles
 from copilot.apps.sides import name_of
 from copilot.browser.editor import is_function
@@ -148,18 +150,35 @@ def rule_steps(i: AppWorkflowItem, code: str | None) -> list[str]:
     if code is None:
         return [f"The code of `{i.runs}` is not saved yet: write it with the write_deluge prompt.",
                 *(s for step in raw if (s := fill(step, i, script="the one that calls it", moment="Successful form submission")))]  # fmt: skip
-    from copilot.apps.creator_file import call, started
-
-    if group != "record":
-        return [s for step in raw if (s := fill(step, i, script=_script(call(i, code), i.runs)))]
-    out = []
-    for event, moment, lines in started(i, code):
-        words = {"on add": "Created", "on edit": "Edited", "on add or edit": "Created or Edited", "on delete": "Deleted"}  # fmt: skip
-        screen = "Validations on form submission" if moment == "on validate" else "Successful form submission"  # fmt: skip
-        out += [s for step in raw if (s := fill(step, i, event=words[event], moment=screen, script=_script(lines, i.runs)))]  # fmt: skip
-    return out
+    return [s for x in scripts(i, code) for step in raw
+            if (s := fill(step, i, event=x.event, moment=x.moment, script=_shown(x.text, i.runs)))]  # fmt: skip
 
 
-def _script(lines: list[str], function: str) -> str:
-    text = " ".join(x.strip() for x in lines)
-    return f"`{text}`" if len(lines) < 5 else f"the saved code of `{function}`, below its header"
+class Script(NamedTuple):
+    """What a workflow in Creator runs."""
+
+    event: str  # as on the screen. Empty for buttons and schedules
+    moment: str
+    text: str
+    starts: str  # as an exported app says it: "on add", "button", "daily"
+
+    @property
+    def place(self) -> str:
+        return ", ".join(x for x in (self.event, self.moment) if x)
+
+
+def scripts(i: AppWorkflowItem, code: str) -> list[Script]:
+    """A rule becomes one workflow, or two: a new record has no old values to compare with."""
+    from copilot.apps.creator_file import REPEATS, call, started
+
+    if i.trigger in ("field_input", "button", "schedule"):
+        starts = {"field_input": "on add or edit", "button": "button"}.get(i.trigger) or REPEATS.get(i.every, i.every)  # fmt: skip
+        return [Script("", "", "\n".join(call(i, code)), starts)]
+    events = {"on add": "Created", "on edit": "Edited", "on add or edit": "Created or Edited", "on delete": "Deleted"}  # fmt: skip
+    moments = {"on validate": "Validations on form submission", "on success": "Successful form submission"}  # fmt: skip
+    return [Script(events[e], moments[m], "\n".join(lines), e) for e, m, lines in started(i, code)]
+
+
+def _shown(text: str, function: str) -> str:
+    lines = text.split("\n")
+    return f"`{' '.join(x.strip() for x in lines)}`" if len(lines) < 5 else f"the saved code of `{function}`, below its header"  # fmt: skip
