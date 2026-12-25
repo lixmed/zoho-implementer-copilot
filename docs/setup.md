@@ -65,6 +65,8 @@ In the Claude desktop app (Code tab) there is often no `claude` command. The app
 ```
 Then open the folder in a new session. Claude Code asks once whether it may use a server from such a file.
 
+On Windows, run `copilot workspace set`, `connect`, `connect-app` and `orgs remove` in your own PowerShell or in the app's Terminal panel, not through Claude. What Claude's own commands write into `AppData` can end up in a private copy that only the app sees, and then Claude and your PowerShell work with different settings.
+
 Say what you want in plain words:
 - *"Plan acme-realty/phase-1."* or *"The client sent a new mail for acme-realty/phase-1. What changes?"*
 - *"Write the functions of acme-realty/phase-1."*
