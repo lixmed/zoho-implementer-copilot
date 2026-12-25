@@ -13,7 +13,7 @@ uv run copilot project ingest acme-realty/phase-1
 
 `project ingest` shows the sentences it found, what was left out, and which files nobody could read. Which files it reads, and how, is in [client files](client-files.md).
 
-Then in Claude Code (with the MCP server added, see setup.md), use the **`plan_project`** prompt, or just say:
+Then in Claude (with the MCP server added, see [setup](setup.md#6-use-it-with-claude)), say this, or use the **`plan_project`** prompt:
 > "Draft the implementation plan for acme-realty/phase-1."
 
 Claude reads the requirements and org metadata, drafts the plan, runs `check_plan` until it's clean, then calls `save_plan`.

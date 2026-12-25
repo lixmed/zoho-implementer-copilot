@@ -54,11 +54,23 @@ Add `--allow-writes` for Deluge push and the Builder. Zoho then asks **a second 
 
 Orgs connected before signed approvals existed must be connected again. The old token, which could both read and write, is revoked when you do.
 
-## 6. Use it from Claude Code
+## 6. Use it with Claude
+In a terminal, from the folder your client projects are in:
 ```powershell
 claude mcp add zoho-copilot -- copilot serve
 ```
-Then, for example: *"List my Zoho orgs and show the custom fields on Leads."* or use the `plan_project` and `write_deluge` prompts.
+In the Claude desktop app (Code tab) there is often no `claude` command. The app [reads the same settings](https://code.claude.com/docs/en/desktop#shared-configuration), so put this into a file `.mcp.json` in that folder, with the full path of the program (`(Get-Command copilot).Source` shows it):
+```json
+{"mcpServers": {"zoho-copilot": {"command": "C:/Users/you/.local/bin/copilot.exe", "args": ["serve"]}}}
+```
+Then open the folder in a new session. Claude Code asks once whether it may use a server from such a file.
+
+Say what you want in plain words:
+- *"Plan acme-realty/phase-1."* or *"The client sent a new mail for acme-realty/phase-1. What changes?"*
+- *"Write the functions of acme-realty/phase-1."*
+- *"What breaks if we remove the Negotiation stage from deals?"*
+
+The server gives Claude the steps for each of these (`get_guide`). The prompts `plan_project`, `write_deluge`, `build_in_browser`, `impact_review`, `presale_scope` and `client_documents` hold the same steps, for programs that offer prompts.
 
 For extra protection, add the [deny rules](security-model.md#extra-protection-claude-code-deny-rules) to your Claude Code settings.
 

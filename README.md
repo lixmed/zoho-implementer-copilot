@@ -128,10 +128,12 @@ copilot connect --name "My Dev Org" --env developer
 ```
 `copilot status` shows where every client project stands, and the next step for each.
 
-Then add it to Claude Code:
+Then add it to Claude Code (in the desktop app, [without that command](docs/setup.md#6-use-it-with-claude)):
 ```powershell
 claude mcp add zoho-copilot -- copilot serve
 ```
+and say in plain words what you want: *"Plan acme-realty/phase-1."*
+
 Step-by-step guide: [docs/setup.md](docs/setup.md). Testing for free: [docs/testing.md](docs/testing.md).
 
 ## Status
