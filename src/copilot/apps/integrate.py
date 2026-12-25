@@ -164,12 +164,16 @@ def custom_field_scopes(where: str) -> set[str]:
     return {"ZohoBooks.settings.READ", *([f"{doc.scope}.UPDATE"] if doc else [])}
 
 
+_PREDICTED = "the app itself names the fields this plan makes, so these names are only predicted"  # fmt: skip
+
+
 class _Check:
     """One integration, compared with the setup of both apps."""
 
     def __init__(self, it: IntegrationItem, items: list, org):
         self.it, self.items, self.org = it, items, org
         self.out: list[tuple[str, str]] = []
+        self.predicted: list[str] = []  # names of fields that don't exist yet
         self.from_title, self.to_title = profiles.title(it.source_app), profiles.title(it.target_app)  # fmt: skip
 
     def error(self, text: str) -> None:
@@ -294,7 +298,7 @@ class _Check:
         info, end = source.fields.get(base), "source" if where == self.it.source_where else "line"
         if info is None:
             return self.unknown(end, base, source, where)
-        self.guessed(end, base, source)
+        self.guessed(base, source)
         why = None
         if info.kind == "file":
             why = f"'{base}' is a file: generated code can't send it"
@@ -329,7 +333,7 @@ class _Check:
             return None
         info = target.fields.get(name)
         if info:
-            self.guessed("target", name, target)
+            self.guessed(name, target)
         if name == "ID" and self.it.target_app == "creator":
             self.error("Creator gives every record its ID: it can't be filled")
         elif info is None:
@@ -346,14 +350,18 @@ class _Check:
             return info
         return None
 
-    def guessed(self, end: str, name: str, where_from: Side) -> None:
-        if name in where_from.planned:
-            self.warning(f"{end} field '{name}' is new in this plan. The app decides its real name: check it after it was created")  # fmt: skip
+    def guessed(self, name: str, where_from: Side) -> None:
+        """One warning for all fields that the plan makes and the app names."""
+        if name not in where_from.planned or name in self.predicted:
+            return
+        self.out = [x for x in self.out if not x[1].startswith(_PREDICTED)]
+        self.predicted.append(name)
+        self.warning(f"{_PREDICTED}: {', '.join(self.predicted)}. `copilot apply` compares them in Books, elsewhere look after they were made")  # fmt: skip
 
     def unknown(self, end: str, name: str, where_from: Side, where: str) -> bool:
         """Says what is known about a field that was not found. False: it can't be right."""
         if name in where_from.planned:
-            self.guessed(end, name, where_from)
+            self.guessed(name, where_from)
         elif where_from.complete or name.startswith("cf_"):
             self.error(f"{end} field '{name}' does not exist on '{where}'")
             return False

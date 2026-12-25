@@ -23,6 +23,7 @@ import httpx
 from copilot.audit.log import AuditLog
 from copilot.auth import keys
 from copilot.auth.keys import UnlockedKey
+from copilot.changes import books as in_books
 from copilot.changes.build import (
     APP_KINDS,
     ChangeSet,
@@ -36,6 +37,7 @@ from copilot.orgs.registry import NO_CRM, WRITABLE_ENVS, OrgRegistry, shown
 from copilot.orgs.session import open_read_client
 from copilot.orgs.write_access import Unlock, open_write_client
 from copilot.planner.store import ApprovedPlan, NotApprovedError, require_approved_plan
+from copilot.planner.validate import APP_ITEMS
 from copilot.projects.workspace import Project
 from copilot.zoho.client import ZohoAPIError
 from copilot.zoho.write import ZohoWriteClient, ZohoWriteResult
@@ -144,7 +146,7 @@ def _approved(project: Project) -> ApprovedPlan:
 
 def _app_args(project: Project, plan, http) -> dict:
     """The setup of the project's Books, only if the plan builds something there."""
-    if not any(i.kind in ("app_field", "app_function") and i.app == "books" for i in plan.items):
+    if not any(isinstance(i, APP_ITEMS) and i.app == "books" for i in plan.items):
         return {}
     from copilot.apps import service as linked
     from copilot.deluge import handoff
@@ -249,24 +251,23 @@ def _retire(w: ZohoWriteClient, live: LiveOrg, req: dict) -> ZohoWriteResult:
     return w.patch_layout(req["module"], req["layout_id"], layout)
 
 
-def _dispatch(w: ZohoWriteClient, live: LiveOrg, op: Operation, req: dict, books: dict | None = None) -> ZohoWriteResult:  # fmt: skip
-    k = op.kind
-    if k in ("books_field", "books_function"):
-        from copilot.apps.write import created_id
+def _find_rule(slug: str, http) -> Callable[[str, str], str | None]:
+    """The id of a rule in Books, by its name. Read with the connection that can only read."""
 
-        writer = (books or {})[req["app"]]
-        res = (
-            writer.create_field(req["body"])
-            if k == "books_field"
-            else writer.create_function(req["body"])
-        )
-        if res.ok:
-            new_id, api_name = created_id(res, "field" if k == "books_field" else "function")
-            if not new_id:
-                return ZohoWriteResult(status="error", code="NO_ID", message="created, but Zoho's answer has no id: check it in Books")  # fmt: skip
-            op.undo |= {"api_name": api_name, "entity": req["entity"], "app": req["app"]}
-            return ZohoWriteResult(status="success", details={"id": new_id})
-        return res
+    def find(name: str, entity: str) -> str | None:
+        from copilot.apps.connection import open_app
+
+        rows = open_app(slug, http)[1].books_list("/books/v3/settings/workflows", "workflows")
+        ids = [r.get("workflow_id") for r in rows if (r.get("workflow_name"), r.get("entity")) == (name, entity)]  # fmt: skip
+        return str(ids[0]) if ids and ids[0] else None
+
+    return find
+
+
+def _dispatch(w: ZohoWriteClient, live: LiveOrg, op: Operation, req: dict, books: dict | None = None, http=None) -> ZohoWriteResult:  # fmt: skip
+    k = op.kind
+    if k in APP_KINDS:
+        return in_books.run((books or {})[req["app"]], op, req, _find_rule(req["app"], http))
     if k == "picklist_retire":
         return _retire(w, live, req)
     if k == "create_module":
@@ -361,7 +362,7 @@ def apply(
             op.status = "not_run"
             continue
         try:
-            res = _dispatch(writer, live, op, _resolve(op.request, created), books)
+            res = _dispatch(writer, live, op, _resolve(op.request, created), books, http)
         except Exception as exc:  # noqa: BLE001 (network errors etc. must stop the run cleanly)
             res = ZohoWriteResult(status="error", code=type(exc).__name__, message=str(exc))
         if res.ok:
@@ -369,6 +370,8 @@ def apply(
             op.created_id = _created_id(res)
             if op.created_id:
                 created[op.op_id] = op.created_id
+            if res.get("stop"):  # it is there and can be rolled back, but nothing may build on it
+                op.error, failed = res["stop"], True
         else:
             op.status, failed = "failed", True
             op.error = f"{res.get('code')}: {res.get('message')}"
@@ -419,20 +422,8 @@ def describe_rollback(cs: ChangeSet, hard: bool) -> str:
             what = f"DELETE workflow action '{name}'" if hard else f"leave unused action '{name}'"
         elif k == "create_module":
             what = f"module {op.module}: Zoho has no API to delete it, do it by hand"
-        elif k == "books_field":
-            name = f"Books {req['entity']}.{req['body']['label']}"
-            what = (
-                f"DELETE field {name} and ALL its data"
-                if hard
-                else f"switch off field {name} (data kept)"
-            )
-        elif k == "books_function":
-            name = req["body"]["function_name"]
-            what = (
-                f"DELETE Books function '{name}'"
-                if hard
-                else f"leave Books function '{name}' (it is not attached to anything)"
-            )
+        elif k in APP_KINDS:
+            what = in_books.describe(op, hard)
         else:
             what = f"undo: {op.summary}"
         out.append(f"  - {what}")
@@ -483,7 +474,7 @@ def rollback(
             res = ZohoWriteResult(status="error", code=type(exc).__name__, message=str(exc))
         if res is None:
             op.status = "manual"
-            op.error = "no API to undo this; see the handoff checklist"
+            op.error = in_books.BY_HAND.get(op.kind, "no API to undo this; see the handoff checklist")  # fmt: skip
         elif res.ok:
             op.status = "rolled_back"
         else:
@@ -515,15 +506,8 @@ def _keep_list_patch(
 
 def _undo(w: ZohoWriteClient, live: LiveOrg, op: Operation, hard: bool, books: dict | None = None) -> ZohoWriteResult | None:  # fmt: skip
     k, mod = op.kind, op.module
-    if k == "books_field":
-        writer = (books or {})[op.request["app"]]
-        if hard:
-            return writer.delete_field(op.created_id, op.request["entity"])
-        if not op.undo.get("api_name"):
-            return None  # Zoho did not say its api name: switch it off by hand
-        return writer.set_field_active(op.undo["api_name"], op.request["entity"], False)
-    if k == "books_function":
-        return (books or {})[op.request["app"]].delete_function(op.created_id) if hard else _OK
+    if k in APP_KINDS:
+        return in_books.undo((books or {})[op.request["app"]], op, hard)
     if k == "create_module":
         return None  # Zoho has no module delete API
     if k == "create_field":

@@ -13,6 +13,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from copilot.changes import books
 from copilot.changes.live import LiveOrg
 from copilot.orgs.registry import shown
 from copilot.planner.schema import (
@@ -23,19 +24,20 @@ from copilot.planner.schema import (
     Plan,
     WorkflowItem,
 )
+from copilot.planner.validate import APP_ITEMS
 
 OpKind = Literal[
     "create_module", "create_field", "picklist_add", "picklist_rename", "picklist_retire",
     "place_field", "create_field_update", "create_task", "create_workflow",
-    "books_field", "books_function",
+    "books_module", "books_field", "books_function", "books_workflow",
 ]  # fmt: skip
-APP_KINDS = ("books_field", "books_function")
+APP_KINDS = books.KINDS
 
 
 def needs_crm(plan: Plan) -> list[str]:
     """Items this tool builds and checks in CRM, so the project needs a CRM org for them."""
     return [i.id for i in plan.items
-            if plan.delivery.get(i.id) == "api" and i.kind not in ("app_field", "app_function")]  # fmt: skip
+            if plan.delivery.get(i.id) == "api" and not isinstance(i, APP_ITEMS)]  # fmt: skip
 
 
 OpStatus = Literal[
@@ -378,54 +380,6 @@ class _Builder:
         )
 
 
-def _books(b: _Builder, items: list, apps: list | None, code_of) -> None:
-    """Books fields and functions, after everything in CRM. Already there by name: skipped."""
-    setups = [s for s in apps or [] if s.connection.app == "books"]
-    for it in items:
-        if it.kind not in ("app_field", "app_function") or it.app != "books":
-            continue
-        if not setups:
-            b.error(
-                it.id, "no Zoho Books connected to this project (copilot project link --app ...)"
-            )
-            continue
-        s = setups[0]
-        req = {"app": s.connection.slug, "account": s.connection.account, "entity": it.where}
-        if it.kind == "app_field":
-            if any(
-                f.get("label", "").strip().casefold() == it.label.strip().casefold()
-                for f in s.fields.get(it.where, [])
-            ):
-                b.skip(it.id, f"Books already has a field '{it.label}' on {it.where}")
-                continue
-            body = {"label": it.label, "data_type": it.data_type, "entity": it.where, "show_on_pdf": False,
-                    "is_mandatory": it.required}  # fmt: skip
-            if it.options:
-                body["values"] = [
-                    {"name": o, "order": n, "is_active": True} for n, o in enumerate(it.options, 1)
-                ]
-            b.add(it.id, "books_field", f"books:{it.where}", f"Books ({s.connection.name}): create field {it.where}.{it.label} ({it.data_type})",
-                  req | {"body": body})  # fmt: skip
-        else:
-            if any(f.api_name == it.name for f in s.functions):
-                b.skip(it.id, f"Books already has a function '{it.name}'")
-                continue
-            code = code_of(it.name)
-            if code is None:
-                b.error(it.id, f"no saved code for {it.name}: save it first (save_deluge)")
-                continue
-            body = {
-                "function_name": it.name,
-                "entity": it.where,
-                "language": "deluge",
-                "script": code,
-                "description": it.purpose[:100],
-                "is_execute": False,
-            }  # never run it on saving
-            b.add(it.id, "books_function", f"books:{it.where}", f"Books ({s.connection.name}): create function {it.name} on {it.where} (not attached)",
-                  req | {"body": body})  # fmt: skip
-
-
 def build_changeset(
     plan: Plan,
     live: LiveOrg,
@@ -443,10 +397,11 @@ def build_changeset(
     api_items = [i for i in plan.items if plan.delivery.get(i.id) == "api"]
     for i in plan.items:
         if plan.delivery.get(i.id) != "api":
+            steps = "no API, see the steps (copilot plan export)"
             why = (
                 "waiting on a client decision"
                 if plan.delivery.get(i.id) == "decision"
-                else "no API; handoff pack"
+                else (steps if isinstance(i, APP_ITEMS) else "no API; handoff pack")
             )
             cs.handoff.append(Skipped(item_id=i.id, reason=f"{i.kind}: {why}"))
     order = (ModuleItem, FieldItem, PicklistChangeItem, LayoutItem, WorkflowItem)
@@ -456,9 +411,9 @@ def build_changeset(
         for it in api_items:
             if type(it) is cls:
                 handlers[cls](it)
-    _books(b, api_items, apps, code_of)
+    books.build(b, api_items, apps, code_of)
     for it in api_items:
-        if not isinstance(it, order) and it.kind not in ("app_field", "app_function"):
+        if not isinstance(it, (*order, *APP_ITEMS)):
             cs.handoff.append(
                 Skipped(
                     item_id=it.id, reason=f"{it.kind}: applied elsewhere (e.g. copilot deluge push)"

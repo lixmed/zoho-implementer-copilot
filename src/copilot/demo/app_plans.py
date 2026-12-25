@@ -44,6 +44,7 @@ LEAVE_DESK = {
     "items": [
         _item("connection", "P-001", "Connection to Zoho People", "6", service="Zoho People", connection_name="People", link_name="people_conn",
               scopes=[{"scope": "ZOHOPEOPLE.forms.READ", "reason": "read the employees"},
+                      {"scope": "ZOHOPEOPLE.forms.CREATE", "reason": "add a leave"},
                       {"scope": "ZOHOPEOPLE.leave.READ", "reason": "the ids of the leave types"},
                       {"scope": "ZOHOPEOPLE.leave.UPDATE", "reason": "cancel a leave"},
                       {"scope": "ZOHOPEOPLE.attendance.ALL", "reason": "check colleagues in"}]),
@@ -94,4 +95,68 @@ LEAVE_DESK = {
     ],
     "questions": [],
     "out_of_scope": [{"unit_id": "brief:1", "reason": "the reason for the app, nothing to build", "nothing_asked": True}],
+}  # fmt: skip
+
+
+# ---------------------------------------------------------------- a custom module in Books
+
+CONTRACTS_BRIEF = """\
+- We keep our service contracts in a spreadsheet, and we want them in Zoho Books next to the invoices.
+- A contract belongs to a customer, and opening the customer should show their contracts.
+- When a contract is signed, its first invoice should be there as a draft with the customer, the start date and the fee.
+- The invoice should show which contract it belongs to.
+- The customer should show how their contract stands.
+- When a contract ends early, its invoice should become void.
+"""
+
+_CONTRACT = "cm_contract"
+
+
+def _contract_rule(id_: str, title: str, source: str, runs: str, *stage: str) -> dict:
+    return _item("app_workflow", id_, title, source, app="books", where=_CONTRACT, trigger="create_or_edit", on_fields=["cf_stage"], runs=runs,
+                 conditions=[{"field": "cf_stage", "comparator": "equal", "value": s} for s in stage])  # fmt: skip
+
+
+def _contract_function(id_: str, title: str, source: str, name: str, purpose: str) -> dict:
+    return _item("app_function", id_, title, source, app="books", where=_CONTRACT, name=name, purpose=purpose,
+                 runs_when="the stage of a contract changes", connections=["books_conn"])  # fmt: skip
+
+
+CONTRACTS = {
+    "summary": "Contracts become a module of their own in Zoho Books, linked to customers and services. A signed contract makes its first "
+    "invoice as a draft, the customer shows the stage of the contract, and a contract that ends voids its invoice.",
+    "items": [
+        _item("connection", "P-001", "Books talks to itself", "3", service="Zoho Books", connection_name="Books", link_name="books_conn",
+              scopes=[{"scope": "ZohoBooks.custommodules.ALL", "reason": "read and update contracts"},
+                      {"scope": "ZohoBooks.invoices.CREATE", "reason": "make and void invoices"},
+                      {"scope": "ZohoBooks.contacts.UPDATE", "reason": "show the stage on the customer"}]),
+        _item("app_module", "P-002", "Contracts", "1 2", app="books", where=_CONTRACT, label="Contract", plural="Contracts", record_name="Contract No.",
+              fields=[_field("Customer", "lookup", lookup_to="contact", related_list="Contracts", required=True),
+                      _field("Stage", "dropdown", options=["Draft", "Signed", "Ended"], default="Draft", required=True),
+                      _field("Service", "lookup", lookup_to="item", required=True),
+                      _field("Fee", "amount", required=True), _field("Starts On", "date"), _field("Invoice ID", "string"),
+                      _field("Invoice Result", "string"), _field("Customer Result", "string"), _field("End Result", "string")],
+              acceptance_test="A contract made for Acme is listed when you open Acme"),
+        _item("app_field", "P-003", "Contract on the invoice", "4", app="books", where="invoice", label="Contract No", data_type="string"),
+        _item("app_field", "P-004", "Contract stage on the customer", "5", app="books", where="contact", label="Contract Stage", data_type="string"),
+        _item("integration", "P-005", "A signed contract makes an invoice", "3 4", source_app="books", source_where=_CONTRACT, event="a contract is signed",
+              target_app="books", target_where="invoice", function="sign_contract", connection="books_conn", store_id_in="cf_invoice_id",
+              result_in="cf_invoice_result", mapping=_map(customer_id="cf_customer", date="cf_starts_on", cf_contract_no="record_name"),
+              lines={"target": "line_items", "mapping": _map(item_id="cf_service", description="record_name", rate="cf_fee", quantity="=1")},
+              acceptance_test="Signing a contract makes one draft invoice, with its number on it"),
+        _contract_function("P-006", "Makes the invoice", "3", "sign_contract", "make the first invoice of a contract"),
+        _contract_rule("P-007", "Signed contracts", "3", "sign_contract", "Signed"),
+        _item("integration", "P-008", "The customer shows the stage", "5", source_app="books", source_where=_CONTRACT, event="the stage changes",
+              target_app="books", target_where="contact", action="update", function="show_stage", connection="books_conn", store_id_in="cf_customer",
+              result_in="cf_customer_result", mapping=_map(cf_contract_stage="cf_stage"), acceptance_test="The customer shows Signed after signing"),
+        _contract_function("P-009", "Writes the stage on the customer", "5", "show_stage", "show the stage of a contract on its customer"),
+        _contract_rule("P-010", "Stage of a contract", "5", "show_stage"),
+        _item("command", "P-011", "An ended contract voids its invoice", "6", source_app="books", source_where=_CONTRACT, event="a contract ends",
+              target_app="books", operation="void_invoice", function="end_contract", connection="books_conn", result_in="cf_end_result",
+              mapping=_map(record="cf_invoice_id"), acceptance_test="Ending a contract voids its invoice, and only that one"),
+        _contract_function("P-012", "Voids the invoice", "6", "end_contract", "void the invoice of a contract that ended"),
+        _contract_rule("P-013", "Ended contracts", "6", "end_contract", "Ended"),
+    ],
+    "questions": [],
+    "out_of_scope": [],
 }  # fmt: skip

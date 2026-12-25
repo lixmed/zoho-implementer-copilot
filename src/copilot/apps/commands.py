@@ -14,7 +14,7 @@ import re
 from copilot.apps import integrate, profiles
 from copilot.apps.codegen import search
 from copilot.apps.deluge_text import attempt, block, invoke, quoted, when
-from copilot.apps.sides import FINANCE, FieldInfo, Side, account, host
+from copilot.apps.sides import FINANCE, FieldInfo, Side, account, an, host
 from copilot.apps.start_record import NOW, StartRecord
 from copilot.planner.schema import CommandItem, PullItem, ValueMap
 
@@ -109,7 +109,7 @@ class _Check(integrate._Check):
         """An id has to be one of the target app."""
         it = self.it
         base = self.source.fields.get(m.source.partition(".")[0]) if self.source else None
-        wants = spec.means or f"the id of a {spec.of} in {self.to_title}"
+        wants = spec.means or f"the id of {an(spec.of)} in {self.to_title}"
         if self.is_id(m.source, self.source):
             if it.source_app != it.target_app:
                 self.error(f"'{m.source}' is an id in {self.from_title}, but '{m.target}' is {wants}. Keep that id in a text field and map it")  # fmt: skip

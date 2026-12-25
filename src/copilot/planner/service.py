@@ -47,7 +47,7 @@ def org_metadata(
 
 def _filled(items: Iterable) -> set[str]:
     """CRM modules in which an integration creates records."""
-    out = set()
+    out = {i.target_where for i in items if i.kind == "pull" and i.mode == "sync" and i.target_app == "crm"}  # fmt: skip
     for i in items:
         if i.kind == "integration" and i.action != "update":
             finds = [m.find for m in i.mapping if m.find and m.find.if_missing == "create"]

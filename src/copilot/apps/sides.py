@@ -135,6 +135,11 @@ def planned_names(label: str) -> set[str]:
     return {word, f"cf_{word.lower()}"}
 
 
+def an(text: str) -> str:
+    """'an invoice', 'a contact'."""
+    return f"{'an' if text[:1].lower() in 'aeiou' else 'a'} {text}"
+
+
 def name_of(app: str, f: AppField) -> str:
     """The name of a new field. Creator takes ours, the others make their own from the label."""
     word = re.sub(r"\W+", "_", f.label.strip()).strip("_")

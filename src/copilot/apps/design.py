@@ -101,6 +101,9 @@ def _books_field(app, where, f, items, org, in_file, inside) -> Found:
         out.append(("error", f"'{f.label}': fields in Books have no columns"))
     if f.data_type == "formula" and not f.formula:
         out.append(("error", f"'{f.label}' needs `formula`"))
+    elif f.data_type == "formula":
+        out.append(("warning", f"'{f.label}': Books also wants to know what the formula gives (a text, a number, a date), and a plan can't say that. "
+                    "If Books refuses the field, make it by hand"))  # fmt: skip
     if f.data_type == "lookup" and not f.lookup_to:
         out.append(("error", f"'{f.label}' needs `lookup_to`: contact, item, invoice or a custom module"))  # fmt: skip
     elif f.lookup_to and f.data_type != "lookup":
