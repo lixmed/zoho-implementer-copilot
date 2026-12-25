@@ -57,8 +57,11 @@ Level 1 deliberately requests **no `ZohoCRM.modules.*` scope**, so the tool cann
 | Books: create custom function | ❓ | `POST /books/v3/integrations/customfunctions` | `ZohoBooks.settings.CREATE` | Unlisted spec file. Sent with `is_execute: false`. The answer is described only as "object" |
 | People forms | ✅ | `GET https://people.zoho.com/people/api/forms` | `ZOHOPEOPLE.forms.READ` (the page says `form.READ`) | 30 calls per minute |
 | People fields | ✅ | `GET .../people/api/forms/{formLinkName}/components` | same | Lookups include record values (dropped by the tool) |
+| Books: create custom module | ❓ | `POST /books/v3/settings/modules` | `ZohoBooks.settings.CREATE` | Unlisted spec file (checked 2026-12-25). `DELETE` removes the module with all its records. Premium or higher |
+| Books: create workflow rule | ❓ | `POST /books/v3/settings/workflows` | `ZohoBooks.settings.CREATE` | Unlisted spec file. It can't be created switched off, so `POST …/{id}/inactive` follows at once. The shape of criteria isn't described |
 | People: create fields or functions | ❌ | none found | | Handoff steps only |
-| Creator: create forms or fields | ❌ | none | | Handoff steps only |
+| People: add or cancel a leave, check in and out | ✅ | [add leave](https://www.zoho.com/people/api/add-leave.html), [cancel leave](https://www.zoho.com/people/api/v3/leave-tracker/cancel-leave.html), [attendance](https://www.zoho.com/people/api/attendance-checkin-checkout.html) | in the client's Deluge connection | Only generated code calls them, never this tool |
+| Creator: create forms or fields | ❌ REST API | none | | Two other ways: Zoho's own [Creator MCP](https://help.zoho.com/portal/en/kb/creator/developer-guide/agents/articles/zoho-creator-mcp) lists tools for apps, forms, fields and buttons (its page names none for workflows or functions; not tried here), and the UI [imports an app from a `.ds` file](https://help.zoho.com/portal/en/kb/creator/developer-guide/creating-applications/create-applications/articles/create-an-application-by-importing-ds-file) |
 
 ## 2. Create / update (Level 2, Builder)
 

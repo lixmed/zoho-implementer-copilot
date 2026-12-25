@@ -101,6 +101,7 @@
   },
   "docs": "https://www.zoho.com/creator/help/api/v2.1/",
   "unverified": [
+    "Importing a generated app file (.ds). Its layout follows published exports, Zoho doesn't document it, and none was imported yet.",
     "Searching: what a search without a match answers. The REST API's codes 9280 and 9220 are taken for 'no match'. For any other answer without a list, the generated code reports 'search failed' and creates nothing."
   ]
 }

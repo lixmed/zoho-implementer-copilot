@@ -52,7 +52,9 @@ This compares the latest version against the last version you signed. The change
 ## Click lists for you
 `copilot plan export <project> steps` lists everything no API can do, in all the apps of the plan. For each part it says where to click, what to enter, why, and how the client will test it.
 
-- **In an order that works:** connections, then fields, functions, buttons, rules and at last a try of each integration. `depends_on` in the plan changes the order.
+- **In an order that works:** connections, then fields, functions, buttons, rules and at last a try of each integration, command and read. `depends_on` in the plan changes the order.
+- **With the names on the screen,** and the API name where it matters.
+- **What `copilot apply` could not finish in Books** is in it too: conditions of the rules, who may use a new module, which fields only code fills.
 - **Nothing is left out:** what waits for a client's answer is at the end, with the question.
 - **`live` instead of `steps`** lists the whole plan, for a live org without a sandbox to deploy from. Rules stay off until everything they use is there. Creator apps are published from Development, not built twice.
 - **Code with the id of a test account** is written again for the [live account](apps.md#test-accounts-and-live-accounts), and the list says which functions to replace.

@@ -21,6 +21,11 @@ uv run pytest
   10. The project ends: `orgs remove --revoke`, and the keychain and registry are empty.
 
   Run just the story with `uv run pytest tests/test_story.py -v`.
+- **Two examples are played from start to finish,** with the generated files, not with the plan:
+  - `tests/test_example_leave_desk.py` reads the generated Creator app file and uses the app: a night, a request, an approval, a refused leave, a cancelled one, a check-in.
+  - `tests/test_example_contracts.py` runs the scripts and rules that the fake Books got through its API: a contract is signed, changed and ended.
+
+  This proves the generated code does what the plan says **if Zoho behaves as its docs say**. Whether Creator accepts the file can only be seen in Creator.
 - The fake responses follow the v8 docs and are **not recorded from a real org yet**. Level B fixes that.
 
 For a paid org or sandbox, follow [real-org-test.md](real-org-test.md).

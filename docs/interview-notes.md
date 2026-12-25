@@ -38,7 +38,10 @@ On 27 small fake orgs, every reference in Zoho's metadata was found. References 
 `copilot verify` reads the org again and compares it with the approved plan, requirement by requirement. What has no API stays open until I confirm it with my passphrase. Writing it paid off immediately: it found that my own Builder switched off a new option when the same plan retired another one.
 
 **Q: Can it build across Zoho apps?**
-Where Zoho allows it. One plan covers CRM, Books, Creator and People, and one approval covers it all. CRM and Books are built through the API, Books only in organizations I mark as test orgs. Creator and People have no API for adding fields or functions, so the tool writes exact steps and the Deluge to paste, then checks with `verify` that the fields really exist. I'd rather say "no API, here are the steps" than fake it.
+Where Zoho allows it. One plan covers CRM, Books, Creator and People, and one approval covers it all. CRM and Books are built through the API, Books only in organizations I mark as test orgs: custom modules, lookups, functions and workflow rules, which stay switched off. A new Creator app comes as a file to import, with its forms, code and workflows. Everything else becomes exact steps and the Deluge to paste, and `verify` checks what is really there. I'd rather say "no API, here are the steps" than fake it.
+
+**Q: Give me an example of something hard.**
+A leave app in Creator. It copies the employees from People every night, and an approved request becomes a leave in People, once, even if somebody saves the record twice. If People refuses, the request says why. The tool writes the app and the code from the plan, and my tests play that app from its file. The open point: the file format isn't documented, so the first real import is still to be tried.
 
 **Q: How do you support a Zoho app you have never seen?**
 As data, not code. A profile says where the app lists its fields, which read-only permissions that needs, and how Deluge addresses it. The reader, the link checks, the planner and the integration generator all work from it. A profile can't widen access: only GET, only Zoho hosts, only the paths it names.

@@ -462,6 +462,9 @@
   },
   "docs": "https://www.zoho.com/books/api/v3/",
   "unverified": [
+    "Custom fields in requests are named by api_name. The API docs name them by id or position, only a community answer shows api_name. That a lookup takes the id of a record is not described either.",
+    "The variable that holds a record of a custom module when a rule starts a function. The generated code says to check its first line.",
+    "Workflow rules: how criteria and watched fields are sent. Rules are made without them, switched off, and completed by hand.",
     "Updating: whether custom fields that are left out keep their value. The docs only say that list entries left out are deleted."
   ]
 }

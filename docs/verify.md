@@ -25,6 +25,10 @@ This asks for your passphrase and signs the confirmation. It stops counting if t
 
 **What is compared:** fields (type, label, options, lookup, place on the layout, required), options added, renamed or retired, modules (labels), workflow rules (module, trigger, conditions, actions, on or off), function code. **Not compared:** due date and priority of a task, field length, permissions.
 
+**In the other apps:** forms and modules with their fields, lists, functions, and what starts them.
+- **Creator** shows forms and fields through its API. Functions, workflows, schedules, buttons and locked fields are compared with an export of the app in the project's `apps` folder. Without one they need your confirmation.
+- **Books** shows that a rule exists and whether it is switched on, but not its conditions or what it runs. So a rule is never "verified": try it once and sign for it.
+
 The exit code is 0 if nothing is missing or different and everything could be read, otherwise 3.
 
 ## `copilot drift client/project`
