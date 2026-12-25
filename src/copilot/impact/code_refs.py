@@ -10,6 +10,7 @@ allowlist, so a customer's name or a key in the code is hidden without having to
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from copilot.deluge.checks import _line_of, _strip_comments_and_strings
@@ -33,11 +34,27 @@ class CodeRefs:
     evidence: list[str] = field(default_factory=list)
 
 
+def _bare_by_line(source: str) -> str:
+    out, inside = [], False  # a comment can go on over several lines
+    for line in source.split("\n"):
+        start = 0
+        if inside:
+            end = line.find("*/")
+            inside, start = end == -1, len(line) if end == -1 else end + 2
+        bare = " " * start + _strip_comments_and_strings(line[start:])
+        opened = line.rfind("/*")
+        if not inside and opened >= start and line.find("*/", opened + 2) == -1:
+            before = bare[:opened]
+            inside = before.count('"') % 2 == 0 and before.count("'") % 2 == 0
+        out.append(bare)
+    return "\n".join(out)
+
+
 class Code:
     def __init__(self, source: str, by_line: bool = False):
         self.source = source
         if by_line:
-            self.bare = "\n".join(_strip_comments_and_strings(x) for x in source.split("\n"))
+            self.bare = _bare_by_line(source)
         else:
             self.bare = _strip_comments_and_strings(source)  # same length, so positions match
         self.literals = [
@@ -76,10 +93,14 @@ class Code:
             if names.is_module(first) and names.name(first) == target.module:
                 out.creates_records = True
                 hits.add(m.start())
+        out.evidence = self.evidence(hits, target, known)
+        return out
+
+    def evidence(self, hits: Iterable[int], target: Target, known: set[str]) -> list[str]:
         lines = sorted({_line_of(self.source, p) for p in hits})
-        out.evidence = [f"line {n}: {self._safe_line(n, target, known)}" for n in lines[:MAX_LINES]]
+        out = [f"line {n}: {self._safe_line(n, target, known)}" for n in lines[:MAX_LINES]]
         if len(lines) > MAX_LINES:
-            out.evidence.append("also lines " + ", ".join(str(n) for n in lines[MAX_LINES:][:20]))
+            out.append("also lines " + ", ".join(str(n) for n in lines[MAX_LINES:][:20]))
         return out
 
     def _safe_line(self, number: int, target: Target, known: set[str]) -> str:
@@ -104,6 +125,8 @@ class Code:
     def _safe_text(text: str, target: Target, known: set[str]) -> str:
         if text in known:
             return text
-        wanted = [w for w in (target.field, *target.value_names) if w]
+        wanted = [w for w in (target.field or target.report, *target.value_names) if w]
+        if target.creator_app and not wanted and target.module:
+            wanted = [target.module]
         found = [w for w in wanted if re.search(rf"(?<!\w){re.escape(w)}(?!\w)", text, re.I)]
         return "…" + " … ".join(dict.fromkeys(found)) + "…" if found else "…"

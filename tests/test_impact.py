@@ -18,7 +18,7 @@ from copilot.demo.fakezoho import ACCOUNTS
 from copilot.demo.negotiation import live_org
 from copilot.impact import service
 from copilot.impact.render import render_impact_md
-from copilot.impact.rules import tables_md
+from copilot.impact.rules import creator_tables_md, tables_md
 from copilot.impact.schema import ChangeIntent, ImpactReport, Unresolved
 from copilot.mcp_server import server as mcp
 from copilot.orgs.registry import OrgProfile, OrgRegistry
@@ -560,6 +560,7 @@ def test_incomplete_analysis_is_a_warning_in_the_plan(project, org):
 def test_the_documented_tables_are_the_real_ones():
     docs = Path(__file__).parent.parent / "docs" / "impact.md"
     assert tables_md() in docs.read_text("utf-8")
+    assert creator_tables_md() in docs.read_text("utf-8")
 
 
 def test_usage_period_stays_within_zohos_90_days(project, org):

@@ -34,7 +34,7 @@ flowchart LR
     P -.client changes their mind.-> C["Change request<br/>diff + effort delta"]
 ```
 
-1. **See what a change would break.** Asked to remove, rename or hide something, it follows references through workflow rules, field updates, blueprints, layouts, formulas and Deluge code. Code finds them and sets the severity from a published table. The AI only explains them. → [impact analysis](docs/impact.md)
+1. **See what a change would break.** Asked to remove, rename or hide something, it follows references through workflow rules, field updates, blueprints, layouts, formulas and Deluge code. In a Creator app it follows them across linked forms, subforms, reports, workflows, scripts and pages, from the app's export. Code finds them and sets the severity from a published table. The AI only explains them. → [impact analysis](docs/impact.md)
 2. **Plan with traceability.** Requirements are split into addressable sentences, and every plan item must cite the ones it comes from. The server *computes* coverage, and a plan that silently drops a requirement can't be saved. → [planner](docs/planner.md)
 3. **Validate against the real org.** Field and module names are checked against live metadata, so a workflow on a made-up field is an error, not a surprise in production.
 4. **Write Deluge with live docs.** The agent looks up the exact syntax in Zoho's official docs for each app, ranked locally so queries never leave the machine. Static checks block hard-coded secrets, missing connections and unknown fields. → [deluge](docs/deluge.md)
@@ -137,7 +137,8 @@ Step-by-step guide: [docs/setup.md](docs/setup.md). Testing for free: [docs/test
 | 4 | Builder: change sets, soft rollback | ✅ (fake only) |
 | 5 | Deluge test loop | ✅ (fake only) |
 | 8 | One-command install, offline demo, docs | ✅ |
-| – | Change-impact analysis | ✅ (fake only) |
+| – | Change-impact analysis in CRM | ✅ (fake only) |
+| – | Change-impact analysis in Creator apps with several forms | ✅ (invented app; the reader was also tried on published exports) |
 | 6 | Evaluation: [engine numbers](docs/evals.md) in CI, model evals opt-in | engine ✅, model evals not run yet |
 | – | Proof of delivery, drift, pre-sale scope | ✅ (fake only) |
 | 7 | Read-only production connections ✅, credit budgets | partly |

@@ -29,6 +29,8 @@ def describe(r: ImpactReport) -> str:
         "rename_picklist_value": f'Rename the option {t} to "{i.new_name}"',
         "remove_picklist_value": f"Remove the option {t}",
         "deactivate_workflow": f"Deactivate the {t}",
+        "delete_form": f"Delete the form {t}",
+        "delete_report": f"Delete the report {t}",
     }[i.kind]
 
 
@@ -61,7 +63,7 @@ def render_impact_md(r: ImpactReport) -> str:
             if f.recent_usage:
                 out.append(f"- Recent use: {_line(f.recent_usage, 400)}")
             sure = (
-                "Zoho's metadata names it"
+                "Zoho's metadata or the exported app names it"
                 if f.confidence == "exact"
                 else "found by matching text, so check it"
             )

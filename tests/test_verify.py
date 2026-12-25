@@ -10,8 +10,10 @@ from fake_builder import FakeOrg
 from test_builder import PLAN, REQS
 
 from copilot import cli
+from copilot.apps.setup import ds_dir
 from copilot.auth import keys, secrets
 from copilot.deluge import handoff, testloop
+from copilot.demo.creator_export import SERVICE_DS
 from copilot.demo.negotiation import live_org
 from copilot.impact import service as impact
 from copilot.impact.schema import ChangeIntent
@@ -349,6 +351,20 @@ def test_drift_repeats_impact_analyses(tmp_path, monkeypatch):
     assert (
         len(impact.latest_reports(p)) == 1 and not (p.path / "impact" / "impact.v2.json").exists()
     )
+
+
+def test_a_creator_form_is_not_taken_for_a_crm_module(delivered, org):
+    """A form of a Creator app can be called Contacts too."""
+    org.modules["Contacts"] = {"api_name": "Contacts", "id": "m3", "api_supported": True}
+    org.fields["Contacts"], org.layouts["Contacts"] = {}, []
+    areas = {s.area for s in verify(delivered).sources}
+    ds_dir(delivered).mkdir(exist_ok=True)
+    (ds_dir(delivered) / "desk.ds").write_text(SERVICE_DS.replace("Customers", "Contacts"), "utf-8")
+    change = ChangeIntent(kind="delete_form", creator_app="Service Desk", module="Contacts", sources=["reqs:1"])  # fmt: skip
+    assert impact.run(delivered, change).findings
+    assert {s.area for s in verify(delivered).sources} == areas
+    rule(org)["status"] = {"active": False}
+    assert any("Service Desk" in x and "not repeated" in x for x in drifted(delivered).impact)
 
 
 def test_drift_refuses_another_org_under_the_same_name(delivered, capsys):

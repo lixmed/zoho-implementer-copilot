@@ -16,6 +16,7 @@ from copilot.planner.schema import SourceIds
 ChangeKind = Literal[
     "hide_field", "delete_field", "rename_field", "change_field_type", "require_field",
     "rename_picklist_value", "remove_picklist_value", "deactivate_workflow",
+    "delete_form", "delete_report",
 ]  # fmt: skip
 Severity = Literal["high", "medium", "low"]
 Confidence = Literal["exact", "heuristic"]
@@ -31,31 +32,40 @@ _INPUTS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "rename_picklist_value": (("module", "value", "new_name"), ("field",)),
     "remove_picklist_value": (("module", "value"), ("field",)),
     "deactivate_workflow": (("workflow",), ("module",)),
+    "delete_form": (("creator_app", "module"), ()),
+    "delete_report": (("creator_app", "report"), ()),
 }
 
 
 class ChangeIntent(BaseModel):
-    """One requested change to existing CRM setup. Use the client's own words for names when the
+    """One requested change to existing setup in CRM, or in a Creator app if `creator_app` is set. Use the client's own words for names when the
     exact api_name is unknown: the server looks them up and asks back if more than one fits."""
 
     model_config = ConfigDict(extra="forbid")
     kind: ChangeKind
     sources: SourceIds
-    module: str | None = Field(default=None, description="module name, e.g. 'Deals'")
+    creator_app: str | None = Field(
+        default=None, description="Creator app that changes. Leave it out for a change in CRM"
+    )
+    module: str | None = Field(
+        default=None, description="module name, e.g. 'Deals'. In Creator: the form"
+    )
     field: str | None = Field(default=None, description="field api_name, label or id")
     value: str | None = Field(default=None, description="picklist value or its id")
     workflow: str | None = Field(default=None, description="workflow rule name or id")
+    report: str | None = Field(default=None, description="Creator report")
     new_name: str | None = Field(default=None, description="new label or new picklist value")
     new_type: str | None = Field(default=None, description="new field type")
 
     @model_validator(mode="after")
     def _right_inputs(self) -> ChangeIntent:
         needed, optional = _INPUTS[self.kind]
-        given = {k for k in ("module", "field", "value", "workflow", "new_name", "new_type")
+        given = {k for k in ("module", "field", "value", "workflow", "report", "new_name",
+                             "new_type", "creator_app")
                  if (getattr(self, k) or "").strip()}  # fmt: skip
         if missing := [k for k in needed if k not in given]:
             raise ValueError(f"{self.kind} needs: {', '.join(missing)}")
-        if extra := sorted(given - set(needed) - set(optional)):
+        if extra := sorted(given - {"creator_app"} - set(needed) - set(optional)):
             raise ValueError(f"{self.kind} does not use: {', '.join(extra)}")
         return self
 
@@ -71,6 +81,8 @@ class Target(BaseModel):
     value: str | None = None  # actual_value
     value_names: list[str] = Field(default_factory=list)  # display and actual
     workflow_id: str | None = None
+    creator_app: str | None = None  # None: the change is in CRM
+    report: str | None = None
 
 
 class Unresolved(BaseModel):

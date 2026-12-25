@@ -44,8 +44,8 @@ def org_for(project: Project) -> str:
 def run(
     project: Project,
     intent: ChangeIntent,
-    org: OrgProfile,
-    reader: ZohoReadClient,
+    org: OrgProfile | None = None,  # not needed for a change in a Creator app
+    reader: ZohoReadClient | None = None,
     org_wide: collect.OrgWide | None = None,
     save: bool = True,
     apps=None,  # copilot.apps.service.ProjectApps, loaded here if not given
@@ -55,6 +55,13 @@ def run(
     units = {u.id for u in load_units(project.requirements_dir)}
     if unknown := [s for s in intent.sources if s not in units]:
         raise ValueError(f"not a requirement unit id: {', '.join(unknown)}")
+    if intent.creator_app:
+        from copilot.impact import creator
+
+        report = creator.run(project, intent, reader, org_wide, apps)
+        return _save(project, report) if save and isinstance(report, ImpactReport) else report
+    if org is None or reader is None:
+        raise ValueError("a change in CRM needs the linked org")
     modules = metadata.list_modules(reader)
     wide = org_wide
     sources = [SourceStatus(area="modules", status="checked", count=len(modules))]
@@ -104,7 +111,7 @@ def run(
         intent=intent,
         target=target,
         complete=complete,
-        headline=_headline(findings, complete),
+        headline=headline(findings, complete),
         findings=findings,
         notes=_notes(intent, target, snapshot, findings),
         checked=checked,
@@ -134,7 +141,7 @@ def _options(reader, module: str, f: dict) -> list[dict]:
     return metadata.get_picklist_values(reader, module, str(f["id"]))
 
 
-def _headline(findings, complete: bool) -> str:
+def headline(findings, complete: bool) -> str:
     if not findings:
         return NOTHING_FOUND if complete else NOTHING_FOUND + " Not every area could be read."
     count = {s: sum(f.severity == s for f in findings) for s in ("high", "medium", "low")}

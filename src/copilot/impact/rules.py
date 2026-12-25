@@ -71,6 +71,81 @@ WORKFLOW_RULES: dict[str, tuple[str, Rule]] = {
         "Check whether it still works when the field is no longer set.", (10, 30))),
 }  # fmt: skip
 
+# ---------------------------------------------------------------- changes in a Creator app
+
+CREATOR_KINDS = (*KINDS, "delete_form", "delete_report")
+CREATOR_RULES: dict[str, Rule] = {
+    #                                         hide del name type req renV remV form report
+    "lookup": Rule("Lookup or subform in another form", (_, _, _, _, _, _, _, H, _),
+        "another form gets its records from this one", "Decide what the other form should point to, and move its data first.", (30, 90)),
+    "lookup_shows": Rule("Lookup that shows the field", (L, H, _, M, _, _, _, H, _),
+        "people pick records in another form by what this field says", "Choose another display field for the lookup.", (5, 15)),
+    "lookup_filter": Rule("Lookup that filters by the field", (M, H, L, H, _, M, H, H, _),
+        "the lookup decides with this which records people can pick", "Change the condition of the lookup.", (5, 15)),
+    "two_way": Rule("Two-way lookup", (_, H, _, H, _, _, _, _, _),
+        "the other form shows its related records through this field", "Remove or rebuild the related field on the other form first.", (15, 45)),
+    "formula": Rule("Formula field", (L, H, L, H, _, M, H, H, _),
+        "a formula calculates with this", "Rewrite the formula.", (10, 30)),
+    "default": Rule("Default value of the field", (_, _, _, _, _, M, H, _, _),
+        "new records start with this option", "Choose another default.", (2, 5)),
+    "report_of": Rule("Report on the form", (_, _, _, _, _, _, _, H, _),
+        "the report lists the records of this form", "Agree which reports may go, or rebuild them on another form.", (15, 45)),
+    "filter": Rule("Report condition", (M, H, L, H, _, M, H, H, _),
+        "the report decides with this which records or buttons it shows", "Change the condition of the report.", (10, 20)),
+    "column": Rule("Report column", (L, M, L, L, _, _, _, M, _),
+        "people see it in this report", "Take the column out, or show something else.", (5, 10)),
+    "sort": Rule("Report grouping, sorting or filter", (L, M, L, M, _, _, _, M, _),
+        "the report is arranged by this", "Choose another field to group, sort or filter by.", (5, 10)),
+    "workflow_of": Rule("Workflow of the form", (_, _, _, _, _, _, _, M, _),
+        "it belongs to the form, so what it does stops", "Check whether something else must do this.", (10, 30)),
+    "trigger": Rule("Workflow trigger", (M, H, L, H, _, _, _, H, _),
+        "the workflow starts with this", "Choose a new trigger for the workflow, or retire it.", (10, 20)),
+    "condition": Rule("Workflow condition", (M, H, L, H, _, M, H, H, _),
+        "the workflow decides whether to run by comparing with this", "Update the condition, or retire the workflow.", (10, 20)),
+    "step": Rule("Workflow step that uses the field", (M, H, L, H, _, M, H, H, _),
+        "a field rule, mail or approval uses this", "Change the step.", (5, 15)),
+    "hides": Rule("Field rule that hides or locks the field", (_, _, _, _, H, _, _, _, _),
+        "people can't fill in what is about to be required", "Show and unlock the field, or fill it in a script.", (5, 15)),
+    "near": Rule("Option next to the field", (_, _, _, _, _, L, M, _, _),
+        "the field and the option are both in it, but this tool can't tell how they belong together", "Open it and check whether it uses the option.", (5, 15)),
+    "code": Rule("Script", (M, H, L, H, _, M, H, H, H),
+        "the script uses this by name", "Change and test the script.", (30, 90)),
+    "code_weak": Rule("Script (weak match)", (L, L, L, L, _, L, M, L, M),
+        "the script contains the name, but it may mean something else", "Read the lines shown and decide whether they are about this.", (10, 30)),
+    "code_field": Rule("Script that uses the field", (_, _, _, _, _, L, L, _, _),
+        "the script uses the field but this option was not found with it. It could build the text at run time", "Read the script and check which options it expects.", (10, 20)),
+    "adds": Rule("Script that adds records without the field", (_, _, _, _, H, _, _, _, _),
+        "whether Creator rejects the record or leaves the field empty was not tested", "Make the script fill the field.", (15, 45)),
+    "page": Rule("Page", (M, M, L, M, _, L, M, M, M),
+        "the content of the page has the name in it", "Open the page and check what it shows.", (15, 45)),
+    "outside": Rule("Code that uses it through the API", (M, H, L, H, _, M, H, H, H),
+        "the code reads or writes it through Creator's API", "Change and test that code together with the app.", (30, 90)),
+    "outside_weak": Rule("Code that uses the form through the API", (L, L, L, L, _, L, L, _, L),
+        "it works with the form, but this name was not found in it", "Read it and check what it expects.", (10, 20)),
+    "outside_adds": Rule("Code that adds records through the API without the field", (_, _, _, _, H, _, _, _, _),
+        "records without a required field may be rejected", "Make the code fill the field.", (30, 60)),
+    "permission": Rule("Permission set", (L, L, L, L, _, _, _, L, L),
+        "it says who can see this", "Part of making the change itself.", (2, 5)),
+    "other": Rule("Part of the export this tool doesn't know", (L, M, L, M, L, L, M, M, M),
+        "the name is in it, but what it does was not read", "Look at it in Creator.", (10, 30)),
+}  # fmt: skip
+CREATOR_WORKFLOW_RULES: dict[str, tuple[str, Rule]] = {
+    "button": (M, Rule("Button in a report", (), "the report has a button that starts this workflow",
+        "Take the button out of the report, or let it start something else.", (5, 10))),
+    "runs": (M, Rule("Function it runs", (), "the workflow calls this function",
+        "Decide whether something else must run it.", (10, 30))),
+    "downstream": (M, Rule("Reads what the workflow writes", (), "it uses a field this workflow sets",
+        "Check whether it still works when the field is no longer set.", (10, 30))),
+}  # fmt: skip
+CREATOR_NOT_CHECKED = (
+    ("Records", "this tool has no permission to read records, so it can't count the ones affected"),
+    ("Changes made after the export", "scripts, workflows and pages have no API, so only the exported file was read"),
+    ("Texts of mails and templates", "merge fields are read, names in ordinary sentences are not"),
+    ("Field layout on web, phone and tablet, and translations", "not read by this tool"),
+    ("Published forms and reports, and pages of other websites that show them", "can't be seen in the export"),
+    ("Zoho Flow, Zoho Analytics and other services that use the app", "outside Zoho Creator"),
+)  # fmt: skip
+
 INACTIVE = "inactive or not attached to anything active: nothing runs it now, but it would break if switched on again"
 INACTIVE_MINUTES = (5, 10)
 
@@ -103,14 +178,26 @@ def severity_for(cls: str, kind: str) -> str | None:
     return RULES[cls].severity[KINDS.index(kind)]
 
 
+def creator_severity(cls: str, kind: str) -> str | None:
+    return CREATOR_RULES[cls].severity[CREATOR_KINDS.index(kind)]
+
+
 def tables_md() -> str:
-    """The tables as shown in docs/impact.md."""
-    out = ["| Reference | " + " | ".join(k.replace("_", " ") for k in KINDS) + " | Minutes |",
-           "|---" * (len(KINDS) + 2) + "|"]  # fmt: skip
-    for rule in RULES.values():
+    """The tables for CRM as shown in docs/impact.md."""
+    return _tables(KINDS, RULES, "When a workflow rule is deactivated", WORKFLOW_RULES)
+
+
+def creator_tables_md() -> str:
+    return _tables(CREATOR_KINDS, CREATOR_RULES, "When a workflow is deactivated", CREATOR_WORKFLOW_RULES)  # fmt: skip
+
+
+def _tables(kinds, rules, title: str, workflow_rules) -> str:
+    out = ["| Reference | " + " | ".join(k.replace("_", " ") for k in kinds) + " | Minutes |",
+           "|---" * (len(kinds) + 2) + "|"]  # fmt: skip
+    for rule in rules.values():
         cells = " | ".join(s or "–" for s in rule.severity)
         out.append(f"| {rule.title} | {cells} | {rule.minutes[0]}–{rule.minutes[1]} |")
-    out += ["", "| When a workflow rule is deactivated | Severity | Minutes |", "|---|---|---|"]
-    for severity, rule in WORKFLOW_RULES.values():
+    out += ["", f"| {title} | Severity | Minutes |", "|---|---|---|"]
+    for severity, rule in workflow_rules.values():
         out.append(f"| {rule.title} | {severity} | {rule.minutes[0]}–{rule.minutes[1]} |")
     return "\n".join(out)
