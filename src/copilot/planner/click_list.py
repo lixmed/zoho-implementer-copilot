@@ -9,16 +9,24 @@ from __future__ import annotations
 import itertools
 import re
 
-from copilot.apps import golive, profiles
-from copilot.apps.handoff import fill, screen_type
+from copilot.apps import commands, conditions, creator_file, golive, profiles
+from copilot.apps.handoff import details, field_table, fill, module_steps, screen_type
 from copilot.apps.handoff import steps as app_steps
 from copilot.deluge import handoff
 from copilot.orgs.registry import OrgRegistry
-from copilot.planner.schema import AppFieldItem, AppFunctionItem, Plan
+from copilot.planner.schema import (
+    AppFieldItem,
+    AppFunctionItem,
+    AppModuleItem,
+    AppWorkflowItem,
+    Plan,
+)
+from copilot.planner.validate import APP_ITEMS
 from copilot.projects.workspace import Project
 
-ORDER = ("connection", "module", "field", "app_field", "picklist_change", "layout", "function", "app_function",
-         "custom_button", "related_list", "workflow", "validation_rule", "blueprint", "other_ui", "integration")  # fmt: skip
+ORDER = ("connection", "module", "app_module", "field", "app_field", "picklist_change", "layout", "function", "app_function",
+         "custom_button", "related_list", "workflow", "app_workflow", "validation_rule", "blueprint", "other_ui", "pull",
+         "integration", "command")  # fmt: skip
 MODULES = "Setup > Customization > Modules and Fields"
 TYPES = {
     "text": "Single Line", "textarea": "Multi-Line", "email": "Email", "phone": "Phone", "picklist": "Pick List",
@@ -31,6 +39,7 @@ WHEN = {
     "create": "**Create**", "edit": "**Edit**", "create_or_edit": "**Create or Edit**", "delete": "**Delete**",
     "field_update": "**Edit**, Specific field(s) gets modified", "date": "**Execute Based on Date or Date Time Field's Value**",
 }  # fmt: skip
+IMPORT = "Create Solution > Applications: Select > Import from file"
 SANDBOX = ("Setup > Data Administration > Sandbox > your sandbox: choose the changes in the Change Set list, "
            "Deploy Changes to Production, resolve what it calls conflicted, then Yes, Proceed")  # fmt: skip
 
@@ -56,6 +65,8 @@ class _List:
         self.folder = project.path / "handoff" / "functions"
         # functions that hold the id of a test account: name -> which
         self.swaps = golive.functions(project, plan) if live else {}
+        self.files = creator_file.of_plan(project, plan)  # new Creator apps, which come as a file
+        self.in_file = {i: link for link, f in self.files.items() for i in f.inside}
 
     # ------------------------------------------------ CRM: (where, steps, table, notes)
 
@@ -225,8 +236,8 @@ class _List:
         middle = [n for n, s in enumerate(raw) if one.search(s)] or [len(raw)]
         first = [fill(s, items[0]) for s in raw[: middle[0]]]
         first.append("Add each field of the table, with exactly this label: the tool finds the field by it.")  # fmt: skip
-        rows = ["| Ref. | Exact label | Type | Mandatory | Options |", "|---|---|---|---|---|"]
-        rows += [f"| {i.id} | {i.label} | {screen_type(i)} | {'yes' if i.required else 'no'} | {', '.join(i.options)} |" for i in items]  # fmt: skip
+        rows = ["| Ref. | Exact label | Type | Mandatory | Details |", "|---|---|---|---|---|"]
+        rows += [f"| {i.id} | {i.label} | {screen_type(i)} | {'yes' if i.required else 'no'} | {details(i)} |" for i in items]  # fmt: skip
         return first, rows, [fill(s, items[0]) for s in raw[middle[-1] + 1 :]]
 
     def integration(self, i):
@@ -242,11 +253,70 @@ class _List:
         notes = ["This makes real records in live apps. Agree on the test record with the client."] if self.live else []  # fmt: skip
         return [*steps, "Remove the test records."], rows, notes
 
+    def command(self, i):
+        source, target = profiles.title(i.source_app), profiles.title(i.target_app)
+        op = commands.operations(i.target_app).get(i.operation)
+        rows = [
+            f"| {target}: {i.operation.replace('_', ' ')} | {source} {i.source_where} |",
+            "|---|---|",
+        ]
+        rows += [f"| {m.target} | {m.source or f'"{m.constant}"'} |" for m in i.mapping]
+        steps = [f"Nothing to build here. Check that `{i.function}` runs when {i.event}, and that the connection `{i.connection}` works.",
+                 f"Try it with one test record in {source}: {op.does if op else i.operation}. Then look in {target} whether it happened, and compare with the table."]  # fmt: skip
+        if i.result_in:
+            steps.append(f"The outcome is in `{i.result_in}`: `done`, or what was missing.")
+        if i.store_id_in or i.result_in:
+            steps.append("Start it a second time with the same record. Nothing more may happen.")
+        notes = [f"Before you try it: {op.sends}"] if op and op.sends else []
+        notes += ["This changes something in live apps. Agree on the test record with the client."] if self.live else []  # fmt: skip
+        return [*steps, "Undo it by hand and remove the test records."], rows, notes
+
+    def pull(self, i):
+        source, target = profiles.title(i.source_app), profiles.title(i.target_app)
+        rows = [f"| {source} {i.source_where} | {target} {i.target_where} |", "|---|---|"]
+        rows += [f"| {m.source or f'"{m.constant}"'} | {m.target}{', which tells the records apart' if m.target == i.match_by else ''} |" for m in i.mapping]  # fmt: skip
+        if i.mode == "fill":
+            return [f"Nothing to build here. Open the form and type a value of an existing record into `{i.match_by}`.",
+                    "Leave the field: the others fill in. Then type one that does not exist: they are emptied, and a message says so."], rows, []  # fmt: skip
+        steps = [f"Nothing to build here. Run `{i.function}` once with Execute, and read its last line: it says how many records are new, updated or could not be saved.",
+                 f"Compare the number with {source}, and two or three records with the table.",
+                 "Run it a second time: nothing may be new now."]  # fmt: skip
+        only = " and ".join(conditions.words(c, c.field) for c in i.only)
+        return steps, rows, [f"Only records for which this is true: {only}."] if only else []
+
+    # ------------------------------------------------ a new Creator app
+
+    def app_file(self, items: list):
+        """Everything of a new app that its file makes."""
+        link = self.in_file[items[0].id]
+        f, path = self.files[link], creator_file.folder(self.project) / f"{link}.ds"
+        used = {c for i in items if isinstance(i, AppFunctionItem) for c in i.connections}
+        steps = [f"The connections have to be there first: {', '.join(f'`{c}`' for c in sorted(used))}."] if used else []  # fmt: skip
+        steps += [
+            f"Have the file ready: `{path}`.",
+            f"In Creator choose {IMPORT}: Import > Local storage. Choose the file, then Save Script.",
+            f"Open the settings of the new app and look at its link name. It has to be `{link}`, because this tool finds the app by it.",
+            "Compare the app with the tables below: forms, fields, lists, functions and workflows.",
+            *f.notes,
+        ]  # fmt: skip
+        rows: list[str] = []
+        for i in (i for i in items if isinstance(i, AppModuleItem)):
+            lists = ", ".join([f"All {i.plural or i.label + 's'}", *(r.label for r in i.reports)])
+            rows += [f"**{i.label}** ({i.id}), form `{i.where.partition('/')[2]}`, lists: {lists}", "", *field_table(i.app, i.fields), ""]  # fmt: skip
+        if rules := [i for i in items if isinstance(i, AppWorkflowItem)]:
+            rows += ["**What starts the functions**", "", "| Ref. | Name | Starts when | Function |", "|---|---|---|---|"]  # fmt: skip
+            rows += [f"| {i.id} | {i.title} | {starts_when(i)} | `{i.runs}` |" for i in rules]
+        notes = ["Creator's import of such files is there, but how they are written is not documented, and no file of this tool was imported into a real account yet. "
+                 "If Creator refuses it, make the forms by hand: + next to the app's name > Form > From Scratch, then the fields of each table. "
+                 f"The functions are in `{self.folder}`, and the table says what starts them.",
+                 "An import always makes a new app. To change an app that is there, work in its builder."]  # fmt: skip
+        return f"Import the Creator app '{f.name}'", steps, rows, notes
+
     # ------------------------------------------------ one part of the list
 
     def part(self, items: list) -> list[str]:
         i, rows, after = items[0], [], []
-        build = profiles.get(i.app).build if isinstance(i, (AppFieldItem, AppFunctionItem)) else None  # fmt: skip
+        build = profiles.get(i.app).build if isinstance(i, APP_ITEMS) else None
         if self.live and build and build.has_development:
             title, notes = f"Publish the {profiles.title(i.app)} app '{i.where.split('/')[0]}'", []
             where = "the app in the Creator builder > Environments, under Deploy"
@@ -255,12 +325,27 @@ class _List:
                      "What depends on each other goes together.",
                      "Try it in Stage. Then Publish > Production, choose the version, Publish Now."]  # fmt: skip
             notes = ["Zoho can notify users about it: check whom it lists. A published version can't be taken back."]  # fmt: skip
+            if (link := i.where.split("/")[0]) in self.files:
+                file = golive.live_dir(self.project) / f"{link}.ds"
+                notes.append(f"If the app was tried in another Creator account, import `{file}` here instead: {IMPORT}.")  # fmt: skip
             mine = [x.name for x in items if isinstance(x, AppFunctionItem)]
             if ready := [n for n in mine if self.path(n).parent != self.folder]:
                 files = ", ".join(f"`{self.path(n)}`" for n in ready)
                 steps.insert(0, "Right before you publish, replace the code in Development: it still writes to the test organization. "
                                 f"The code for the live one is in {files}, below the header.")  # fmt: skip
             notes += self.ids(mine)
+        elif i.id in self.in_file:
+            title, steps, rows, notes = self.app_file(items)
+            where, build = "", None
+        elif isinstance(i, AppModuleItem):
+            title, where, notes = f"{i.title}: '{i.label}' in {profiles.title(i.app)}, {i.where}", "", []  # fmt: skip
+            steps, after = module_steps(i)
+            rows = field_table(i.app, i.fields)
+        elif isinstance(i, AppWorkflowItem):
+            title, where = f"{i.title}: starts `{i.runs}` in {profiles.title(i.app)}", ""
+            saved = (self.folder / f"{i.runs}.dg").exists()
+            steps = app_steps(i, handoff.load_function_code(self.project, i.runs) if saved else None)  # fmt: skip
+            notes = self.ids([i.runs]) if i.trigger in ("button", "schedule") and i.app == "books" else []  # fmt: skip
         elif isinstance(i, AppFieldItem):
             title, where = f"Fields in {profiles.title(i.app)}, {i.where}", ""
             steps, rows, after = self.app_fields(items)
@@ -273,9 +358,9 @@ class _List:
         elif i.kind == "field":
             title, notes = f"Fields in {i.module}", []
             where, steps, rows, after = self.fields(items)
-        elif i.kind == "integration":
+        elif i.kind in ("integration", "command", "pull"):
             title, where = f"Try it: {i.title}", ""
-            steps, rows, notes = self.integration(i)
+            steps, rows, notes = getattr(self, i.kind)(i)
         else:
             title = i.title
             where, steps, notes = getattr(self, i.kind)(i)
@@ -293,6 +378,15 @@ class _List:
             out.append(f"- Why{f' ({x.id})' if len(items) > 1 else ''}: {x.rationale}")
         tests = [x.acceptance_test for x in items if x.acceptance_test]
         return [*out, f"- [ ] Done{': ' + ' / '.join(tests) if tests else ''}", ""]
+
+
+def starts_when(i: AppWorkflowItem) -> str:
+    what = {"create": "a record is created", "edit": "a record is edited", "create_or_edit": "a record is created or edited",
+            "delete": "a record is deleted", "field_input": "somebody fills in the form", "button": f"somebody clicks {i.label}",
+            "schedule": f"every {i.every}" + (f" at {i.at}" if i.at else "")}[i.trigger]  # fmt: skip
+    watched = f", field {', '.join(i.on_fields)}" if i.on_fields else ""
+    asked = " and ".join(conditions.words(c, c.field) for c in i.conditions)
+    return what + watched + (f", if {asked}" if asked else "")
 
 
 def _together(i) -> tuple:
@@ -344,25 +438,29 @@ def render_click_list(project: Project, plan: Plan, live: bool = False) -> str:
     now = [i for i in todo if i.id not in waits]
 
     def key(i) -> tuple:
-        if live and isinstance(i, (AppFieldItem, AppFunctionItem)) and profiles.get(i.app).build.has_development:  # fmt: skip
-            return ("publish", i.app, i.where.split("/")[0])
-        return _together(i)
+        if live and isinstance(i, APP_ITEMS) and profiles.get(i.app).build.has_development:
+            return ("app", i.app, i.where.split("/")[0])
+        return ("app", build.in_file[i.id]) if i.id in build.in_file else _together(i)
 
-    publish = {k: [i for i in now if key(i) == k] for k in map(key, now) if k[0] == "publish"}
+    whole = {k: [i for i in now if key(i) == k] for k in map(key, now) if k[0] == "app"}
     n = 0
     for k, group in itertools.groupby(now, key):
-        items = publish.pop(k, None) if k[0] == "publish" else list(group)
-        if items:  # an app is published once
+        items = whole.pop(k, None) if k[0] == "app" else list(group)
+        if items:  # an app is imported or published once
             n += 1
             head, *rest = build.part(items)
             out += [f"## {n}. {head}", *rest]
     if not now:
         out += ["Nothing in this plan has to be done by hand.", ""]
+    if not live and (rules := [i for i in plan.items if i.kind == "app_workflow" and plan.delivery.get(i.id) == "api"]):  # fmt: skip
+        out += ["## Rules to switch on", "", "`copilot apply` makes these switched off. Its API can't be told conditions and watched fields, so add them. "
+                "Then Mark as Active, when what they start was tried.", ""]  # fmt: skip
+        out += [f"- {profiles.title(i.app)}, Settings > Workflow Rules > **{i.title}** ({i.id}) on {i.where}: when {starts_when(i)}" for i in rules] + [""]  # fmt: skip
     if waiting := [i for i in todo if i.id in waits]:
         out += ["## Not yet", ""]
         out += [f"- {i.title} ({i.id}) waits: {waits[i.id] or 'for an answer of the client'}" for i in waiting] + [""]  # fmt: skip
     if live:
-        rules = [i.title for i in now if i.kind == "workflow"]
+        rules = [i.title for i in now if i.kind == "workflow" or (i.kind == "app_workflow" and i.app != "creator")]  # fmt: skip
         out += ["## At the end", ""]
         out += [f"- Switch the workflow rules on, one by one: {', '.join(rules)}."] if rules else []
         what = "the live org with the plan, once it is" if project.info.org else "the live accounts with the plan, once they are"  # fmt: skip

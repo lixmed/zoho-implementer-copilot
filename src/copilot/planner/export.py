@@ -10,7 +10,7 @@ import hashlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from copilot.apps import golive
+from copilot.apps import creator_file, golive
 from copilot.planner import store, word
 from copilot.planner.click_list import render_click_list
 from copilot.planner.client_docs import (
@@ -95,6 +95,8 @@ def export(project: Project, kinds: list[str], version: int | None = None, lang:
         _write(project, plan, f"{kind}-v{plan.version}", md, say.lang, out)
     if "live" in kinds:
         golive.write_code(project, plan)
+    if set(kinds) & set(FOR_YOU):
+        out.files += [f for live in (False, True) if not live or "live" in kinds for f in creator_file.save(project, plan, live)]  # fmt: skip
     for kind in [k for k in kinds if k in FOR_YOU]:
         name = f"{kind}-v{plan.version}"
         md = render_click_list(project, plan, FOR_YOU[kind])

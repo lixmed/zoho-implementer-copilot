@@ -24,7 +24,10 @@ PARTS = {
     "mapping": "copied fields",
     "lines": "order lines", "steps_hint": "set up", "changes": "layout", "placement": "layout", "purpose": "purpose",
     "scopes": "access", "profiles": "access", "module": "place", "where": "place", "source_where": "place",
-    "target_where": "place", "title": "name", "description": "purpose", "acceptance_criteria": "tests",
+    "target_where": "place", "plural": "name", "record_name": "name", "app_label": "name", "time_zone": "place",
+    "fields": "fields", "columns": "fields", "reports": "lists", "lookup_to": "type", "runs": "actions", "operation": "actions",
+    "every": "starts when", "at": "starts when", "on_fields": "starts when", "only": "condition", "mode": "starts when",
+    "title": "name", "description": "purpose", "acceptance_criteria": "tests",
 }  # fmt: skip
 
 
@@ -33,7 +36,7 @@ def app_titles(plan: Plan) -> list[str]:
 
     apps: set[str] = set()
     for i in plan.items:
-        if i.kind == "integration":
+        if i.kind in ("integration", "command", "pull"):
             apps |= {i.source_app, i.target_app}
         elif i.kind != "connection":
             apps.add(getattr(i, "app", "crm"))
@@ -196,10 +199,21 @@ def _short(value: object, say: Say) -> str:
             return say.plan(value.get("details") or value["reason"])
         if "target" in value and "mapping" not in value:
             return f"{value['target']} = {value.get('source') or repr(value.get('constant'))}"
+        if "label" in value:  # a field or list of a new form
+            kind = f" ({value['data_type']})" if value.get("data_type") else ""
+            return say.plan(value["label"]) + kind
         if "comparator" in value:
             return f"{value['field']} {value['comparator']} {_short(value['value'], say)}"
         return say.list(_short(v, say) for v in value.values() if v not in (None, "", [], {}))
     return say.plan(value) if isinstance(value, str) and " " in value else str(value)
+
+
+def _named(name: str, say: Say) -> str:
+    return say(PARTS[name]) if name in PARTS else name.replace("_", " ")
+
+
+def _same_part(a: object, b: object) -> bool:
+    return isinstance(a, dict) and isinstance(b, dict) and a.get("label") is not None and a["label"] == b.get("label")  # fmt: skip
 
 
 def _change(what: str, before: object, now: object, say: Say) -> list[str]:
@@ -208,6 +222,10 @@ def _change(what: str, before: object, now: object, say: Say) -> list[str]:
     if isinstance(before or [], list) and isinstance(now or [], list):
         before, now = before or [], now or []
         rows = []
+        for a, b in ((a, b) for a in before for b in now if a != b and _same_part(a, b)):
+            before, now = [x for x in before if x is not a], [x for x in now if x is not b]
+            for k in (k for k in b if a.get(k) != b[k]):
+                rows += _change(f"{say.plan(b['label'])}, {_named(k, say)}", a.get(k), b[k], say)
         if added := [x for x in now if x not in before]:
             rows.append(say("{what}: added {values}", what=what, values=_short(added, say)))
         if removed := [x for x in before if x not in now]:
@@ -269,8 +287,7 @@ def render_change_request(
         lines = []
         for name, (a, b) in fields.items():
             if name not in (*ONLY_WORDS, "estimate_hours", "related_items"):
-                what = say(PARTS[name]) if name in PARTS else name.replace("_", " ")
-                lines += _change(what, a, b, say)
+                lines += _change(_named(name, say), a, b, say)
         if lines or _hours(minutes) != "0.0":  # the hours have to add up
             rows += [f"- **{now.title(ref)}** ({say.list([ref, _more_or_less(minutes, say)])})"]
             rows += [f"  - {line}" for line in dict.fromkeys(lines)]

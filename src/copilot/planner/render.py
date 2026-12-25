@@ -77,8 +77,25 @@ def _item_detail(item) -> str:
         return f"{item.service}, link name `{item.link_name}`"
     if item.kind == "integration":
         return _integration(item)
+    if item.kind == "command":
+        filled = ", ".join(m.target for m in item.mapping)
+        return (f"{_app(item.source_app)} `{item.source_where}`, when {item.event} → {_app(item.target_app)}: "
+                f"`{item.operation}` with {filled or 'nothing'}, code in `{item.function}`")  # fmt: skip
+    if item.kind == "pull":
+        how = "every record, " if item.mode == "sync" else "the record somebody asks for, "
+        return (f"{_app(item.source_app)} `{item.source_where}` → {_app(item.target_app)} `{item.target_where}`: {how}"
+                f"{len(item.mapping)} field(s), found by `{item.match_by}`, when {item.event}, code in `{item.function}`")  # fmt: skip
+    if item.kind == "app_module":
+        fields = ", ".join(f"{f.label} ({f.data_type}{f' → {f.lookup_to}' if f.lookup_to else ''})" for f in item.fields)  # fmt: skip
+        return f"{_app(item.app)} `{item.where}`: {fields or 'no fields'}"
+    if item.kind == "app_workflow":
+        from copilot.planner.click_list import starts_when
+
+        return f"{_app(item.app)} `{item.where}`: when {starts_when(item)} → `{item.runs}`"
     if item.kind == "app_field":
-        extra = f", options: {', '.join(item.options)}" if item.options else ""
+        from copilot.apps.handoff import details
+
+        extra = f", {more}" if (more := details(item)) else ""
         return f"{_app(item.app)} `{item.where}`: {item.label} ({item.data_type}{extra})"
     if item.kind == "app_function":
         return f"{_app(item.app)} `{item.name}` on {item.where}: {item.purpose}. Runs: {item.runs_when}"
@@ -127,8 +144,9 @@ def render_plan_md(plan: Plan, units: list[Unit], plan_sha256: str) -> str:
             "|---|---|---|---|---|",
         ]
         for i in items:
+            limit = 400 if i.kind == "app_module" else 160
             out.append(
-                f"| {i.id} | {_cell(i.title, 60)} | {_cell(_item_detail(i))} | "
+                f"| {i.id} | {_cell(i.title, 60)} | {_cell(_item_detail(i), limit)} | "
                 f"{i.estimate_minutes}m | {', '.join(i.sources)} |"
             )
         out.append("")

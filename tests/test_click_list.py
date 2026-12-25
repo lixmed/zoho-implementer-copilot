@@ -55,6 +55,27 @@ ITEMS = [
     item("field", "P-018", "Colour", module="Leads", field_label="Colour", api_name="Colour", data_type="text", sources=["r:2"]),
     item("workflow", "P-019", "Mail the owner", module="Deals", trigger="field_update", criteria="the stage is Closed Won",
          actions=[{"type": "email_notification", "details": "mail the owner of the deal"}]),
+    item("app_module", "P-020", "Contracts", app="books", where="cm_contract", label="Contract", plural="Contracts", record_name="Contract No.",
+         fields=[{"label": "Customer", "data_type": "lookup", "lookup_to": "contact", "related_list": "Contracts"}, {"label": "Fee", "data_type": "amount", "required": True}]),
+    item("app_function", "P-021", "Bill the contract", app="books", where="cm_contract", name="bill_contract", purpose="x", runs_when="it is signed"),
+    item("app_workflow", "P-022", "Signed contracts", app="books", where="cm_contract", trigger="edit", on_fields=["cf_fee"],
+         conditions=[{"field": "cf_fee", "comparator": "greater_than", "value": "0"}], runs="bill_contract"),
+    item("app_module", "P-023", "Requests", app="creator", where="leave-desk/Request", label="Request", app_label="Leave Desk", time_zone="Africa/Cairo",
+         fields=[{"label": "Mail", "data_type": "email"}, {"label": "Outcome", "data_type": "single line"}, {"label": "Name", "data_type": "single line"}]),
+    item("app_function", "P-024", "Check in", app="creator", where="leave-desk", name="check_in", purpose="x", runs_when="saved", connections=["people_conn"]),
+    item("app_workflow", "P-025", "On saving", app="creator", where="leave-desk/Request", trigger="create", runs="check_in"),
+    item("command", "P-026", "Reception checks in", source_app="creator", source_where="leave-desk/Request", event="a request is saved", target_app="people",
+         operation="check_in", function="check_in", connection="people_conn", result_in="Outcome",
+         mapping=[{"target": "email", "source": "Mail"}, {"target": "time", "constant": "now"}]),
+    item("pull", "P-027", "The name fills in", mode="fill", source_app="people", source_where="employee", target_app="creator",
+         target_where="leave-desk/Request", event="the mail is typed", function="fill_name", connection="people_conn", match_by="Mail",
+         mapping=[{"target": "Mail", "source": "EmailID"}, {"target": "Name", "source": "FirstName"}]),
+    item("app_function", "P-028", "Fill the name", app="creator", where="leave-desk", name="fill_name", purpose="x", runs_when="the mail is typed", connections=["people_conn"]),
+    item("app_workflow", "P-029", "Mail typed", app="creator", where="leave-desk/Request", trigger="field_input", on_fields=["Mail"], runs="fill_name"),
+    item("connection", "P-030", "People", service="Zoho People", connection_name="People", link_name="people_conn",
+         scopes=[{"scope": "ZOHOPEOPLE.attendance.ALL", "reason": "check in"}, {"scope": "ZOHOPEOPLE.forms.READ", "reason": "read names"}]),
+    item("app_module", "P-031", "Visitors", app="people", where="Visitor", label="Visitor", fields=[{"label": "Badge", "data_type": "Text"}]),
+    item("app_workflow", "P-032", "Leave added", app="people", where="Leave", trigger="create", runs="remind"),
 ]  # fmt: skip
 PLAN = {
     "summary": "s",
@@ -92,7 +113,8 @@ def parts(md: str) -> dict[str, str]:
 
 def test_steps_are_what_no_api_can_do(project):
     md = shown(project)
-    assert set(parts(md)) == {"P-001", "P-004", "P-007", "P-009", "P-011", "P-012", "P-013", "P-014", "P-016", "P-017", "P-019"}  # fmt: skip
+    assert set(parts(md)) == {"P-001", "P-004", "P-007", "P-009", "P-011", "P-012", "P-013", "P-014", "P-016", "P-017", "P-019",
+                              *(f"P-0{n}" for n in range(23, 33))}  # fmt: skip
     waiting = md.split("## Not yet")[1]
     assert "Colour (P-018)" in waiting and "Which colour?" in waiting
     assert f"copilot verify {project.slug}" in md and "--confirm" in md
@@ -108,8 +130,14 @@ def test_live_is_everything(project):
 
 def test_every_item_says_where_to_click(project):
     for id_, text in parts(shown(project, live=True)).items():
-        if id_ != "P-001":  # an integration is only tried
-            assert re.search(r"(Setup|Settings) > |in the Creator builder", text), id_
+        if id_ not in (
+            "P-001",
+            "P-026",
+            "P-027",
+            "P-031",
+            "P-032",
+        ):  # only tried, or not known for that app
+            assert re.search(r"(Setup|Settings|Microservices) > |in the Creator builder", text), id_
         assert "\n1. " in text and "- [ ] Done" in text and "because" in text, id_
 
 
@@ -175,6 +203,65 @@ def test_an_integration_ends_with_a_try(project):
     text = parts(shown(project))["P-001"]
     assert "the deal is won" in text and "`push_invoice`" in text and "`books_conn`" in text
     assert "Books_ID | customer_id" in text and '"from CRM" | notes' in text and "Amount | rate, each line" in text  # fmt: skip
+
+
+def test_a_new_creator_app_is_one_import(project):
+    code = "void check_in(int record_id)\n{\n\tinfo record_id;\n}\n"
+    handoff.save_function(project, "check_in", code, [])
+    p = parts(shown(project))
+    text = p["P-023"]
+    assert (
+        p["P-024"] == p["P-025"] == text != p["P-029"]
+    )  # its code is saved, that of fill_name isn't
+    assert "Import the Creator app 'Leave Desk'" in text and "Import from file: Import" in text
+    assert "leave-desk.ds" in text and "has to be `leave-desk`" in text and "`people_conn`" in text
+    assert "| Mail | `Mail` | email | no |" in text and "lists: All Requests" in text
+    assert "| P-025 | On saving | a record is created | `check_in` |" in text
+    assert "not documented" in text and "by hand" in text  # nobody has tried it for real
+    assert "copilot build start" not in text
+    order = list(p)
+    assert order.index("P-030") < order.index("P-023") < order.index("P-029") < order.index("P-027")
+
+
+def test_what_starts_a_function_by_hand(project):
+    handoff.save_function(project, "fill_name", 'match = input.Mail;\ninfo match;\ninfo "a";\ninfo "b";\ninfo "c";\n', [])  # fmt: skip
+    text = parts(shown(project))["P-023"]
+    assert "| P-029 | Mail typed | somebody fills in the form, field Mail | `fill_name` |" in text
+    p = parts(shown(project, live=True))
+    rule = p["P-022"]
+    assert "Settings > Workflow Rules" in rule and "Fields it watches: cf_fee" in rule and "cf_fee is more than 0" in rule  # fmt: skip
+    assert "Functions > `bill_contract`" in rule
+    other = p["P-032"]
+    assert "a record of 'Leave' is created" in other and "`remind`" in other and "not known to this tool" in other  # fmt: skip
+
+
+def test_a_module_of_books(project):
+    text = parts(shown(project, live=True))["P-020"]
+    assert "Settings > Overview (under Custom Modules) > Create Module" in text
+    assert "**Contract**" in text and "**Contracts**" in text and "**Contract No.**" in text and "`cm_contract`" in text  # fmt: skip
+    assert "| Customer | `cf_customer` | lookup | no | points to contact; the other record lists them as 'Contracts' |" in text  # fmt: skip
+    assert text.index("| Fee |") < text.index("Settings > Roles")
+
+
+def test_rules_that_apply_makes_are_switched_on_by_a_person(project):
+    end = shown(project).split("## Rules to switch on")[1]
+    assert "**Signed contracts** (P-022) on cm_contract: when a record is edited, field cf_fee, if cf_fee is more than 0" in end  # fmt: skip
+
+
+def test_commands_and_reads_end_with_a_try(project):
+    p = parts(shown(project))
+    text = p["P-026"]
+    assert "`check_in` runs when a request is saved" in text and '| time | "now" |' in text and "`Outcome`" in text  # fmt: skip
+    assert "second time" in text
+    fill = p["P-027"]
+    assert "type a value of an existing record into `Mail`" in fill and "| EmailID | Mail, which tells the records apart |" in fill  # fmt: skip
+
+
+def test_the_app_file_is_written_with_the_list(project, capsys):
+    handoff.save_function(project, "check_in", "void check_in(int record_id)\n{\n\tinfo record_id;\n}\n", [])  # fmt: skip
+    assert cli.main(["plan", "export", project.slug, "steps"]) == 0
+    file = project.path / "handoff" / "creator" / "leave-desk.ds"
+    assert str(file) in capsys.readouterr().out.replace("\n", "") and "thisapp.check_in(input.ID);" in file.read_text("utf-8")  # fmt: skip
 
 
 def test_creator_goes_live_by_publishing(project):

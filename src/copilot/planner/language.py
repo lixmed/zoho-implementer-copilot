@@ -93,6 +93,8 @@ ARABIC = {
     "access": "الصلاحيات",
     "place": "المكان",
     "tests": "الاختبارات",
+    "fields": "الحقول",
+    "lists": "القوائم",
 }  # fmt: skip
 
 

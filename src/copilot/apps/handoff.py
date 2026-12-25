@@ -7,37 +7,63 @@ used twice: a person can follow them (copilot.planner.click_list), and an agent 
 
 from __future__ import annotations
 
-from copilot.apps import profiles
+from copilot.apps import conditions, profiles
+from copilot.apps.sides import name_of
 from copilot.browser.editor import is_function
-from copilot.planner.schema import AppFieldItem, AppFunctionItem
+from copilot.planner.schema import (
+    AppField,
+    AppFieldItem,
+    AppFunctionItem,
+    AppModuleItem,
+    AppWorkflowItem,
+)
+
+EVENTS = {"create": "created", "edit": "edited", "create_or_edit": "created or edited", "delete": "deleted"}  # fmt: skip
+EVERY = {"hour": "every hour", "day": "Daily", "week": "Weekly", "month": "Monthly"}
+_OPTIONAL = (
+    "options",
+    "conditions",
+    "on_fields",
+)  # a step that asks for one is left out without it
 
 
-def screen_type(item) -> str:
+def screen_type(item, app: str | None = None) -> str:
     """The name of a field's type on the app's screen, where the docs give one."""
     kind = getattr(item, "data_type", "")
-    return profiles.get(item.app).build.type_names.get(kind, kind)
+    return profiles.get(app or item.app).build.type_names.get(kind, kind)
 
 
-def fill(step: str, item) -> str | None:
+def fill(step: str, item, **more: str) -> str | None:
     """One profile step for one item. None if the step has nothing to say (no options)."""
-    options = getattr(item, "options", [])
-    if "{options}" in step and not options:
-        return None
+    options, asked = getattr(item, "options", []), getattr(item, "conditions", [])
     app, _, form = item.where.partition("/")
     values = {
-        "where": item.where, "app": app, "form": form or item.where,
-        "type": screen_type(item), "label": f"**{getattr(item, 'label', '')}**",
+        "where": item.where, "app": app, "form": form or item.where, "title": f"**{item.title}**",
+        "type": screen_type(item), "label": f"**{getattr(item, 'label', None) or item.title}**",
+        "plural": f"**{getattr(item, 'plural', None) or ''}**", "record_name": f"**{getattr(item, 'record_name', None) or 'Name'}**",
         "required": "yes" if getattr(item, "required", False) else "no", "options": ", ".join(options),
-        "runs_when": getattr(item, "runs_when", ""),
+        "runs_when": getattr(item, "runs_when", ""), "function": getattr(item, "runs", ""),
         "connections": ", ".join(getattr(item, "connections", [])) or "none",
-    }  # fmt: skip
+        "conditions": " and ".join(conditions.words(c, c.field) for c in asked), "on_fields": ", ".join(getattr(item, "on_fields", [])),
+        "every": EVERY.get(getattr(item, "every", None) or "", ""), "at": getattr(item, "at", None) or "a time when nobody works",
+        "event": EVENTS.get(getattr(item, "trigger", ""), ""),
+    } | more  # fmt: skip
     for k, v in values.items():
-        step = step.replace("{" + k + "}", v)
+        if "{" + k + "}" in step:
+            if not v and k in _OPTIONAL:
+                return None
+            step = step.replace("{" + k + "}", v)
     return step
 
 
-def steps(item: AppFieldItem | AppFunctionItem, code: str | None = None) -> list[str]:
-    """`code`: a function's saved code, which decides whether it is a function or a workflow's script."""
+def steps(item, code: str | None = None) -> list[str]:
+    """`code`: the saved code of the function, or of the one a rule starts. It decides whether it is
+    a function or a workflow's script."""
+    if isinstance(item, AppModuleItem):
+        before, after = module_steps(item)
+        return [*before, *(field_line(item.app, f) for f in item.fields), *after]
+    if isinstance(item, AppWorkflowItem):
+        return rule_steps(item, code)
     build = profiles.get(item.app).build
     raw = build.field_steps if isinstance(item, AppFieldItem) else build.function_steps
     if (
@@ -47,4 +73,93 @@ def steps(item: AppFieldItem | AppFunctionItem, code: str | None = None) -> list
         and not is_function(code, item.name)
     ):
         raw = build.script_steps
-    return [s for step in raw if (s := fill(step, item))]
+    out = [s for step in raw if (s := fill(step, item))]
+    if isinstance(item, AppFieldItem) and (more := details(item, options=False)):
+        out.insert(-1, f"Also: {more}.")
+    return out
+
+
+# ---------------------------------------------------------------- fields, as a table or as text
+
+
+def details(f: AppField, options: bool = True) -> str:
+    """What a field needs besides its label and type."""
+    out = [", ".join(f.options)] if f.options and options else []
+    if f.lookup_to:
+        shows = f", shows {', '.join(f.lookup_shows)}" if f.lookup_shows else ""
+        out.append(f"points to {f.lookup_to.rpartition('/')[2]}{shows}")
+    if f.related_list:
+        out.append(f"the other record lists them as '{f.related_list}'")
+    out += [f"formula: {f.formula}"] if f.formula else []
+    out += ["no duplicate values"] if f.unique else []
+    out += [f"starts as {f.default}"] if f.default else []
+    out += [f"in {f.currency}"] if f.currency else []
+    out += [f"at most {f.max_length} characters"] if f.max_length else []
+    out += [f"help text: {f.help_text}"] if f.help_text else []
+    if f.columns:
+        out.append(f"columns: {', '.join(f'{c.label} ({_kind(c)})' for c in f.columns)}")
+    return "; ".join(out)
+
+
+def _kind(c: AppField) -> str:
+    return c.data_type + (f": {more}" if (more := details(c)) else "")
+
+
+def field_line(app: str, f: AppField) -> str:
+    more = f". {details(f)}" if details(f) else ""
+    return f"Field **{f.label}**, name `{name_of(app, f)}`: {screen_type(f, app)}{', mandatory' if f.required else ''}{more}."  # fmt: skip
+
+
+def field_table(app: str, fields: list[AppField]) -> list[str]:
+    def cell(text: str) -> str:
+        return text.replace("|", "\\|")
+
+    rows = ["| Exact label | Name | Type | Mandatory | Details |", "|---|---|---|---|---|"]
+    return rows + [f"| {cell(f.label)} | `{name_of(app, f)}` | {screen_type(f, app)} | {'yes' if f.required else 'no'} | {cell(details(f))} |"
+                   for f in fields]  # fmt: skip
+
+
+def module_steps(i: AppModuleItem) -> tuple[list[str], list[str]]:
+    """The steps before and after the table of its fields."""
+    build, title = profiles.get(i.app).build, profiles.title(i.app)
+    raw = build.module_steps or [
+        f"In {title}, make a form or module called {{label}}. Where its settings have that is not known to this tool. Its name for code has to be `{{where}}`.",
+        "Add the fields of the table, in this order: {fields}.", "Save it.",
+    ]  # fmt: skip
+    at = next((n for n, s in enumerate(raw) if "{fields}" in s), len(raw) - 1)
+    names = ", ".join(f.label for f in i.fields) or "it has none"
+    done = [fill(s, i, fields=names) for s in raw]
+    return [s for s in done[: at + 1] if s], [s for s in done[at + 1 :] if s]
+
+
+# ---------------------------------------------------------------- what starts a function
+
+
+def rule_steps(i: AppWorkflowItem, code: str | None) -> list[str]:
+    build, title = profiles.get(i.app).build, profiles.title(i.app)
+    group = i.trigger if i.trigger in ("field_input", "button", "schedule") else "record"
+    raw = build.rule_steps.get(group)
+    if raw is None:
+        starts = {"record": f"a record of '{i.where}' is {{event}}", "button": "somebody clicks {label}", "schedule": "{every}, from {at}"}.get(group, "{on_fields} is filled in")  # fmt: skip
+        raw = [f"In {title}, make what starts the function `{{function}}`: {starts}. Its name: {{title}}. Where the settings have that is not known to this tool.",
+               "Only when: {conditions}.", "Leave it switched off until everything it uses is there and tried."]  # fmt: skip
+    if i.app != "creator" or group == "schedule" and code is None:
+        return [s for step in raw if (s := fill(step, i, script=f"`thisapp.{i.runs}();`"))]
+    if code is None:
+        return [f"The code of `{i.runs}` is not saved yet: write it with the write_deluge prompt.",
+                *(s for step in raw if (s := fill(step, i, script="the one that calls it", moment="Successful form submission")))]  # fmt: skip
+    from copilot.apps.creator_file import call, started
+
+    if group != "record":
+        return [s for step in raw if (s := fill(step, i, script=_script(call(i, code), i.runs)))]
+    out = []
+    for event, moment, lines in started(i, code):
+        words = {"on add": "Created", "on edit": "Edited", "on add or edit": "Created or Edited", "on delete": "Deleted"}  # fmt: skip
+        screen = "Validations on form submission" if moment == "on validate" else "Successful form submission"  # fmt: skip
+        out += [s for step in raw if (s := fill(step, i, event=words[event], moment=screen, script=_script(lines, i.runs)))]  # fmt: skip
+    return out
+
+
+def _script(lines: list[str], function: str) -> str:
+    text = " ".join(x.strip() for x in lines)
+    return f"`{text}`" if len(lines) < 5 else f"the saved code of `{function}`, below its header"
