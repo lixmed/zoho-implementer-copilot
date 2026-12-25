@@ -100,7 +100,7 @@ An `integration` item in the plan says: when this happens in one app, create or 
 - **The Deluge is generated** from the mapping (`draft_integration`). It handles empty values, logs its steps, and stores the new record's id in the source record, so running it twice doesn't create two records. For CRM it comes as a testable core and a thin wrapper.
 - The code then goes the normal way: checks, approval, and build in the source app.
 - **By hand:** creating the connection, and what starts the function. Try it with one test record.
-- **Not built in:** updating the lines of invoices and orders, deleting, automatic retries, and moving existing data in bulk.
+- **Not built in:** updating the lines or amounts of invoices and orders, deleting, automatic retries, and moving existing data in bulk.
 - Generated code stores the id when the source is CRM, Creator or Books. For other sources it leaves a TODO. The name of the variable that holds a record of a Books custom module isn't in the docs, so check the first line in the editor.
 
 ### Finding the customer, the items and other linked records
@@ -153,9 +153,9 @@ Set `action` to `update` or `update_or_create`. Creating stays the default.
 - **Empty source fields are skipped,** so they never erase the target. This also means that clearing a field is not passed on.
 - **Loops:** the plan is refused if two of its integrations could start each other forever, or if three or more form a circle. CRM and Recruit can be told not to start workflows, and the generated code does that. For the others, use `last_sent_in`. Workflows that are already in the apps aren't seen, so check them.
 - **Both ways:** each side must map its record id into the other's `store_id_in`. If both records change at once, the last change wins.
-- **Books and Inventory records with lines** (invoices, estimates, orders, bills, payments) are refused. The Books docs require the full list of lines when updating an invoice, and delete the lines left out. That needs its own function.
+- **Books and Inventory records with lines** (invoices, estimates, orders, bills, payments) are refused, because the Books docs require the full list of lines and delete the ones left out. In Books you can update their custom fields: map only `cf_` fields. A `command` can void them or mark them as sent. Anything else needs its own function.
 
-CRM, Creator, Desk, Recruit and People records can be updated. In Books and Inventory only records without lines can, such as contacts and items.
+CRM, Creator, Desk, Recruit and People records can be updated. In Books and Inventory only records without lines can, such as contacts and items, plus the custom fields of invoices and similar records in Books.
 
 ### What is tested
 The generated code is run in the tests against small in-memory copies of CRM, Books and Inventory, for example a quote that becomes an invoice, and two integrations that start each other. The calls for the other apps are only compared with Zoho's docs. **None of it has run in a real account.** What the docs leave open:
