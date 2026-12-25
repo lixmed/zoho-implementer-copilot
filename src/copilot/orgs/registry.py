@@ -54,6 +54,10 @@ class OrgNotFoundError(LookupError):
 
 def home_dir() -> Path:
     override = os.environ.get("COPILOT_HOME")
+    if not override and "PYTEST_CURRENT_TEST" in os.environ:
+        raise RuntimeError(
+            "a test tried to use the real data folder. tests/conftest.py sets another"
+        )
     path = Path(override) if override else Path(platformdirs.user_data_dir("zoho-copilot", False))
     path.mkdir(parents=True, exist_ok=True)
     return path

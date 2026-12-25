@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 from dataclasses import dataclass, field
 
 import keyring
@@ -50,9 +51,31 @@ class ClientCredentials:
         return f"ClientCredentials(client_id={self.client_id!r}, dcs={sorted(self.secrets)})"
 
 
+def _refuse_in_tests() -> None:
+    """A test that runs without tests/conftest.py would replace real tokens with made-up ones."""
+    real = type(keyring.get_keyring()).__module__.startswith(("keyring.", "keyrings."))
+    if real and "PYTEST_CURRENT_TEST" in os.environ:
+        raise RuntimeError(
+            "a test tried to change the real keychain. tests/conftest.py replaces it"
+        )
+
+
+def put(name: str, value: str) -> None:
+    """The only place that writes into the keychain."""
+    _refuse_in_tests()
+    keyring.set_password(SERVICE, name, value)
+
+
+def drop(name: str) -> None:
+    """The only place that deletes from it."""
+    _refuse_in_tests()
+    with contextlib.suppress(keyring.errors.PasswordDeleteError):
+        keyring.delete_password(SERVICE, name)
+
+
 def save_client(creds: ClientCredentials) -> None:
     payload = json.dumps({"client_id": creds.client_id, "secrets": creds.secrets})
-    keyring.set_password(SERVICE, _CLIENT_KEY, payload)
+    put(_CLIENT_KEY, payload)
 
 
 def load_client() -> ClientCredentials:
@@ -63,13 +86,8 @@ def load_client() -> ClientCredentials:
     return ClientCredentials(client_id=data["client_id"], secrets=dict(data.get("secrets", {})))
 
 
-def _delete(name: str) -> None:
-    with contextlib.suppress(keyring.errors.PasswordDeleteError):
-        keyring.delete_password(SERVICE, name)
-
-
 def save_read_token(slug: str, token: str) -> None:
-    keyring.set_password(SERVICE, f"org:{slug}:read", token)
+    put(f"org:{slug}:read", token)
 
 
 def load_read_token(slug: str) -> str:
@@ -86,7 +104,7 @@ def load_read_token(slug: str) -> str:
 
 
 def save_app_token(slug: str, token: str) -> None:
-    keyring.set_password(SERVICE, f"app:{slug}:read", token)
+    put(f"app:{slug}:read", token)
 
 
 def load_app_token(slug: str) -> str:
@@ -97,12 +115,12 @@ def load_app_token(slug: str) -> str:
 
 
 def delete_app_token(slug: str) -> None:
-    _delete(f"app:{slug}:read")
-    _delete(f"app:{slug}:write")
+    drop(f"app:{slug}:read")
+    drop(f"app:{slug}:write")
 
 
 def save_sealed_app_write_token(slug: str, sealed: str) -> None:
-    keyring.set_password(SERVICE, f"app:{slug}:write", sealed)
+    put(f"app:{slug}:write", sealed)
 
 
 def load_sealed_app_write_token(slug: str) -> str | None:
@@ -111,7 +129,7 @@ def load_sealed_app_write_token(slug: str) -> str | None:
 
 
 def save_sealed_write_token(slug: str, sealed: str) -> None:
-    keyring.set_password(SERVICE, f"org:{slug}:write", sealed)
+    put(f"org:{slug}:write", sealed)
 
 
 def load_sealed_write_token(slug: str) -> str | None:
@@ -124,9 +142,9 @@ def load_legacy_token(slug: str) -> str | None:
 
 
 def delete_legacy_token(slug: str) -> None:
-    _delete(f"org:{slug}:refresh")
+    drop(f"org:{slug}:refresh")
 
 
 def delete_org_tokens(slug: str) -> None:
     for kind in ("read", "write", "refresh"):
-        _delete(f"org:{slug}:{kind}")
+        drop(f"org:{slug}:{kind}")

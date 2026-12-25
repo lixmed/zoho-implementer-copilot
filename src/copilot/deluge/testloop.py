@@ -27,7 +27,7 @@ from pydantic import BaseModel, Field
 from copilot.apps import golive
 from copilot.audit.log import AuditLog
 from copilot.auth.keys import UnlockedKey
-from copilot.auth.secrets import SERVICE
+from copilot.auth.secrets import SERVICE, drop, put
 from copilot.deluge import handoff, orgcode
 from copilot.orgs.registry import WRITABLE_ENVS, OrgProfile, OrgRegistry
 from copilot.orgs.session import open_read_client
@@ -109,14 +109,14 @@ def validate_api_key_url(url: str, org: OrgProfile, name: str) -> str:
 def save_api_key_url(org: OrgProfile, name: str, url: str, key: UnlockedKey) -> None:
     """Encrypted like a write token: whoever holds this URL can run the function."""
     sealed = key.seal(validate_api_key_url(url, org, name), binding(org, f"function-url:{name}"))
-    keyring.set_password(SERVICE, _url_key(org.slug, name), sealed)
+    put(_url_key(org.slug, name), sealed)
     _drop_legacy_url(org, name)
 
 
 def _drop_legacy_url(org: OrgProfile, name: str) -> bool:
     if not keyring.get_password(SERVICE, _legacy_url_key(org.slug, name)):
         return False
-    keyring.delete_password(SERVICE, _legacy_url_key(org.slug, name))
+    drop(_legacy_url_key(org.slug, name))
     return True
 
 
